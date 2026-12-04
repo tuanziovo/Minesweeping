@@ -1,0 +1,1101 @@
+use crate::solver::calc_3bv;
+use crate::audio::{AudioEngine, SoundEvent};
+use crate::models::{
+    achievement_progress, BoardConfig, Difficulty, GameMode, HistoryEntry, MetaData, ReplayData,
+    ReplayStep, Settings, ACHIEVEMENTS, CAMPAIGN_LEVELS,
+};
+use crate::solver::{
+    analyze, daily_seed, gen_board, neighbors, pick_lowest_prob, spawn_noguess_generator,
+    GeneratedBoard, Mulberry32, SOLVER_MAX_SOLUTIONS,
+};
+use crate::storage;
+use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+#[derive(Clone)]
+pub struct UndoSnapshot {
+    pub revealed: Vec<bool>,
+    pub flagged: Vec<bool>,
+    pub questioned: Vec<bool>,
+    pub flag_count: usize,
+    pub revealed_count: usize,
+    pub mines: usize,
+    pub useful_clicks: usize,
+    pub time_ms: u64,
+    pub game_over: bool,
+}
+
+#[derive(Clone)]
+pub struct SettlementInfo {
+    pub win: bool,
+    pub cheated: bool,
+    pub undo_used: bool,
+    pub recorded: bool,
+    pub new_record: bool,
+}
+
+pub struct ActiveRun {
+    pub is_daily: bool,
+    pub is_campaign: bool,
+    pub daily_date: String,
+    pub campaign_level: usize,
+    pub seed: Option<u32>,
+}
+
+pub struct WaveItem {
+    pub idx: usize,
+    pub delay_ms: f32,
+    pub anim_kind: WaveAnimKind,
+}
+
+#[derive(Clone, Copy)]
+pub enum WaveAnimKind {
+    Reveal,
+    MineReveal,
+    FlagReveal,
+}
+
+pub struct PendingGenerator {
+    pub rx: mpsc::Receiver<Option<GeneratedBoard>>,
+    pub cancel: Arc<AtomicBool>,
+    pub start_row: usize,
+    pub start_col: usize,
+    pub started_at: Instant,
+    pub timeout_secs: f32,
+    pub game_id: u64,
+}
+
+pub struct GameState {
+    pub difficulty: Difficulty,
+    pub mode: GameMode,
+    pub rows: usize,
+    pub cols: usize,
+    pub mines: usize,
+    pub board: Vec<i8>,
+    pub revealed: Vec<bool>,
+    pub flagged: Vec<bool>,
+    pub questioned: Vec<bool>,
+    pub flag_count: usize,
+    pub revealed_count: usize,
+    pub non_mine_count: usize,
+    pub first_click: bool,
+    pub placing: bool,
+    pub game_over: bool,
+    pub timer_running: bool,
+    pub time_ms: u64,
+    pub timer_anchor: Option<Instant>,
+    pub game_id: u64,
+    pub undo: Vec<UndoSnapshot>,
+    pub settlement: Option<SettlementInfo>,
+    pub cheated: bool,
+    pub undo_used: bool,
+    pub noguess_fallback: bool,
+    pub hints_used: usize,
+    pub bv3: usize,
+    pub useful_clicks: usize,
+    pub kb_row: isize,
+    pub kb_col: isize,
+    pub exploded_idx: Option<usize>,
+    pub hint_flash: Option<(usize, Instant)>,
+    pub cell_anim_start: Vec<Option<(Instant, WaveAnimKind)>>,
+    pub flag_anim_start: Vec<Option<(Instant, bool)>>,
+    pub wave_queue: VecDeque<WaveItem>,
+    pub wave_origin_time: Option<Instant>,
+    pub pending_modal_at: Option<Instant>,
+    pub warning_msg: Option<String>,
+    pub toast_msg: Option<(String, Option<Instant>)>,
+    pub undo_confirm_at: Option<Instant>,
+    pub replay_steps: Vec<ReplayStep>,
+    pub replay_track: Vec<[f64; 3]>,
+    pub replay_last_state: Vec<u8>,
+    pub active_run: Option<ActiveRun>,
+    pub base_difficulty: Difficulty,
+    pub base_mode: GameMode,
+    pub pending_gen: Option<PendingGenerator>,
+    pub counted_game_id: u64,
+}
+
+impl GameState {
+    pub fn new(settings: &Settings) -> Self {
+        let cfg = Self::config_for(settings.difficulty, settings, (16, 16));
+        let n = cfg.rows * cfg.cols;
+        Self {
+            difficulty: settings.difficulty,
+            mode: settings.mode,
+            rows: cfg.rows,
+            cols: cfg.cols,
+            mines: cfg.mines,
+            board: vec![0; n],
+            revealed: vec![false; n],
+            flagged: vec![false; n],
+            questioned: vec![false; n],
+            flag_count: 0,
+            revealed_count: 0,
+            non_mine_count: n.saturating_sub(cfg.mines),
+            first_click: true,
+            placing: false,
+            game_over: false,
+            timer_running: false,
+            time_ms: 0,
+            timer_anchor: None,
+            game_id: 1,
+            undo: Vec::new(),
+            settlement: None,
+            cheated: false,
+            undo_used: false,
+            noguess_fallback: false,
+            hints_used: 0,
+            bv3: 0,
+            useful_clicks: 0,
+            kb_row: -1,
+            kb_col: -1,
+            exploded_idx: None,
+            hint_flash: None,
+            cell_anim_start: vec![None; n],
+            flag_anim_start: vec![None; n],
+            wave_queue: VecDeque::new(),
+            wave_origin_time: None,
+            pending_modal_at: None,
+            warning_msg: None,
+            toast_msg: None,
+            undo_confirm_at: None,
+            replay_steps: Vec::new(),
+            replay_track: Vec::new(),
+            replay_last_state: vec![0; n],
+            active_run: None,
+            base_difficulty: settings.difficulty,
+            base_mode: settings.mode,
+            pending_gen: None,
+            counted_game_id: 0,
+        }
+    }
+
+    pub fn config_for(diff: Difficulty, settings: &Settings, screen_dims: (usize, usize)) -> BoardConfig {
+        match diff {
+            Difficulty::Easy | Difficulty::Medium | Difficulty::Hard => {
+                diff.preset_cfg().unwrap()
+            }
+            Difficulty::Custom => BoardConfig::sanitize(
+                settings.custom_rows,
+                settings.custom_cols,
+                settings.custom_mines,
+            ),
+            Difficulty::Screen => {
+                let (r, c) = screen_dims;
+                let r = r.clamp(5, 100);
+                let c = c.clamp(5, 100);
+                let cells = r * c;
+                let ratio = 0.12 + 0.086 * (((cells as f32) - 81.0) / 399.0).clamp(0.0, 1.0);
+                let mines = ((cells as f32) * ratio).round() as usize;
+                BoardConfig::sanitize(r, c, mines)
+            }
+            Difficulty::Camp | Difficulty::Daily => BoardConfig::default(),
+        }
+    }
+
+    pub fn show_toast(&mut self, msg: impl Into<String>, ms: u64) {
+        let exp = if ms > 0 {
+            Some(Instant::now() + Duration::from_millis(ms))
+        } else {
+            None
+        };
+        self.toast_msg = Some((msg.into(), exp));
+    }
+
+    pub fn clear_toast(&mut self) {
+        self.toast_msg = None;
+    }
+
+    pub fn current_time_ms(&self) -> u64 {
+        if self.timer_running {
+            if let Some(anchor) = self.timer_anchor {
+                return anchor.elapsed().as_millis().min(9_999_000) as u64;
+            }
+        }
+        self.time_ms.min(9_999_000)
+    }
+
+    pub fn start_timer(&mut self) {
+        if self.timer_running {
+            return;
+        }
+        self.timer_anchor = Some(Instant::now() - Duration::from_millis(self.time_ms));
+        self.timer_running = true;
+    }
+
+    pub fn stop_timer(&mut self) {
+        if self.timer_running {
+            self.time_ms = self.current_time_ms();
+            self.timer_running = false;
+            self.timer_anchor = None;
+        }
+    }
+
+    pub fn cancel_pending_gen(&mut self) {
+        if let Some(pg) = self.pending_gen.take() {
+            pg.cancel.store(true, Ordering::SeqCst);
+        }
+        self.placing = false;
+    }
+
+    pub fn new_game(
+        &mut self,
+        cfg: BoardConfig,
+        diff: Difficulty,
+        mode: GameMode,
+        run: Option<ActiveRun>,
+        audio: &mut AudioEngine,
+        sound_enabled: bool,
+    ) {
+        self.cancel_pending_gen();
+        audio.play(SoundEvent::NewGame, sound_enabled);
+        self.clear_toast();
+        self.warning_msg = None;
+        self.pending_modal_at = None;
+        self.difficulty = diff;
+        self.mode = mode;
+        self.rows = cfg.rows;
+        self.cols = cfg.cols;
+        self.mines = cfg.mines;
+        let n = cfg.rows * cfg.cols;
+        self.board = vec![0; n];
+        self.revealed = vec![false; n];
+        self.flagged = vec![false; n];
+        self.questioned = vec![false; n];
+        self.flag_count = 0;
+        self.revealed_count = 0;
+        self.non_mine_count = n.saturating_sub(cfg.mines);
+        self.first_click = true;
+        self.placing = false;
+        self.game_over = false;
+        self.stop_timer();
+        self.time_ms = 0;
+        self.game_id += 1;
+        self.undo.clear();
+        self.settlement = None;
+        self.cheated = false;
+        self.undo_used = false;
+        self.noguess_fallback = false;
+        self.hints_used = 0;
+        self.bv3 = 0;
+        self.useful_clicks = 0;
+        self.kb_row = -1;
+        self.kb_col = -1;
+        self.exploded_idx = None;
+        self.hint_flash = None;
+        self.cell_anim_start = vec![None; n];
+        self.flag_anim_start = vec![None; n];
+        self.wave_queue.clear();
+        self.wave_origin_time = None;
+        self.replay_steps.clear();
+        self.replay_track.clear();
+        self.replay_last_state = vec![0; n];
+        self.active_run = run;
+    }
+
+    pub fn start_daily(&mut self, settings: &Settings, meta: &MetaData, audio: &mut AudioEngine) {
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let seed = daily_seed(&today);
+        if self.difficulty != Difficulty::Camp && self.difficulty != Difficulty::Daily {
+            self.base_difficulty = self.difficulty;
+            self.base_mode = self.mode;
+        }
+        let best = meta.daily.get(&today).copied();
+        let run = ActiveRun {
+            is_daily: true,
+            is_campaign: false,
+            daily_date: today,
+            campaign_level: 0,
+            seed: Some(seed),
+        };
+        self.new_game(
+            BoardConfig { rows: 16, cols: 16, mines: 40 },
+            Difficulty::Daily,
+            GameMode::Traditional,
+            Some(run),
+            audio,
+            settings.sound_enabled,
+        );
+        if let Some(ms) = best {
+            self.show_toast(format!("今日最佳 {:.1} 秒", ms as f64 / 1000.0), 2200);
+        } else {
+            self.show_toast("今日棋盘", 2200);
+        }
+    }
+
+    pub fn start_campaign_level(&mut self, lv: usize, settings: &Settings, audio: &mut AudioEngine) {
+        let (r, c, m, ng) = CAMPAIGN_LEVELS[lv];
+        if self.difficulty != Difficulty::Camp && self.difficulty != Difficulty::Daily {
+            self.base_difficulty = self.difficulty;
+            self.base_mode = self.mode;
+        }
+        let run = ActiveRun {
+            is_daily: false,
+            is_campaign: true,
+            daily_date: String::new(),
+            campaign_level: lv,
+            seed: None,
+        };
+        self.new_game(
+            BoardConfig { rows: r, cols: c, mines: m },
+            Difficulty::Camp,
+            if ng { GameMode::NoGuess } else { GameMode::Traditional },
+            Some(run),
+            audio,
+            settings.sound_enabled,
+        );
+        self.show_toast(format!("第 {} 关", lv + 1), 1500);
+    }
+
+    pub fn can_continue(&self) -> bool {
+        !self.first_click && !self.game_over && !self.placing
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.first_click && !self.placing && !self.undo.is_empty()
+    }
+
+    fn push_undo(&mut self) {
+        if self.first_click {
+            return;
+        }
+        let snap = UndoSnapshot {
+            revealed: self.revealed.clone(),
+            flagged: self.flagged.clone(),
+            questioned: self.questioned.clone(),
+            flag_count: self.flag_count,
+            revealed_count: self.revealed_count,
+            mines: self.mines,
+            useful_clicks: self.useful_clicks,
+            time_ms: self.current_time_ms(),
+            game_over: self.game_over,
+        };
+        self.undo.push(snap);
+        if self.undo.len() > 50 {
+            self.undo.remove(0);
+        }
+    }
+
+    pub fn perform_undo(&mut self, audio: &mut AudioEngine, sound_enabled: bool) {
+        if !self.can_undo() {
+            return;
+        }
+        if !self.undo_used
+            && self
+                .undo_confirm_at
+                .map_or(true, |t| t.elapsed() > Duration::from_secs(3))
+        {
+            self.undo_confirm_at = Some(Instant::now());
+            self.show_toast("撤销后本局不计成绩，3 秒内再点一次确认", 2500);
+            return;
+        }
+        self.undo_confirm_at = None;
+        self.flush_wave();
+        self.pending_modal_at = None;
+        let Some(u) = self.undo.pop() else { return };
+        let was_over = self.game_over;
+        if was_over && !u.game_over {
+            self.settlement = None;
+            self.exploded_idx = None;
+        }
+        self.cheated = true;
+        self.undo_used = true;
+        self.revealed = u.revealed;
+        self.flagged = u.flagged;
+        self.questioned = u.questioned;
+        self.flag_count = u.flag_count;
+        self.revealed_count = u.revealed_count;
+        self.mines = u.mines;
+        self.useful_clicks = u.useful_clicks;
+        self.time_ms = u.time_ms;
+        self.game_over = u.game_over;
+        if was_over && !u.game_over {
+            self.stop_timer();
+            self.start_timer();
+        } else if self.timer_running {
+            self.timer_anchor = Some(Instant::now() - Duration::from_millis(self.time_ms));
+        }
+        audio.play(SoundEvent::Undo, sound_enabled);
+        let pos = if self.kb_row >= 0 && self.kb_col >= 0 {
+            Some((self.kb_row as usize, self.kb_col as usize))
+        } else {
+            None
+        };
+        self.capture_replay_step("撤销", false, pos);
+    }
+
+    fn start_replay(&mut self) {
+        let n = self.rows * self.cols;
+        self.replay_steps = vec![ReplayStep {
+            t: 0,
+            a: "开始".to_string(),
+            c: String::new(),
+            p: -1,
+        }];
+        self.replay_track.clear();
+        self.replay_last_state = vec![0; n];
+    }
+
+    pub fn push_replay_pos(&mut self, x: f64, y: f64, snap: bool) -> u64 {
+        if self.replay_steps.is_empty() || (self.replay_track.len() >= 8000 && !snap) {
+            return self.current_time_ms();
+        }
+        let x = (x * 1000.0).round() / 1000.0;
+        let y = (y * 1000.0).round() / 1000.0;
+        let stamp = self.current_time_ms();
+        if let Some(last) = self.replay_track.last_mut() {
+            if ((x - last[1]).hypot(y - last[2])) < 0.025 {
+                if snap {
+                    last[0] = last[0].max(stamp as f64);
+                    last[1] = x;
+                    last[2] = y;
+                }
+                return last[0] as u64;
+            }
+        }
+        let t = self
+            .replay_track
+            .last()
+            .map_or(0, |l| (l[0] as u64) + 1)
+            .max(stamp);
+        self.replay_track.push([t as f64, x, y]);
+        t
+    }
+
+    fn capture_replay_step(&mut self, action: &str, force: bool, pos: Option<(usize, usize)>) {
+        if self.replay_steps.is_empty() || self.first_click {
+            return;
+        }
+        let n = self.rows * self.cols;
+        let mut st = vec![0u8; n];
+        let mut diff = Vec::new();
+        for i in 0..n {
+            st[i] = if self.flagged[i] {
+                2
+            } else if self.questioned[i] {
+                3
+            } else if self.revealed[i] {
+                1
+            } else {
+                0
+            };
+            if st[i] != self.replay_last_state[i] {
+                diff.push(format!("{}:{}", to_base36(i), st[i]));
+            }
+        }
+        if diff.is_empty() && !force {
+            return;
+        }
+        let mut step_time = self.current_time_ms();
+        let mut cell_pos: isize = -1;
+        if let Some((r, c)) = pos {
+            if r < self.rows && c < self.cols {
+                cell_pos = (r * self.cols + c) as isize;
+                let ct = self.push_replay_pos(c as f64 + 0.5, r as f64 + 0.5, true);
+                step_time = step_time.max(ct);
+            }
+        }
+        self.replay_steps.push(ReplayStep {
+            t: step_time,
+            a: action.to_string(),
+            c: diff.join(","),
+            p: cell_pos,
+        });
+        self.replay_last_state = st;
+        if self.replay_steps.len() > 3000 {
+            self.replay_steps.truncate(3000);
+        }
+    }
+
+    pub fn build_replay_data(&self) -> Option<ReplayData> {
+        if self.board.is_empty() || self.replay_steps.is_empty() {
+            return None;
+        }
+        let b: String = self
+            .board
+            .iter()
+            .map(|&v| if v == -1 { 'm' } else { (b'0' + (v as u8)) as char })
+            .collect();
+        Some(ReplayData {
+            v: 1,
+            b,
+            track: self.replay_track.clone(),
+            steps: self.replay_steps.clone(),
+        })
+    }
+
+    pub fn toggle_flag(
+        &mut self,
+        r: usize,
+        c: usize,
+        settings: &Settings,
+        audio: &mut AudioEngine,
+    ) {
+        let idx = r * self.cols + c;
+        if self.first_click || self.revealed[idx] || self.placing || self.game_over {
+            return;
+        }
+        self.push_undo();
+        if self.flagged[idx] || self.questioned[idx] {
+            if self.flagged[idx] {
+                self.flagged[idx] = false;
+                self.flag_count = self.flag_count.saturating_sub(1);
+                if settings.question_mark_enabled {
+                    self.questioned[idx] = true;
+                    audio.play(SoundEvent::Question, settings.sound_enabled);
+                } else {
+                    audio.play(SoundEvent::Unflag, settings.sound_enabled);
+                }
+                self.flag_anim_start[idx] = Some((Instant::now(), false));
+            } else {
+                self.questioned[idx] = false;
+                audio.play(SoundEvent::Unflag, settings.sound_enabled);
+            }
+        } else {
+            self.flagged[idx] = true;
+            self.flag_count += 1;
+            audio.play(SoundEvent::Flag, settings.sound_enabled);
+            self.flag_anim_start[idx] = Some((Instant::now(), true));
+        }
+        self.capture_replay_step("标记", true, Some((r, c)));
+    }
+
+    pub fn reveal_cell(
+        &mut self,
+        r: usize,
+        c: usize,
+        settings: &Settings,
+        audio: &mut AudioEngine,
+        meta: &mut MetaData,
+    ) {
+        let idx = r * self.cols + c;
+        if self.flagged[idx] || self.revealed[idx] || self.placing || self.game_over {
+            return;
+        }
+        if self.first_click {
+            self.first_click = false;
+            if self.mode == GameMode::NoGuess {
+                let min_sec = if self.active_run.as_ref().map_or(false, |x| x.is_campaign) {
+                    20.0
+                } else {
+                    0.0
+                };
+                let timeout_secs = settings.noguess_time_seconds.clamp(0.1, 30.0).max(min_sec);
+                let cancel = Arc::new(AtomicBool::new(false));
+                let rx = spawn_noguess_generator(
+                    self.rows,
+                    self.cols,
+                    self.mines,
+                    r,
+                    c,
+                    timeout_secs,
+                    cancel.clone(),
+                );
+                self.placing = true;
+                self.pending_gen = Some(PendingGenerator {
+                    rx,
+                    cancel,
+                    start_row: r,
+                    start_col: c,
+                    started_at: Instant::now(),
+                    timeout_secs,
+                    game_id: self.game_id,
+                });
+                self.show_toast(format!("生成无猜棋盘，剩余 {} 秒", timeout_secs.ceil() as u64), 0);
+                return;
+            } else {
+                self.place_traditional_board(r, c);
+                self.start_replay();
+                self.start_timer();
+            }
+        } else {
+            self.push_undo();
+        }
+        self.useful_clicks += 1;
+        self.open_cells(&[(r, c)], r, c, settings, audio, meta);
+    }
+
+    pub fn poll_pending_gen(
+        &mut self,
+        settings: &Settings,
+        audio: &mut AudioEngine,
+        meta: &mut MetaData,
+    ) {
+        let Some(pg) = self.pending_gen.take() else { return };
+        if pg.game_id != self.game_id {
+            pg.cancel.store(true, Ordering::SeqCst);
+            return;
+        }
+        match pg.rx.try_recv() {
+            Ok(Some(gen)) => {
+                self.placing = false;
+                self.board = gen.board;
+                self.mines = self.board.iter().filter(|&&v| v == -1).count();
+                self.non_mine_count = (self.rows * self.cols).saturating_sub(self.mines);
+                self.bv3 = gen.bv3;
+                self.show_toast("无猜棋盘已生成", 2000);
+                self.start_replay();
+                self.start_timer();
+                self.useful_clicks += 1;
+                self.open_cells(&[(pg.start_row, pg.start_col)], pg.start_row, pg.start_col, settings, audio, meta);
+            }
+            Ok(None) => {
+                self.placing = false;
+                self.clear_toast();
+                self.warning_msg = Some("无猜生成超时，本局改为随机布雷，不计成绩。可在设置中调长生成时限。".to_string());
+                self.noguess_fallback = true;
+                self.place_traditional_board(pg.start_row, pg.start_col);
+                self.start_replay();
+                self.start_timer();
+                self.useful_clicks += 1;
+                self.open_cells(&[(pg.start_row, pg.start_col)], pg.start_row, pg.start_col, settings, audio, meta);
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                let left = (pg.timeout_secs - pg.started_at.elapsed().as_secs_f32()).max(0.0);
+                self.show_toast(format!("生成无猜棋盘，剩余 {} 秒", left.ceil() as u64), 0);
+                self.pending_gen = Some(pg);
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.placing = false;
+                self.warning_msg = Some("无猜生成失败，本局改为随机布雷，不计成绩。".to_string());
+                self.noguess_fallback = true;
+                self.place_traditional_board(pg.start_row, pg.start_col);
+                self.start_replay();
+                self.start_timer();
+                self.useful_clicks += 1;
+                self.open_cells(&[(pg.start_row, pg.start_col)], pg.start_row, pg.start_col, settings, audio, meta);
+            }
+        }
+    }
+
+    fn place_traditional_board(&mut self, sr: usize, sc: usize) {
+        let mut seeded = self
+            .active_run
+            .as_ref()
+            .and_then(|r| r.seed)
+            .map(Mulberry32::new);
+        self.board = gen_board(self.rows, self.cols, self.mines, sr, sc, seeded.as_mut());
+        self.mines = self.board.iter().filter(|&&v| v == -1).count();
+        self.non_mine_count = (self.rows * self.cols).saturating_sub(self.mines);
+        self.bv3 = calc_3bv(&self.board, self.rows, self.cols);
+    }
+
+    pub fn chord_reveal(
+        &mut self,
+        r: usize,
+        c: usize,
+        settings: &Settings,
+        audio: &mut AudioEngine,
+        meta: &mut MetaData,
+    ) {
+        let idx = r * self.cols + c;
+        if !self.revealed[idx] || self.board[idx] <= 0 || self.game_over || self.placing {
+            return;
+        }
+        let mut flg_cnt = 0i8;
+        let mut todo = Vec::new();
+        neighbors(r, c, self.rows, self.cols, |nr, nc| {
+            let ni = nr * self.cols + nc;
+            if self.flagged[ni] {
+                flg_cnt += 1;
+            } else if !self.revealed[ni] {
+                todo.push((nr, nc));
+            }
+        });
+        if flg_cnt != self.board[idx] {
+            audio.play(SoundEvent::Deny, settings.sound_enabled);
+            return;
+        }
+        if !todo.is_empty() {
+            self.push_undo();
+            self.useful_clicks += 1;
+            self.open_cells(&todo, r, c, settings, audio, meta);
+        }
+    }
+
+    fn open_cells(
+        &mut self,
+        seeds: &[(usize, usize)],
+        ox: usize,
+        oy: usize,
+        settings: &Settings,
+        audio: &mut AudioEngine,
+        meta: &mut MetaData,
+    ) {
+        let mut q = Vec::new();
+        let mut seen = HashSet::new();
+        for &(r, c) in seeds {
+            if r < self.rows && c < self.cols {
+                let idx = r * self.cols + c;
+                if !self.revealed[idx] && !self.flagged[idx] && seen.insert(idx) {
+                    self.revealed[idx] = true;
+                    self.questioned[idx] = false;
+                    q.push((r, c, 0usize));
+                }
+            }
+        }
+        let mut i = 0;
+        while i < q.len() {
+            let (r, c, d) = q[i];
+            let idx = r * self.cols + c;
+            if self.board[idx] == -1 {
+                for j in (i + 1)..q.len() {
+                    let ji = q[j].0 * self.cols + q[j].1;
+                    if self.board[ji] != -1 {
+                        self.revealed_count += 1;
+                    }
+                }
+                self.end_game(false, Some((r, c)), settings, audio, meta);
+                return;
+            }
+            self.revealed_count += 1;
+            if self.board[idx] == 0 {
+                neighbors(r, c, self.rows, self.cols, |nr, nc| {
+                    let ni = nr * self.cols + nc;
+                    if !self.revealed[ni] && !self.flagged[ni] && seen.insert(ni) {
+                        self.revealed[ni] = true;
+                        self.questioned[ni] = false;
+                        q.push((nr, nc, d + 1));
+                    }
+                });
+            }
+            i += 1;
+        }
+        if !q.is_empty() {
+            let first_val = self.board[q[0].0 * self.cols + q[0].1];
+            audio.play(
+                SoundEvent::Reveal {
+                    count: q.len(),
+                    value: first_val,
+                },
+                settings.sound_enabled,
+            );
+            self.enqueue_wave(&q, ox, oy, WaveAnimKind::Reveal);
+            self.capture_replay_step("翻开", true, Some((ox, oy)));
+        }
+        if !self.game_over && self.revealed_count >= self.non_mine_count {
+            self.end_game(true, None, settings, audio, meta);
+        }
+    }
+
+    fn enqueue_wave(&mut self, coords: &[(usize, usize, usize)], ox: usize, oy: usize, kind: WaveAnimKind) {
+        if coords.is_empty() {
+            return;
+        }
+        let mut items: Vec<(usize, f32)> = coords
+            .iter()
+            .map(|&(r, c, _)| {
+                let d = ((r as f32 - ox as f32).hypot(c as f32 - oy as f32)).min(60.0);
+                (r * self.cols + c, d)
+            })
+            .collect();
+        items.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        let max_d = items.last().map_or(0.0, |x| x.1);
+        let dur = match kind {
+            WaveAnimKind::Reveal => (240.0 + 16.0 * max_d).min(1200.0),
+            _ => 220.0,
+        };
+        let now = Instant::now();
+        self.wave_origin_time = Some(now);
+        for (idx, d) in items {
+            let delay = if max_d > 0.0 { (d / max_d) * dur } else { 0.0 };
+            self.cell_anim_start[idx] = Some((now + Duration::from_secs_f32(delay / 1000.0), kind));
+        }
+    }
+
+    pub fn flush_wave(&mut self) {
+        self.wave_queue.clear();
+        self.wave_origin_time = None;
+    }
+
+    pub fn end_game(
+        &mut self,
+        win: bool,
+        boom: Option<(usize, usize)>,
+        settings: &Settings,
+        audio: &mut AudioEngine,
+        meta: &mut MetaData,
+    ) {
+        self.game_over = true;
+        self.stop_timer();
+        audio.play(if win { SoundEvent::Win } else { SoundEvent::Explode }, settings.sound_enabled);
+
+        if win {
+            let mut flags = Vec::new();
+            for r in 0..self.rows {
+                for c in 0..self.cols {
+                    let i = r * self.cols + c;
+                    if self.board[i] == -1 && !self.flagged[i] {
+                        self.flagged[i] = true;
+                        self.flag_count += 1;
+                        self.questioned[i] = false;
+                        flags.push((r, c, 0));
+                    }
+                }
+            }
+            self.capture_replay_step("胜利结算", true, None);
+            self.enqueue_wave(&flags, self.rows / 2, self.cols / 2, WaveAnimKind::FlagReveal);
+            self.pending_modal_at = Some(Instant::now() + Duration::from_millis(320));
+        } else {
+            let mut mines = Vec::new();
+            for r in 0..self.rows {
+                for c in 0..self.cols {
+                    let i = r * self.cols + c;
+                    if self.board[i] == -1 && !self.flagged[i] {
+                        self.questioned[i] = false;
+                        self.revealed[i] = true;
+                        if boom != Some((r, c)) {
+                            mines.push((r, c, 0));
+                        }
+                    }
+                }
+            }
+            if let Some((br, bc)) = boom {
+                self.exploded_idx = Some(br * self.cols + bc);
+                self.capture_replay_step("失败结算", true, Some((br, bc)));
+                self.enqueue_wave(&mines, br, bc, WaveAnimKind::MineReveal);
+            } else {
+                self.capture_replay_step("失败结算", true, None);
+            }
+            self.pending_modal_at = Some(Instant::now() + Duration::from_millis(240));
+        }
+
+        let new_rec = self.record_settlement(win, meta, audio, settings.sound_enabled);
+        self.settlement = Some(SettlementInfo {
+            win,
+            cheated: self.cheated,
+            undo_used: self.undo_used,
+            recorded: true,
+            new_record: new_rec,
+        });
+    }
+
+    fn record_settlement(
+        &mut self,
+        win: bool,
+        meta: &mut MetaData,
+        audio: &mut AudioEngine,
+        sound_enabled: bool,
+    ) -> bool {
+        let mut is_new_record = false;
+        let m_code = if self.mode == GameMode::NoGuess && !self.noguess_fallback {
+            "n"
+        } else {
+            "t"
+        };
+
+        if self.counted_game_id != self.game_id {
+            self.counted_game_id = self.game_id;
+            meta.played += 1;
+            let mp = if m_code == "n" { &mut meta.mp_n } else { &mut meta.mp_t };
+            mp.played += 1;
+            if win && !self.cheated && !self.noguess_fallback {
+                mp.wins += 1;
+            }
+            let entry = HistoryEntry {
+                t: chrono::Utc::now().timestamp_millis(),
+                d: self.difficulty,
+                m: m_code.to_string(),
+                w: win,
+                ms: self.time_ms,
+                r: self.rows,
+                c: self.cols,
+                n: self.mines,
+                x: self.cheated,
+                f: self.noguess_fallback,
+                rp: self.build_replay_data(),
+            };
+            meta.hist.insert(0, entry);
+            if meta.hist.len() > 200 {
+                meta.hist.truncate(200);
+            }
+            let mut kept = 0usize;
+            for it in &mut meta.hist {
+                if it.rp.is_some() {
+                    kept += 1;
+                    if kept > 20 {
+                        it.rp = None;
+                    }
+                }
+            }
+        } else if win {
+            if let Some(e) = meta.hist.first_mut() {
+                if !e.w {
+                    e.w = true;
+                    e.x = true;
+                    e.ms = self.time_ms;
+                    e.rp = self.build_replay_data();
+                }
+            }
+        }
+
+        if win && !self.cheated {
+            let ms = self.time_ms;
+            if !self.noguess_fallback {
+                meta.wins += 1;
+            }
+            if self.mode == GameMode::NoGuess && !self.noguess_fallback {
+                meta.ng += 1;
+            }
+            if matches!(self.difficulty, Difficulty::Easy | Difficulty::Medium | Difficulty::Hard)
+                && !self.noguess_fallback
+            {
+                let key = self.difficulty.as_str().to_string();
+                let bs = if self.mode == GameMode::NoGuess {
+                    &mut meta.best_ng
+                } else {
+                    &mut meta.best
+                };
+                let prev = bs.get(&key).copied().unwrap_or(u64::MAX);
+                if ms < prev {
+                    is_new_record = true;
+                    bs.insert(key, ms);
+                }
+            }
+            if self.difficulty == Difficulty::Medium && !self.undo_used && self.hints_used == 0 {
+                meta.clean += 1;
+            }
+            if let Some(ref run) = self.active_run {
+                if run.is_daily && !self.noguess_fallback {
+                    let prev = meta.daily.get(&run.daily_date).copied().unwrap_or(u64::MAX);
+                    meta.daily.insert(run.daily_date.clone(), prev.min(ms));
+                } else if run.is_campaign && run.campaign_level == meta.camp {
+                    let need_ng = CAMPAIGN_LEVELS[run.campaign_level].3;
+                    let ok = if need_ng {
+                        self.mode == GameMode::NoGuess && !self.noguess_fallback
+                    } else {
+                        self.mode == GameMode::Traditional
+                    };
+                    if ok {
+                        meta.camp += 1;
+                        let msg = if run.campaign_level < CAMPAIGN_LEVELS.len() - 1 {
+                            format!("第 {} 关通过，下一关已解锁", run.campaign_level + 1)
+                        } else {
+                            "战役已全部通过".to_string()
+                        };
+                        self.show_toast(msg, 2200);
+                    }
+                }
+            }
+        }
+
+        let mut unlocked_names = Vec::new();
+        let now_ts = chrono::Utc::now().timestamp_millis();
+        for (i, def) in ACHIEVEMENTS.iter().enumerate() {
+            if !meta.ach.contains_key(def.name) && achievement_progress(i, meta).0 {
+                meta.ach.insert(def.name.to_string(), now_ts);
+                unlocked_names.push(def.name);
+            }
+        }
+        storage::save_meta(meta);
+        if !unlocked_names.is_empty() {
+            audio.play(SoundEvent::Unlock, sound_enabled);
+            self.show_toast(format!("解锁成就：{}", unlocked_names.join("、")), 2600);
+        }
+        is_new_record
+    }
+
+    pub fn request_hint(&mut self, settings: &Settings, audio: &mut AudioEngine, meta: &mut MetaData) {
+        if self.first_click {
+            self.show_toast("先翻开一格再用提示", 1800);
+            return;
+        }
+        if self.placing {
+            self.show_toast("棋盘生成中", 1500);
+            return;
+        }
+        if self.game_over {
+            self.show_toast("本局已结束", 1500);
+            return;
+        }
+        for i in 0..(self.rows * self.cols) {
+            if self.flagged[i] && self.board[i] != -1 {
+                self.cheated = true;
+                self.hints_used += 1;
+                self.show_toast("有旗子插错了，提示不可靠，已计为使用提示", 2400);
+                return;
+            }
+        }
+        let deadline = Instant::now() + Duration::from_millis(2500);
+        let res = analyze(
+            &self.board,
+            &self.revealed,
+            &self.flagged,
+            self.rows,
+            self.cols,
+            40,
+            SOLVER_MAX_SOLUTIONS,
+            true,
+            true,
+            deadline,
+        );
+        if res.invalid {
+            self.show_toast("标记自相矛盾", 2400);
+            return;
+        }
+        if !res.safe.is_empty() {
+            let pick = res.safe[rand::random::<usize>() % res.safe.len()];
+            self.cheated = true;
+            self.hints_used += 1;
+            self.push_undo();
+            self.useful_clicks += 1;
+            self.open_cells(&[pick], pick.0, pick.1, settings, audio, meta);
+            self.hint_flash = Some((pick.0 * self.cols + pick.1, Instant::now()));
+            audio.play(SoundEvent::Hint, settings.sound_enabled);
+            self.show_toast("已翻开一个安全格", 2200);
+            return;
+        }
+        if !res.mines.is_empty() {
+            let pick = res.mines[rand::random::<usize>() % res.mines.len()];
+            let idx = pick.0 * self.cols + pick.1;
+            self.cheated = true;
+            self.hints_used += 1;
+            self.push_undo();
+            self.flagged[idx] = true;
+            self.flag_count += 1;
+            self.questioned[idx] = false;
+            self.flag_anim_start[idx] = Some((Instant::now(), true));
+            audio.play(SoundEvent::Flag, settings.sound_enabled);
+            self.capture_replay_step("提示标记", false, Some(pick));
+            self.hint_flash = Some((idx, Instant::now()));
+            self.show_toast("没有安全格，已标出一颗确定的雷", 2400);
+            return;
+        }
+        if let Some((r, c, prob)) = pick_lowest_prob(
+            &res,
+            &self.revealed,
+            &self.flagged,
+            self.rows,
+            self.cols,
+            self.mines,
+            self.flag_count,
+        ) {
+            self.cheated = true;
+            self.hints_used += 1;
+            self.hint_flash = Some((r * self.cols + c, Instant::now()));
+            audio.play(SoundEvent::Hint, settings.sound_enabled);
+            self.show_toast(
+                format!("没有确定的格子，已高亮雷概率最低的格子（约 {}%）", (prob * 100.0).round() as u32),
+                2800,
+            );
+        } else {
+            self.show_toast("当前推不出确定的格子", 1800);
+        }
+    }
+}
+
+fn to_base36(mut n: usize) -> String {
+    if n == 0 {
+        return "0".to_string();
+    }
+    const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut buf = Vec::new();
+    while n > 0 {
+        buf.push(DIGITS[n % 36]);
+        n /= 36;
+    }
+    buf.reverse();
+    String::from_utf8(buf).unwrap_or_else(|_| "0".to_string())
+}
