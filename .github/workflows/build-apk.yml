@@ -3,10 +3,15 @@ name: Build Rust Android APK
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
   build-apk:
+    name: Build APK (Rust + NDK + Gradle)
     runs-on: ubuntu-latest
 
     steps:
@@ -46,6 +51,19 @@ jobs:
         with:
           tool: cargo-ndk
 
+      - name: Cache cargo registry & build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - name: Check Rust source compiles
+        run: cargo check --lib --locked
+
       - name: Build Rust Native Libraries (.so)
         run: |
           cargo ndk \
@@ -53,33 +71,68 @@ jobs:
             -t armeabi-v7a \
             -t x86_64 \
             -o android/app/src/main/jniLibs \
-            build --release
+            build --release --locked
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
+      # ---- 可选正式签名：Secrets 齐全才启用，否则构建 debug 包 ----
+      - name: Detect signing secrets
+        id: signing
+        run: |
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ] && \
+             [ -n "${{ secrets.ANDROID_KEY_ALIAS }}" ]; then
+            echo "enabled=true" >> $GITHUB_OUTPUT
+          else
+            echo "enabled=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Restore keystore
+        if: steps.signing.outputs.enabled == 'true'
+        run: |
+          mkdir -p android/app/keystore
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android/app/keystore/release.keystore
+
+      - name: Build Signed Release APK
+        if: steps.signing.outputs.enabled == 'true'
+        working-directory: android
+        env:
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle assembleRelease
+
       - name: Build Debug APK
+        if: steps.signing.outputs.enabled != 'true'
         working-directory: android
         run: gradle assembleDebug
 
-      - name: Rename APK with version
+      - name: Collect APKs
         run: |
           VER=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk "dist/MinesweeperRust-v${VER}-debug.apk"
+          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk "dist/MinesweeperRust-v${VER}-release.apk"
+          fi
+          if [ -f android/app/build/outputs/apk/debug/app-debug.apk ]; then
+            cp android/app/build/outputs/apk/debug/app-debug.apk "dist/MinesweeperRust-v${VER}-debug.apk"
+          fi
+          ls -la dist/
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: minesweeper-rust-debug-apk
-          path: dist/MinesweeperRust-v*-debug.apk
+          name: minesweeper-rust-apk
+          path: dist/MinesweeperRust-v*.apk
           retention-days: 30
+          if-no-files-found: error
 
       - name: Create Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/MinesweeperRust-v*-debug.apk
+          files: dist/MinesweeperRust-v*.apk
           generate_release_notes: true
+          fail_on_unmatched_files: true

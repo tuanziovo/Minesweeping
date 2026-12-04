@@ -5,3 +5,6 @@
 *.apk
 *.keystore
 .DS_Store
+
+# Android signing material
+/android/app/keystore/
