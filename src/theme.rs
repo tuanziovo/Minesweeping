@@ -219,12 +219,26 @@ fn number_colors(kind: NumberPaletteKind, dark: bool) -> [Color32; 9] {
 // 主色推导
 // ============================================================================
 
-pub fn active_hex(state: &ThemeState) -> &str {
+/// 网页版 `activeHex()` 的完整语义，返回要用于生成调色板的 HEX：
+/// - `Some(hex)` —— 走动态 `buildThemeTokens(hex, dark)`；
+/// - `None` —— default 预设（经典紫），网页版不注入 tokens，用 `:root`/`body.dark`
+///   的静态 MD3 色值（见 `build_palette` 中 `static_default_palette`）。
+pub fn active_source(state: &ThemeState) -> Option<String> {
     if let Some(ref c) = state.custom_hex {
         if parse_hex(c).is_some() {
-            return c.as_str();
+            return Some(c.clone());
         }
     }
+    for (id, _, hex) in THEME_PRESETS {
+        if id == state.preset {
+            return if id == "default" { None } else { Some(hex.to_string()) };
+        }
+    }
+    None
+}
+
+/// 兼容保留：非 default 主题的主色 HEX；default 返回兜底 `#6750A4`。
+pub fn active_hex(state: &ThemeState) -> &'static str {
     for (id, _, hex) in THEME_PRESETS {
         if id == state.preset {
             return hex;
@@ -253,7 +267,8 @@ struct Tokens {
     s4: Color32,
     out: Color32,
     outv: Color32,
-    tc: Color32,
+    tertiary_container: Color32,
+    on_tertiary_container: Color32,
     err: Color32,
     errc: Color32,
     onerrc: Color32,
@@ -262,8 +277,6 @@ struct Tokens {
     flag: Color32,
     boom: Color32,
     accent_hover: Color32,
-    tertiary_container: Color32,
-    on_tertiary_container: Color32,
 }
 
 /// 逐行翻译网页版 `buildThemeTokens(hex, dark)`。
@@ -344,18 +357,6 @@ fn build_tokens(hex: &str, dark: bool) -> Tokens {
         get("out")
     };
 
-    // tertiary 容器：网页版未定义，但 MD3 需要，用于战役/成就高亮。
-    let tertiary_container = if dark {
-        hsl_to_color32(h, 25.0, 29.0)
-    } else {
-        hsl_to_color32(h + 50.0, 60.0, 91.0)
-    };
-    let on_tertiary_container = if dark {
-        hsl_to_color32(h + 50.0, 40.0, 91.0)
-    } else {
-        hsl_to_color32(h + 50.0, 45.0, 22.0)
-    };
-
     // 网页版 CSS 变量中固定的语义色（不随主色变化）
     let (err, errc, onerrc) = if dark {
         (
@@ -415,10 +416,18 @@ fn build_tokens(hex: &str, dark: bool) -> Tokens {
         s4: get("s4"),
         out: outline,
         outv: get("outv"),
-        tc: if dark {
+        // 网页版 --tc = hsl(h+50, dark?25%:60%, dark?29%:91%)，
+        // 网页版胜利图标/徽章用它（tertiary container 语义）
+
+        tertiary_container: if dark {
             hsl_to_color32(h + 50.0, 25.0, 29.0)
         } else {
             hsl_to_color32(h + 50.0, 60.0, 91.0)
+        },
+        on_tertiary_container: if dark {
+            hsl_to_color32(h + 50.0, 40.0, 91.0)
+        } else {
+            hsl_to_color32(h + 50.0, 45.0, 22.0)
         },
         err,
         errc,
@@ -428,21 +437,81 @@ fn build_tokens(hex: &str, dark: bool) -> Tokens {
         flag,
         boom,
         accent_hover,
-        tertiary_container: Color32::TRANSPARENT,
-        on_tertiary_container: Color32::TRANSPARENT,
     }
-    .with_tertiary(tertiary_container, on_tertiary_container)
 }
 
-impl Tokens {
-    fn with_tertiary(
-        mut self,
-        tertiary_container: Color32,
-        on_tertiary_container: Color32,
-    ) -> Tokens {
-        self.tertiary_container = tertiary_container;
-        self.on_tertiary_container = on_tertiary_container;
-        self
+/// 网页版静态 default 主题色板（`:root` 浅色 / `body.dark` 深色的固定值）。
+///
+/// 网页版 default 预设（经典紫）时 `activeHex()` 为 `null`，`applyThemeCss()`
+/// 不注入 `buildThemeTokens`，界面直接用这些静态值 —— 必须逐值 1:1 对齐。
+fn static_default_tokens(dark: bool) -> Tokens {
+    fn c(hex: &str) -> Color32 {
+        let [r, g, b] = parse_hex(hex).unwrap_or([0, 0, 0]);
+        Color32::from_rgb(r, g, b)
+    }
+    if dark {
+        Tokens {
+            p: c("#D0BCFF"),
+            onp: c("#381E72"),
+            pc: c("#4F378B"),
+            pfv: c("#4F378B"),
+            sc: c("#4A4458"),
+            onsc: c("#E8DEF8"),
+            bg: c("#141218"),
+            onbg: c("#E6E0E9"),
+            sfdim: c("#141218"),
+            sfbri: c("#3B383E"),
+            onv: c("#CAC4D0"),
+            s0: c("#0F0D13"),
+            s1: c("#1D1B20"),
+            s2: c("#211F26"),
+            s3: c("#2B2930"),
+            s4: c("#36343B"),
+            out: c("#938F99"),
+            outv: c("#49454F"),
+            err: c("#F2B8B5"),
+            errc: c("#8C1D18"),
+            onerrc: c("#F9DEDC"),
+            warn: c("#FDD663"),
+            warn_soft: c("#3E2723"),
+            flag: c("#EF4444"),
+            boom: c("#B3261E"),
+            accent_hover: c("#B69DF8"),
+            tertiary_container: c("#633B48"),
+            on_tertiary_container: c("#FFD8E4"),
+        }
+    } else {
+        Tokens {
+            p: c("#6750A4"),
+            onp: c("#FFFFFF"),
+            pc: c("#EADDFF"),
+            pfv: c("#4F378B"),
+            sc: c("#E8DEF8"),
+            onsc: c("#1D192B"),
+            bg: c("#F2E7F0"),
+            onbg: c("#332B38"),
+            sfdim: c("#E0CFDD"),
+            sfbri: c("#F6ECF4"),
+            onv: c("#5C4F61"),
+            s0: c("#FBF3F9"),
+            s1: c("#F0E2ED"),
+            s2: c("#EBDAE8"),
+            s3: c("#E4CFE0"),
+            s4: c("#DCC4D8"),
+            out: c("#79747E"),
+            outv: c("#CAC4D0"),
+            tertiary_container: c("#FFD8E4"),
+            on_tertiary_container: c("#332B38"),
+            err: c("#B3261E"),
+            errc: c("#F9DEDC"),
+            onerrc: c("#410E0B"),
+            warn: c("#E65100"),
+            warn_soft: c("#FFF3E0"),
+            flag: c("#E53935"),
+            boom: c("#B3261E"),
+            // `--accent-hover:var(--pfv)`
+            accent_hover: c("#4F378B"),
+        }
     }
 }
 
@@ -454,8 +523,12 @@ pub fn build_palette(state: &ThemeState, system_dark: bool) -> Palette {
         AppearanceMode::Dark => true,
     };
 
-    let hex = active_hex(state);
-    let t = build_tokens(hex, dark);
+    let t = match active_source(state) {
+        // 网页版注入 tokens：out.tc = hsl(h+50, 25/60%, 29/91%)（build_tokens 内已算）
+        Some(hex) => build_tokens(&hex, dark),
+        // 网页版不注入 tokens：用 :root / body.dark 静态值
+        None => static_default_tokens(dark),
+    };
 
     // 网页版 `AMOLED_CSS` 覆盖：body.dark{--bg:#000;--sfdim:#000;--s0:#000;
     //   --s1:#0c0c0c;--s2:#111;--s3:#171717;--s4:#1e1e1e;--sfbri:#2a2a2a}
@@ -496,6 +569,9 @@ pub fn build_palette(state: &ThemeState, system_dark: bool) -> Palette {
         primary_fixed_value: t.pfv,
         secondary_container: t.sc,
         on_secondary_container: t.onsc,
+        // 网页版没有 --tertiary-*；胜利图标与徽章直接用 --tc，
+        // 网页版胜利图标/徽章用 --tc；tertiary_container 语义与其一致，
+        // 取 t.tertiary_container（build_tokens 内已按主色推导）。
         tertiary_container: t.tertiary_container,
         on_tertiary_container: t.on_tertiary_container,
         outline: t.out,
