@@ -14,6 +14,8 @@ pub mod ui_settings;
 
 #[cfg(test)]
 mod svg_tests;
+#[cfg(test)]
+mod core_logic_tests;
 
 pub use ui::MinesweeperApp;
 
