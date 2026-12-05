@@ -73,16 +73,36 @@ impl Geo {
         Pos2::new(col as f32 * self.step, row as f32 * self.step)
     }
 
-    /// 在给定区域内，按比例适配出格子的最大边长（对应网页版
-    /// `#board-wrapper` 的 padding + 居中布局）。
+    /// 在给定区域内，按网页版 `layoutBoard()` 的算法算出格子边长。
     ///
-    /// 网页版外框 padding 为 8px（`--board-pad`），间距由 `--board-gap` 决定。
-    pub fn fit(area: Rect, rows: usize, cols: usize, pad: f32, gap: f32) -> Self {
-        let avail_w = (area.width() - pad * 2.0).max(1.0);
-        let avail_h = (area.height() - pad * 2.0).max(1.0);
-        let cs_w = (avail_w - (cols as f32 - 1.0) * gap) / cols as f32;
-        let cs_h = (avail_h - (rows as f32 - 1.0) * gap) / rows as f32;
-        let cs = cs_w.min(cs_h).floor().max(6.0);
+    /// 网页版原文：
+    /// ```js
+    /// const { gap, px, py } = boardPad();       // gap=1.5
+    ///                                              // px = area.paddingL+R + wrapper.paddingL+R
+    /// const aw = Math.max(240, dom.area.clientWidth  - px);
+    /// const ah = Math.max(240, dom.area.clientHeight - py);
+    /// const cs = Math.floor(Math.min((aw - (cols-1)*gap) / cols,
+    ///                                (ah - (rows-1)*gap) / rows));
+    /// const mob = innerWidth < 640;
+    /// R.cellSize = clamp(cs, mob ? 21 : 28, mob ? 46 : 56);
+    /// ```
+    ///
+    /// 注意两点，旧版都漏了：
+    /// 1. 可用尺寸有 **240px 下限**（`Math.max(240, …)`）；
+    /// 2. 格子边长有 **双向 clamp**（移动端 21–46，桌面端 28–56），
+    ///    屏幕足够大时格子不会无限变大，而是居中留白。
+    pub fn fit(area: Rect, rows: usize, cols: usize, pad: f32, gap: f32, mobile: bool) -> Self {
+        // `px` = area 左右 padding(8+8) + wrapper 左右 padding(pad*2)
+        let px = 8.0 * 2.0 + pad * 2.0;
+        let py = 8.0 * 2.0 + pad * 2.0;
+        let aw = (area.width() - px).max(240.0);
+        let ah = (area.height() - py).max(240.0);
+        let cs_w = (aw - (cols as f32 - 1.0) * gap) / cols as f32;
+        let cs_h = (ah - (rows as f32 - 1.0) * gap) / rows as f32;
+        let raw = cs_w.min(cs_h).floor();
+        // `clamp(cs, mob ? 21 : 28, mob ? 46 : 56)`
+        let (lo, hi) = if mobile { (21.0, 46.0) } else { (28.0, 56.0) };
+        let cs = raw.clamp(lo, hi);
         Self::new(rows, cols, cs, gap)
     }
 }
@@ -657,14 +677,21 @@ pub fn compute_board_geometry(
     scale: f32,
     offset: Vec2,
 ) -> (f32, f32, Rect) {
-    let gap = 2.0_f32;
-    let pad = 8.0_f32; // 网页版 --board-pad
-    let aw = (area.width() - pad * 2.0).max(120.0);
-    let ah = (area.height() - pad * 2.0).max(120.0);
-    let base_cs = ((aw - (cols as f32 - 1.0) * gap) / cols as f32)
+    // 网页版 `--board-gap:1.5`、`--board-pad:8px`
+    let gap = 1.5_f32;
+    let pad = 8.0_f32;
+    // `boardPad()` 把 `#game-area` 的 padding(8) 与 `#board-wrapper` 的 padding(pad) 都计入
+    let px = 8.0 * 2.0 + pad * 2.0;
+    let py = 8.0 * 2.0 + pad * 2.0;
+    let aw = (area.width() - px).max(240.0);
+    let ah = (area.height() - py).max(240.0);
+    let raw = ((aw - (cols as f32 - 1.0) * gap) / cols as f32)
         .min((ah - (rows as f32 - 1.0) * gap) / rows as f32)
-        .floor()
-        .clamp(8.0, 64.0);
+        .floor();
+    // `clamp(cs, mob ? 21 : 28, mob ? 46 : 56)` —— 移动端以 640px 为界
+    let mobile = area.width() < 640.0;
+    let (lo, hi) = if mobile { (21.0, 46.0) } else { (28.0, 56.0) };
+    let base_cs = raw.clamp(lo, hi);
     let cs = base_cs * scale;
     let scaled_gap = gap * scale;
     let step = cs + scaled_gap;
@@ -760,8 +787,41 @@ pub fn render_game_board(
         compute_board_geometry(area, game.rows, game.cols, view.scale, view.offset);
     let painter = ui.painter_at(area);
 
-    // 棋盘外框（对应网页版 #board-wrapper 的圆角 + 边框）
+    // 棋盘外框（对应网页版 #board-wrapper）
+    //
+    // CSS：`padding:var(--board-pad); background:var(--wrap-bg); border-radius:12px;
+    //       box-shadow:0 1px 3px #0000001f; border:1px solid var(--border)`
+    // 深色：`box-shadow:0 1px 2px #00000059, 0 8px 24px #00000047`
     let wrapper = board_rect.expand(8.0);
+    if pal.dark {
+        // 下移 1px、模糊 2px 的紧贴阴影
+        painter.rect_filled(
+            wrapper.translate(Vec2::new(0.0, 1.0)).expand(1.0),
+            Rounding::same(13.0),
+            Color32::from_black_alpha(0x59),
+        );
+        // 大范围柔和阴影（8px 下移、24px 扩散）
+        for i in (1..=10).rev() {
+            let grow = i as f32 * 2.4;
+            let a = (0x47 as f32 / 10.0 * (11 - i) as f32 * 0.55) as u8;
+            painter.rect_filled(
+                wrapper.translate(Vec2::new(0.0, 8.0)).expand(grow),
+                Rounding::same(12.0 + grow),
+                Color32::from_black_alpha(a),
+            );
+        }
+    } else {
+        // `0 1px 3px #0000001f`
+        for i in (1..=4).rev() {
+            let grow = i as f32 * 0.75;
+            let a = (0x1f as f32 / 4.0 * (5 - i) as f32) as u8;
+            painter.rect_filled(
+                wrapper.translate(Vec2::new(0.0, 1.0)).expand(grow),
+                Rounding::same(12.0 + grow),
+                Color32::from_black_alpha(a),
+            );
+        }
+    }
     painter.rect_filled(wrapper, Rounding::same(12.0), pal.surface1);
     painter.rect_stroke(
         wrapper,
