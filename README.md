@@ -38,7 +38,7 @@ Material Design 3 风格扫雷，**双版本并行**：
 | `#modal` | `Window` + `ui.label` 堆文字 | 居中 420px，图标 72×72 r24，2 列统计卡 |
 
 `egui::Window` 会带上与网页版完全不同的边框、标题栏、阴影和内边距，
-月就是“看着不像”的首因。现在全部改为 `ctx.layer_painter` 自绘。
+这就是“看着不像”的首因。现在全部改为 `ctx.layer_painter` 自绘。
 
 ### 2. 图标：真 SVG 路径，不用 emoji
 
@@ -94,7 +94,22 @@ HEX 主色**下两版配色一致。
 
 ## 📱 下载 APK
 
-由 GitHub Actions 自动构建，无需本地环境：
+### 方式一：直接下载已发布版本（推荐）
+
+前往 [**Releases**](https://github.com/tuanziovo/Minesweeping/releases/latest) 页面，
+下载 `MinesweeperRust-v2.0.0-debug.apk`（约 7.1 MB）。
+
+| 项目 | 值 |
+|---|---|
+| 文件 | `MinesweeperRust-v2.0.0-debug.apk` |
+| 大小 | 7,481,552 字节 |
+| SHA-256 | `ab84a32a5a0cf4f9169cf0a921805989287475cd73f46dea486115ac70635198` |
+| 签名 | debug（可直接安装，不适合上架） |
+| 架构 | `arm64-v8a` / `armeabi-v7a` / `x86_64` |
+
+### 方式二：从 Actions 产物下载
+
+每次推送到 `main` 都会自动构建，无需本地环境：
 
 1. 前往 [**Actions**](https://github.com/tuanziovo/Minesweeping/actions) 页面
 2. 选择最近一次 **Build Rust Android APK** 运行
