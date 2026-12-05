@@ -6,6 +6,11 @@ on:
     tags: [ 'v*' ]
   workflow_dispatch:
 
+# `softprops/action-gh-release` 需要 contents:write 才能创建 Release，
+# 否则会报 403 Resource not accessible by integration。
+permissions:
+  contents: write
+
 env:
   CARGO_TERM_COLOR: always
 
