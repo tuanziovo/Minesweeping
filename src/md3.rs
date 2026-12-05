@@ -1107,8 +1107,8 @@ pub fn range_row(
 }
 
 /// 数字输入框 —— 对应网页版 `.custom-row input`。
-///
 /// 规格：`padding:8px 10px; border:1px solid var(--border); border-radius:14px;
+///       background:var(--s0); text-align:center; font-size:14px; font-weight:700`
 ///       background:var(--s0); text-align:center; font-size:14px; font-weight:700`
 pub fn num_field(
     ui: &mut Ui,
@@ -1146,4 +1146,222 @@ pub fn num_field(
         }
     });
     changed
+}// ============================================================================
+// 顶栏专用组件（带尺寸参数，适配响应式）
+// ============================================================================
+
+/// 顶栏统计卡片（可指定尺寸）—— 对应 `.stat-item`。
+///
+/// CSS：`flex:1; padding:4px 8px; border-radius:12px; background:var(--s2);
+///      font-size:11px; color:var(--muted)`（窄屏 `padding:3px 5px`）
+/// `.stat-row{gap:4px}`、`.stat-value{font-size:16px/800; line-height:1.1}`、
+/// `.stat-label{font-size:10px; margin-top:1px}`
+pub fn stat_item_sized(
+    ui: &mut Ui,
+    icon: Option<&crate::svg::LazyIcon>,
+    icon_color: Color32,
+    value: &str,
+    label: &str,
+    pal: &Palette,
+    width: f32,
+    height: f32,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
+    let painter = ui.painter();
+    painter.rect_filled(rect, Rounding::same(12.0), pal.surface2);
+
+    let value_size = font_size::STAT_VALUE;
+    let icon_size = 13.0;
+    let gap = 4.0;
+    let text_w = painter
+        .layout_no_wrap(
+            value.to_string(),
+            FontId::new(value_size, FontFamily::Proportional),
+            Color32::WHITE,
+        )
+        .size()
+        .x;
+    let icon_w = if icon.is_some() { icon_size + gap } else { 0.0 };
+    let row_w = icon_w + text_w;
+    let row_x = rect.center().x - row_w * 0.5;
+    // `padding:4px 8px` → 内容从 top+4 开始，stat-value 行高 1.1
+    let row_cy = rect.top() + 4.0 + value_size * 1.1 * 0.5;
+
+    if let Some(ic) = icon {
+        ic.draw(
+            &painter,
+            Pos2::new(row_x + icon_size * 0.5, row_cy),
+            icon_size,
+            icon_color,
+        );
+    }
+    painter.text(
+        Pos2::new(row_x + icon_w + text_w * 0.5, row_cy),
+        egui::Align2::CENTER_CENTER,
+        value,
+        FontId::new(value_size, FontFamily::Proportional),
+        pal.on_bg,
+    );
+    // `.stat-label{margin-top:1px}`
+    painter.text(
+        Pos2::new(
+            rect.center().x,
+            rect.top() + 4.0 + value_size * 1.1 + 1.0 + font_size::STAT_LABEL * 0.5,
+        ),
+        egui::Align2::CENTER_CENTER,
+        label,
+        FontId::new(font_size::STAT_LABEL, FontFamily::Proportional),
+        pal.on_variant,
+    );
+    resp
+}
+
+/// 顶栏计时器统计项 —— 对应 `.stat-item.stat-item-timer`。
+///
+/// 特殊之处是小数部分用 `.cs{font-size:.58em; font-weight:700; opacity:.72; margin-left:1px}`
+/// 缩小显示，且窄屏时隐藏时钟图标。
+pub fn stat_item_timer(
+    ui: &mut Ui,
+    icon_color: Color32,
+    main: &str,
+    frac: &str,
+    label: &str,
+    pal: &Palette,
+    width: f32,
+    height: f32,
+    show_icon: bool,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
+    let painter = ui.painter();
+    painter.rect_filled(rect, Rounding::same(12.0), pal.surface2);
+
+    let value_size = font_size::STAT_VALUE;
+    let icon_size = 12.0;
+    let gap = 4.0;
+
+    let main_w = painter
+        .layout_no_wrap(
+            main.to_string(),
+            FontId::new(value_size, FontFamily::Proportional),
+            Color32::WHITE,
+        )
+        .size()
+        .x;
+    let frac_w = if frac.is_empty() {
+        0.0
+    } else {
+        painter
+            .layout_no_wrap(
+                frac.to_string(),
+                FontId::new(value_size * 0.58, FontFamily::Proportional),
+                Color32::WHITE,
+            )
+            .size()
+            .x
+    };
+    let icon_w = if show_icon { icon_size + gap } else { 0.0 };
+    let row_w = icon_w + main_w + frac_w;
+    let row_x = rect.center().x - row_w * 0.5;
+    let row_cy = rect.top() + 4.0 + value_size * 1.1 * 0.5;
+
+    if show_icon {
+        crate::svg::stroke_icons::CLOCK.draw(
+            &painter,
+            Pos2::new(row_x + icon_size * 0.5, row_cy),
+            icon_size,
+            icon_color,
+        );
+    }
+    painter.text(
+        Pos2::new(row_x + icon_w, row_cy),
+        egui::Align2::LEFT_CENTER,
+        main,
+        FontId::new(value_size, FontFamily::Proportional),
+        pal.on_bg,
+    );
+    if !frac.is_empty() {
+        // `.cs{opacity:.72}` —— 用与背景混合近似
+        painter.text(
+            Pos2::new(row_x + icon_w + main_w + 1.0, row_cy + value_size * 0.05),
+            egui::Align2::LEFT_CENTER,
+            frac,
+            FontId::new(value_size * 0.58, FontFamily::Proportional),
+            crate::theme::mix_opaque(pal.on_bg, pal.surface2, 0.72),
+        );
+    }
+    painter.text(
+        Pos2::new(
+            rect.center().x,
+            rect.top() + 4.0 + value_size * 1.1 + 1.0 + font_size::STAT_LABEL * 0.5,
+        ),
+        egui::Align2::CENTER_CENTER,
+        label,
+        FontId::new(font_size::STAT_LABEL, FontFamily::Proportional),
+        pal.on_variant,
+    );
+    resp
+}
+
+/// 图标按钮（可指定宽度）—— 对应 `.btn.icon-btn`。
+///
+/// CSS：`width:36px; padding:0; display:flex; align-items:center;
+///      justify-content:center; border:1px solid var(--out); border-radius:999px`
+/// 禁用：`.icon-btn:disabled{opacity:.38}`（图标与边框都变淡）
+pub fn icon_button_sized(
+    ui: &mut Ui,
+    icon: &crate::svg::LazyIcon,
+    pal: &Palette,
+    enabled: bool,
+    width: f32,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 34.0), Sense::click());
+    let painter = ui.painter();
+    let (fg, border) = if enabled {
+        (pal.primary, pal.outline)
+    } else {
+        (
+            crate::theme::mix_opaque(pal.primary, pal.surface1, 0.38),
+            crate::theme::mix_opaque(pal.outline, pal.surface1, 0.38),
+        )
+    };
+    if resp.hovered() && enabled {
+        painter.rect_filled(
+            rect,
+            Rounding::same(999.0),
+            crate::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
+        );
+    }
+    painter.rect_stroke(rect, Rounding::same(999.0), Stroke::new(1.0, border));
+    icon.draw(&painter, rect.center(), 15.0, fg);
+    resp
+}
+
+/// 描边图标按钮 —— 同 `icon_button_sized`，但图标是描边型。
+pub fn icon_button_stroke_sized(
+    ui: &mut Ui,
+    icon: &crate::svg::StrokeIcon,
+    pal: &Palette,
+    enabled: bool,
+    width: f32,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 34.0), Sense::click());
+    let painter = ui.painter();
+    let (fg, border) = if enabled {
+        (pal.primary, pal.outline)
+    } else {
+        (
+            crate::theme::mix_opaque(pal.primary, pal.surface1, 0.38),
+            crate::theme::mix_opaque(pal.outline, pal.surface1, 0.38),
+        )
+    };
+    if resp.hovered() && enabled {
+        painter.rect_filled(
+            rect,
+            Rounding::same(999.0),
+            crate::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
+        );
+    }
+    painter.rect_stroke(rect, Rounding::same(999.0), Stroke::new(1.0, border));
+    icon.draw(&painter, rect.center(), 15.0, fg);
+    resp
 }

@@ -291,93 +291,147 @@ impl MinesweeperApp {
         ctx.set_visuals(visuals);
     }
 
-    fn draw_top_bar(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        fn draw_top_bar(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         // 对应网页版 #top-bar：
-        //   min-height:56px; padding:8px 14px; background:var(--s1);
-        //   border-bottom:1px solid var(--border); box-shadow:0 1px 2px #0000000f
-        let bar_h = 56.0;
+        //   `min-height:56px; padding:8px 14px; background:var(--s1);
+        //    border-bottom:1px solid var(--border); box-shadow:0 1px 2px #0000000f;
+        //    display:flex; justify-content:space-between; align-items:center; gap:8px`
+        //
+        // 响应式（`@media (max-width:640px)`）：
+        //   `padding:7px 8px; gap:5px`，#top-bar-stats/actions `gap:4px`，
+        //   `.stat-item{padding:3px 5px}`，`.btn:not(.icon-btn){padding:7px 12px}`
+        // 更窄（`@media (max-width:360px)`）：
+        //   `gap:3px`，`.icon-btn{width:30px}`，`.stat-item-timer{flex:1.65}`
         let full_w = ui.available_width();
+        let mobile = full_w < 640.0;
+        let tiny = full_w < 360.0;
+
+        let pad_x = if mobile { 8.0 } else { 14.0 };
+        let pad_y = if mobile { 7.0 } else { 8.0 };
+        let item_gap = if tiny {
+            3.0
+        } else if mobile {
+            4.0
+        } else {
+            6.0
+        };
+        let bar_h = 56.0;
+        let stat_h = 40.0;
+        let icon_btn_w = if tiny { 30.0 } else { 36.0 };
+
         let (bar_rect, _) =
             ui.allocate_exact_size(egui::vec2(full_w, bar_h), egui::Sense::hover());
-        ui.painter().rect_filled(bar_rect, Rounding::ZERO, pal.surface1);
-        // 底部分隔线
-        ui.painter().hline(
+        let p = ui.painter();
+        p.rect_filled(bar_rect, Rounding::ZERO, pal.surface1);
+        // `box-shadow:0 1px 2px #0000000f`
+        p.rect_filled(
+            Rect::from_min_size(
+                Pos2::new(bar_rect.left() + 1.0, bar_rect.bottom()),
+                Vec2::new(bar_rect.width() - 2.0, 2.0),
+            ),
+            Rounding::ZERO,
+            Color32::from_black_alpha(0x0f),
+        );
+        // `border-bottom:1px solid var(--border)`
+        p.hline(
             bar_rect.x_range(),
             bar_rect.bottom() - 0.5,
             Stroke::new(1.0, pal.border),
         );
 
         let mut bar_ui = ui.child_ui(
-            bar_rect.shrink2(egui::vec2(14.0, 8.0)),
+            bar_rect.shrink2(egui::vec2(pad_x, pad_y)),
             egui::Layout::left_to_right(egui::Align::Center),
             None,
         );
 
-        // --- 左侧统计区（flex:1）---
-        let stats_w = full_w - 14.0 * 2.0 - 176.0; // 右侧按钮预留
+        // === 右侧操作区宽度先算，剩下的给统计区 ===
+        // `.icon-btn{width:36px}` / `.btn-primary{min-height:34px; padding:7px 12px}`
+        let restart_w = 62.0_f32;
+        let actions_w = icon_btn_w * 3.0 + restart_w + item_gap * 3.0;
+        let stats_w = (bar_rect.width() - pad_x * 2.0 - actions_w - item_gap).max(80.0);
+
+        // --- 左侧统计区（`#top-bar-stats{flex:1; gap:6px}`）---
         let mut stats_ui = bar_ui.child_ui(
-            Rect::from_min_size(
-                bar_ui.cursor().min,
-                egui::vec2(stats_w, bar_h - 16.0),
-            ),
+            Rect::from_min_size(bar_ui.cursor().min, egui::vec2(stats_w, stat_h)),
             egui::Layout::left_to_right(egui::Align::Center),
             None,
         );
-        stats_ui.spacing_mut().item_spacing.x = 6.0;
+        stats_ui.spacing_mut().item_spacing.x = item_gap;
+
+        // `.stat-item{flex:1; padding:4px 8px; border-radius:12px; background:var(--s2)}`
+        // `.stat-item-timer{flex:1.45}`，窄屏 360 以下 `flex:1.65`
+        let timer_flex = if tiny { 1.65 } else { 1.45 };
+        let gap_total = item_gap * 2.0;
+        let base = (stats_w - gap_total) / (1.0 + timer_flex + 1.0);
 
         let rem_mines = self.game.mines.saturating_sub(self.game.flag_count);
-        md3::stat_item(
+        md3::stat_item_sized(
             &mut stats_ui,
             Some(&crate::svg::icons::MINE_SMALL),
             pal.boom,
             &rem_mines.to_string(),
             "雷",
             pal,
-            1.0,
+            base,
+            stat_h,
         );
 
         let ms = self.game.current_time_ms();
         let sec = ms / 1000;
-        let cs = (ms % 1000) / 10;
-        let time_str = if self.game.first_click {
-            fmt_sec(sec)
+        let cs_part = (ms % 1000) / 10;
+        let time_main = fmt_sec(sec);
+        let time_frac = if self.game.first_click {
+            String::new()
         } else {
-            format!("{}.{:02}", fmt_sec(sec), cs)
+            format!(".{:02}", cs_part)
         };
-        md3::stat_item(
+        md3::stat_item_timer(
             &mut stats_ui,
-            Some(&crate::svg::icons::CLOCK),
             pal.on_variant,
-            &time_str,
+            &time_main,
+            &time_frac,
             "用时",
             pal,
-            1.45,
+            base * timer_flex,
+            stat_h,
+            // `@media(max-width:640px){.stat-item-timer .stat-row>svg{display:none}}`
+            !mobile,
         );
 
-        md3::stat_item(
+        md3::stat_item_sized(
             &mut stats_ui,
             Some(&crate::svg::icons::FLAG),
             pal.flag,
             &self.game.flag_count.to_string(),
             "旗",
             pal,
-            1.0,
+            base,
+            stat_h,
         );
 
-        // --- 右侧操作区 ---
-        let actions_rect = Rect::from_min_size(
-            egui::pos2(bar_rect.right() - 14.0 - 170.0, bar_rect.top() + 10.0),
-            egui::vec2(170.0, 36.0),
-        );
+        // --- 右侧操作区（`#top-bar-actions{display:flex; gap:6px}`）---
+        let actions_left = bar_rect.right() - pad_x - actions_w;
         let mut act_ui = bar_ui.child_ui(
-            actions_rect,
+            Rect::from_min_size(
+                Pos2::new(actions_left, bar_rect.top() + pad_y),
+                egui::vec2(actions_w, stat_h),
+            ),
             egui::Layout::right_to_left(egui::Align::Center),
             None,
         );
-        act_ui.spacing_mut().item_spacing.x = 6.0;
+        act_ui.spacing_mut().item_spacing.x = item_gap;
 
-        // 设置
-        if md3::icon_button(&mut act_ui, &crate::svg::icons::SETTINGS, pal, true).clicked() {
+        // 设置（`.btn.icon-btn`，15px 图标）
+        if md3::icon_button_sized(
+            &mut act_ui,
+            &crate::svg::icons::SETTINGS,
+            pal,
+            true,
+            icon_btn_w,
+        )
+        .clicked()
+        {
             self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
             if self.game.timer_running && !self.game.game_over {
                 self.game.stop_timer();
@@ -385,9 +439,8 @@ impl MinesweeperApp {
             self.overlay = ActiveOverlay::Settings;
         }
 
-        // 重开
-        let restart_btn = md3::button_primary_sized(&mut act_ui, "重开", 62.0, 34.0, pal);
-        if restart_btn.clicked() {
+        // 重开（`.btn.btn-primary`，`min-height:34px`）
+        if md3::button_primary_sized(&mut act_ui, "重开", restart_w, 34.0, pal).clicked() {
             if self.game.can_continue()
                 && self
                     .confirm_restart_at
@@ -401,17 +454,34 @@ impl MinesweeperApp {
             }
         }
 
-        // 提示
+        // 提示（描边灯泡图标）
         let hint_ok = !self.game.placing;
-        if md3::icon_button(&mut act_ui, &crate::svg::icons::HINT, pal, hint_ok).clicked() && hint_ok
+        if md3::icon_button_stroke_sized(
+            &mut act_ui,
+            &crate::svg::stroke_icons::HINT,
+            pal,
+            hint_ok,
+            icon_btn_w,
+        )
+        .clicked()
+            && hint_ok
         {
             self.game
                 .request_hint(&self.settings, &mut self.audio, &mut self.meta);
         }
 
-        // 撤销
+        // 撤销（描边箭头图标）
         let undo_ok = self.game.can_undo();
-        if md3::icon_button(&mut act_ui, &crate::svg::icons::UNDO, pal, undo_ok).clicked() && undo_ok {
+        if md3::icon_button_stroke_sized(
+            &mut act_ui,
+            &crate::svg::stroke_icons::UNDO,
+            pal,
+            undo_ok,
+            icon_btn_w,
+        )
+        .clicked()
+            && undo_ok
+        {
             self.game
                 .perform_undo(&mut self.audio, self.settings.sound_enabled);
         }
