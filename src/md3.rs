@@ -259,14 +259,16 @@ pub fn close_button(ui: &mut Ui, pal: &Palette) -> Response {
             crate::theme::mix_opaque(pal.on_bg, Color32::TRANSPARENT, 0.08),
         );
     }
-    painter.text(
-        rect.center(),
-        ALIGN2_CENTER,
-        "✕",
-        FontId::new(16.0, FontFamily::Proportional),
-        pal.on_variant,
-    );
+    draw_x(painter, rect.center(), 5.5, 1.8, pal.on_variant);
     resp
+}
+
+/// 用两条线段画“×”，不依赖字体里有没有 ✕ (U+2715) 字形
+/// （Android 系统字体常缺这个字符，会显示成豆腐块）。
+pub fn draw_x(painter: &egui::Painter, c: Pos2, half: f32, width: f32, color: Color32) {
+    let s = egui::Stroke::new(width, color);
+    painter.line_segment([Pos2::new(c.x - half, c.y - half), Pos2::new(c.x + half, c.y + half)], s);
+    painter.line_segment([Pos2::new(c.x - half, c.y + half), Pos2::new(c.x + half, c.y - half)], s);
 }
 
 /// 圆形图标按钮（主页导航用）—— 对应网页版 `.home-nav button i`。

@@ -1029,10 +1029,7 @@ impl MinesweeperApp {
         let w = (screen.width() * 0.86).min(320.0);
         let h = 24.0 + 24.0 + 16.0 + 20.0 + 16.0 + 34.0 + 24.0;
         let rect = Rect::from_center_size(screen.center(), Vec2::new(w, h));
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::new("back_confirm_panel"),
-        ));
+        let painter = crate::ui_pages::ordered_painter(ctx, "back_confirm_panel");
         // `box-shadow:0 8px 32px #0005`
         for i in (1..=8).rev() {
             let grow = i as f32 * 2.0;
@@ -1113,7 +1110,22 @@ impl MinesweeperApp {
 impl eframe::App for MinesweeperApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = Instant::now();
-        let system_dark = ctx.style().visuals.dark_mode;
+        // 系统深浅色必须读 winit 上报的 system_theme。旧代码读的是
+        // `ctx.style().visuals.dark_mode`，而那是 apply_egui_visuals 上一帧自己设的，
+        // “跟随系统”因此永远停在初始值、不会随系统切换。
+        // system_theme 只在变化时上报，所以缓存最近一次的值。
+        let sys_key = egui::Id::new("system_dark_cache");
+        let system_dark = {
+            let reported = ctx.input(|i| i.raw.system_theme);
+            match reported {
+                Some(t) => {
+                    let d = t == egui::Theme::Dark;
+                    ctx.data_mut(|m| m.insert_temp(sys_key, d));
+                    d
+                }
+                None => ctx.data(|m| m.get_temp::<bool>(sys_key)).unwrap_or(true),
+            }
+        };
         let pal = build_palette(&self.theme_state, system_dark);
         self.apply_egui_visuals(ctx, &pal);
 
@@ -1172,11 +1184,11 @@ impl eframe::App for MinesweeperApp {
                             crate::theme::mix_opaque(pal.warn, Color32::TRANSPARENT, 0.18),
                         );
                     }
-                    p.text(
+                    crate::md3::draw_x(
+                        &p,
                         close_r.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "✕",
-                        egui::FontId::new(12.0, FontFamily::Proportional),
+                        4.0,
+                        1.5,
                         crate::theme::mix_color(pal.warn, pal.on_bg, 0.45),
                     );
                     if resp.clicked() {
@@ -1257,35 +1269,68 @@ impl eframe::App for MinesweeperApp {
     }
 }
 
-fn load_cjk_fonts(ctx: &egui::Context) {
-    let candidates = [
-        "/system/fonts/NotoSansCJK-Regular.ttc",
-        "/system/fonts/NotoSansSC-Regular.otf",
-        "/system/fonts/DroidSansFallback.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "C:\\Windows\\Fonts\\msyh.ttc",
-        "C:\\Windows\\Fonts\\simhei.ttf",
-        "/System/Library/Fonts/PingFang.ttc",
+/// 在系统字体里找一份能显示简体中文的字体（Android / 桌面）。
+///
+/// 返回 (字节, ttc 内的字体序号)。`NotoSansCJK-Regular.ttc` 里的顺序是
+/// JP, KR, SC, TC, HK —— 序号 0 是日文字形，会让简体字的部分字形变成日式写法，
+/// 所以 `.ttc` 要选 SC（序号 2）。
+fn find_cjk_font() -> Option<(Vec<u8>, u32)> {
+    // (路径, ttc 序号)
+    let known: [(&str, u32); 14] = [
+        ("/system/fonts/NotoSansCJK-Regular.ttc", 2),
+        ("/system/fonts/NotoSansSC-Regular.otf", 0),
+        ("/system/fonts/NotoSansSC-Regular.ttf", 0),
+        ("/system/fonts/NotoSansCJKsc-Regular.otf", 0),
+        ("/system/fonts/SysSans-Hans-Regular.ttf", 0),
+        ("/system/fonts/MiSansVF.ttf", 0),
+        ("/system/fonts/HarmonyOS_Sans_SC_Regular.ttf", 0),
+        ("/system/fonts/DroidSansFallbackFull.ttf", 0),
+        ("/system/fonts/DroidSansFallback.ttf", 0),
+        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2),
+        ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 2),
+        ("C:\\Windows\\Fonts\\msyh.ttc", 0),
+        ("C:\\Windows\\Fonts\\simhei.ttf", 0),
+        ("/System/Library/Fonts/PingFang.ttc", 0),
     ];
-    for path in candidates {
+    for (path, idx) in known {
         if let Ok(bytes) = std::fs::read(path) {
-            let mut fonts = FontDefinitions::default();
-            fonts
-                .font_data
-                .insert("cjk".to_owned(), FontData::from_owned(bytes).into());
-            fonts
-                .families
-                .entry(FontFamily::Proportional)
-                .or_default()
-                .push("cjk".to_owned());
-            fonts
-                .families
-                .entry(FontFamily::Monospace)
-                .or_default()
-                .push("cjk".to_owned());
-            ctx.set_fonts(fonts);
-            return;
+            return Some((bytes, idx));
         }
     }
+    // 厂商 ROM 的字体文件名五花八门：扫描 /system/fonts，挑名字里带 CJK / SC / Hans 的。
+    if let Ok(rd) = std::fs::read_dir("/system/fonts") {
+        let mut names: Vec<String> = rd
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| {
+                let l = n.to_lowercase();
+                (l.ends_with(".ttf") || l.ends_with(".otf") || l.ends_with(".ttc"))
+                    && (l.contains("cjk") || l.contains("-sc") || l.contains("hans") || l.contains("sc-"))
+                    && !l.contains("serif")
+                    && !l.contains("bold")
+            })
+            .collect();
+        names.sort();
+        for n in names {
+            if let Ok(bytes) = std::fs::read(format!("/system/fonts/{n}")) {
+                let idx = if n.to_lowercase().ends_with(".ttc") { 2 } else { 0 };
+                return Some((bytes, idx));
+            }
+        }
+    }
+    None
+}
+
+fn load_cjk_fonts(ctx: &egui::Context) {
+    let Some((bytes, index)) = find_cjk_font() else {
+        return;
+    };
+    let mut data = FontData::from_owned(bytes);
+    data.index = index;
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert("cjk".to_owned(), data.into());
+    for fam in [FontFamily::Proportional, FontFamily::Monospace] {
+        fonts.families.entry(fam).or_default().push("cjk".to_owned());
+    }
+    ctx.set_fonts(fonts);
 }

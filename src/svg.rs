@@ -26,6 +26,9 @@ pub struct SvgPath {
 pub struct SvgPart {
     pub vertices: Vec<Pos2>,
     pub indices: Vec<u32>,
+    /// 外环与洞环的轮廓折线（24×24 坐标），用于绘制抗锯齿描边，
+    /// 因为 egui 的 `Mesh` 本身不做抗锯齿，边缘会出现锯齿。
+    pub rings: Vec<Vec<Pos2>>,
 }
 
 impl SvgPath {
@@ -283,7 +286,13 @@ pub fn parse_path(d: &str) -> Vec<Vec<Seg>> {
         };
     }
 
+    // 上一条曲线命令的末端控制点（供 S/s、T/t 做反射）
+    let mut prev_c: Option<(f32, f32)> = None;
+    let mut prev_q: Option<(f32, f32)> = None;
+
     while let Some(c) = sc.cmd() {
+        let last_c = prev_c.take();
+        let last_q = prev_q.take();
         match c {
             b'M' => {
                 flush!();
@@ -409,6 +418,7 @@ pub fn parse_path(d: &str) -> Vec<Vec<Seg>> {
                     for (px, py) in cubic_to_points(cx, cy, ax1, ay1, ax2, ay2, ax, ay) {
                         current.push(Seg::LineTo(px, py));
                     }
+                    prev_c = Some((ax2, ay2));
                     cx = ax;
                     cy = ay;
                     sc.skip_ws();
@@ -418,38 +428,84 @@ pub fn parse_path(d: &str) -> Vec<Vec<Seg>> {
                     }
                 }
             }
-            b'S' | b's' | b'Q' | b'q' | b'T' | b't' => {
-                // 二次曲线 / 平滑三次曲线，按二次近似处理
-                let _n_params = match c { b'S' | b's' => 4, _ => 4 };
-                let rel = c.is_ascii_lowercase();
+            b'S' | b's' => {
+                // 平滑三次贝塞尔：x2 y2 x y；第一控制点为上一条三次曲线
+                // 第二控制点关于当前点的反射。
+                let rel = c == b's';
+                let mut last = last_c;
                 loop {
-                    let mut params = [0.0f32; 4];
-                    let mut got = true;
-                    for p in &mut params {
-                        match sc.number() {
-                            Some(v) => *p = v,
-                            None => { got = false; break; }
-                        }
-                    }
-                    if !got {
+                    let (Some(x2), Some(y2), Some(x), Some(y)) =
+                        (sc.number(), sc.number(), sc.number(), sc.number())
+                    else {
                         break;
-                    }
-                    let (ax, ay) = if rel {
-                        (cx + params[2], cy + params[3])
-                    } else {
-                        (params[2], params[3])
                     };
-                    let (qx1, qy1) = if rel {
-                        (cx + params[0], cy + params[1])
+                    let (ax2, ay2, ax, ay) = if rel {
+                        (cx + x2, cy + y2, cx + x, cy + y)
                     } else {
-                        (params[0], params[1])
+                        (x2, y2, x, y)
                     };
-                    for (px, py) in quadratic_to_points(cx, cy, qx1, qy1, ax, ay) {
+                    let (ax1, ay1) = match last {
+                        Some((px, py)) => (2.0 * cx - px, 2.0 * cy - py),
+                        None => (cx, cy),
+                    };
+                    for (px, py) in cubic_to_points(cx, cy, ax1, ay1, ax2, ay2, ax, ay) {
                         current.push(Seg::LineTo(px, py));
                     }
+                    last = Some((ax2, ay2));
+                    prev_c = last;
                     cx = ax;
                     cy = ay;
-                    sc.skip_ws();
+                    match sc.peek() {
+                        Some(n) if n.is_ascii_digit() || n == b'-' || n == b'+' || n == b'.' => continue,
+                        _ => break,
+                    }
+                }
+            }
+            b'Q' | b'q' => {
+                let rel = c == b'q';
+                loop {
+                    let (Some(x1), Some(y1), Some(x), Some(y)) =
+                        (sc.number(), sc.number(), sc.number(), sc.number())
+                    else {
+                        break;
+                    };
+                    let (qx, qy, ax, ay) = if rel {
+                        (cx + x1, cy + y1, cx + x, cy + y)
+                    } else {
+                        (x1, y1, x, y)
+                    };
+                    for (px, py) in quadratic_to_points(cx, cy, qx, qy, ax, ay) {
+                        current.push(Seg::LineTo(px, py));
+                    }
+                    prev_q = Some((qx, qy));
+                    cx = ax;
+                    cy = ay;
+                    match sc.peek() {
+                        Some(n) if n.is_ascii_digit() || n == b'-' || n == b'+' || n == b'.' => continue,
+                        _ => break,
+                    }
+                }
+            }
+            b'T' | b't' => {
+                // 平滑二次贝塞尔：x y；控制点为上一条二次曲线控制点的反射。
+                let rel = c == b't';
+                let mut last = last_q;
+                loop {
+                    let (Some(x), Some(y)) = (sc.number(), sc.number()) else {
+                        break;
+                    };
+                    let (ax, ay) = if rel { (cx + x, cy + y) } else { (x, y) };
+                    let (qx, qy) = match last {
+                        Some((px, py)) => (2.0 * cx - px, 2.0 * cy - py),
+                        None => (cx, cy),
+                    };
+                    for (px, py) in quadratic_to_points(cx, cy, qx, qy, ax, ay) {
+                        current.push(Seg::LineTo(px, py));
+                    }
+                    last = Some((qx, qy));
+                    prev_q = last;
+                    cx = ax;
+                    cy = ay;
                     match sc.peek() {
                         Some(n) if n.is_ascii_digit() || n == b'-' || n == b'+' || n == b'.' => continue,
                         _ => break,
@@ -712,9 +768,22 @@ fn triangulate_group(
         .map(|c| Pos2::new(c[0], c[1]))
         .collect();
 
+    let mut ring_pts: Vec<Vec<Pos2>> = Vec::new();
+    for &ri in outer.iter().chain(holes.iter()) {
+        let pts: Vec<Pos2> = rings[ri]
+            .idxs
+            .iter()
+            .map(|&vi| Pos2::new(points[vi][0], points[vi][1]))
+            .collect();
+        if pts.len() >= 3 {
+            ring_pts.push(pts);
+        }
+    }
+
     Some(SvgPart {
         vertices,
         indices: indices.into_iter().map(|i| i as u32).collect(),
+        rings: ring_pts,
     })
 }
 
@@ -740,21 +809,34 @@ pub fn draw_icon(
             continue;
         }
         let mut mesh = Mesh::with_texture(egui::TextureId::default());
-        for &idx in &part.indices {
-            let p = part.vertices[idx as usize];
+        // 顶点只添加一次，三角形索引直接引用顶点表。
+        // （旧实现按索引逐个重复添加顶点，却仍把原始索引写进 mesh，
+        //  导致三角形错位，图标显示为残缺的色块。）
+        mesh.vertices.reserve(part.vertices.len());
+        for p in &part.vertices {
             mesh.colored_vertex(
                 Pos2::new(origin.x + p.x * scale, origin.y + p.y * scale),
                 color,
             );
         }
-        for tri in part.indices.chunks(3) {
-            if tri.len() == 3 {
-                mesh.indices.push(tri[0]);
-                mesh.indices.push(tri[1]);
-                mesh.indices.push(tri[2]);
+        let n = part.vertices.len() as u32;
+        for tri in part.indices.chunks_exact(3) {
+            if tri.iter().all(|&i| i < n) {
+                mesh.indices.extend_from_slice(tri);
             }
         }
-        painter.add(egui::Shape::mesh(mesh));
+        if !mesh.indices.is_empty() {
+            painter.add(egui::Shape::mesh(mesh));
+        }
+        // 轮廓抗锯齿：沿外环/洞环描一圈极细的同色线（egui 会对线条做羽化）。
+        let stroke = egui::Stroke::new(0.7, color);
+        for ring in &part.rings {
+            let pts: Vec<Pos2> = ring
+                .iter()
+                .map(|p| Pos2::new(origin.x + p.x * scale, origin.y + p.y * scale))
+                .collect();
+            painter.add(egui::Shape::closed_line(pts, stroke));
+        }
     }
 }
 

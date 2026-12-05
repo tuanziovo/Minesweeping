@@ -42,37 +42,41 @@ pub fn full_screen_layer(
     ctx: &egui::Context,
     id: &str,
     bg: Color32,
-    dim_backdrop: bool,
+    _dim_backdrop: bool,
 ) -> (Rect, egui::Painter) {
     let screen = ctx.screen_rect();
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::new(id),
-    ));
-    if dim_backdrop {
-        // `.overlay{background:#00000080}` / `#settings-overlay{background:#0000008c}`
-        painter.rect_filled(screen, Rounding::ZERO, bg);
-    } else {
-        painter.rect_filled(screen, Rounding::ZERO, bg);
-    }
+    let painter = ordered_painter(ctx, id);
+    painter.rect_filled(screen, Rounding::ZERO, bg);
     (screen, painter)
 }
 
-/// 在指定层内创建一个可交互的 `Ui`。
+/// 取得 `Foreground` 层的 painter，并**按调用顺序**登记层级。
 ///
-/// 会先铺一个全屏的"吸点击"区域，保证 overlay 不会把点击穿透到下层棋盘
-/// —— 网页版 `.overlay` 是 `position:fixed` 全屏元素，本身就是个拦截层。
-pub fn layer_ui(ctx: &egui::Context, id: &str, rect: Rect) -> egui::Ui {
+/// egui 对没有登记到 area 顺序表里的 painter 层，是按 HashMap 迭代顺序绘制的，
+/// 即同一帧里“先创建的层”不一定在下面。旧版本因此出现过：
+/// 首页底部导航栏被画到了全屏背景**下面**，整排按钮不可见。
+/// `move_to_top` 把层登记进顺序表，之后每帧稳定地按首次登记顺序叠放，
+/// 绘制顺序与命中测试顺序也保持一致。
+pub fn ordered_layer(ctx: &egui::Context, id: &str) -> egui::LayerId {
     let layer_id = egui::LayerId::new(egui::Order::Foreground, egui::Id::new(id));
-    let mut ui = egui::Ui::new(
-        ctx.clone(),
-        layer_id,
-        egui::Id::new(id),
-        egui::UiBuilder::new()
-            .max_rect(rect)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    ui.set_clip_rect(rect);
+    ctx.move_to_top(layer_id);
+    layer_id
+}
+
+/// 同 [`ordered_layer`]，直接返回 painter。
+pub fn ordered_painter(ctx: &egui::Context, id: &str) -> egui::Painter {
+    ctx.layer_painter(ordered_layer(ctx, id))
+}
+
+/// 在指定层内创建一个可交互的 `Ui`，并铺一个全屏的“吸点击”区域，
+/// 保证 overlay 不会把点击穿透到下层棋盘 —— 网页版 `.overlay` 是
+/// `position:fixed` 全屏元素，本身就是个拦截层。
+///
+/// 同一页面里有多个 Ui 层时，只有**最底下那个**应当吸点击；
+/// 其余层（导航栏、子页面正文等）用 [`layer_ui_over`]，
+/// 否则上层的全屏吸附区会盖住下层所有按钮，导致点不到。
+pub fn layer_ui(ctx: &egui::Context, id: &str, rect: Rect) -> egui::Ui {
+    let ui = layer_ui_over(ctx, id, rect);
     let screen = ctx.screen_rect();
     let _ = ui.interact(
         screen,
@@ -82,13 +86,25 @@ pub fn layer_ui(ctx: &egui::Context, id: &str, rect: Rect) -> egui::Ui {
     ui
 }
 
+/// 不吸点击的 `layer_ui`：用于叠在另一个已吸点击的层之上的附属层。
+pub fn layer_ui_over(ctx: &egui::Context, id: &str, rect: Rect) -> egui::Ui {
+    let layer_id = ordered_layer(ctx, id);
+    let mut ui = egui::Ui::new(
+        ctx.clone(),
+        layer_id,
+        egui::Id::new(id),
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    ui.set_clip_rect(rect);
+    ui
+}
+
 /// 铺一层半透明遮罩并吸掉点击 —— 对应 `.overlay{background:#00000080}`。
 pub fn backdrop(ctx: &egui::Context, id: &str, color: Color32) {
     let screen = ctx.screen_rect();
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::new(id),
-    ));
+    let painter = ordered_painter(ctx, id);
     painter.rect_filled(screen, Rounding::ZERO, color);
 }
 
@@ -197,10 +213,7 @@ pub fn draw_end_modal(
     let screen = ctx.screen_rect();
     backdrop(ctx, "modal_backdrop", Color32::from_rgba_unmultiplied(0, 0, 0, 128));
     let rect = sheet_rect(screen, &MODAL_SPEC);
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::new("modal_panel"),
-    ));
+    let painter = ordered_painter(ctx, "modal_panel");
     draw_sheet(&painter, rect, pal, &MODAL_SPEC, pal.surface1);
 
     let mut res = EndModalResult::default();
@@ -695,12 +708,22 @@ pub fn draw_home(
     );
 
     // --- 内容（可滚动）---
-    egui::ScrollArea::vertical()
+    // 内容用 painter 绝对定位绘制，滚动区域本身看不到它们的尺寸，
+    // 所以：① 以滚动区内容原点（已含滚动偏移）为基准排版；
+    // ② 排版结束后用 allocate_space 告诉 ScrollArea 真实内容高度；
+    // ③ 不再每帧强制 vertical_scroll_offset（旧代码把偏移设成内容高度，
+    //    既无法滚动，也会在小屏上把内容顶出可视区）。
+    let body_rect = Rect::from_min_max(
+        Pos2::new(screen.left(), body_top),
+        Pos2::new(screen.right(), body_bottom),
+    );
+    let painter = painter.with_clip_rect(body_rect);
+    let scroll_out = egui::ScrollArea::vertical()
         .id_salt("home_scroll")
         .auto_shrink([false, false])
-        .vertical_scroll_offset(*scroll_y)
         .show(&mut ui2, |ui| {
-            let mut y = body_top;
+            let origin_y = ui.max_rect().top();
+            let mut y = origin_y;
 
             // 1. `.home-hero{padding:16px 4px 8px}` h1 30px/700
             painter.text(
@@ -893,11 +916,28 @@ pub fn draw_home(
                     24.0,
                     pal.on_secondary_container,
                 );
+                // 文字过长（窄屏上的“自定义棋盘”）时按可用宽度等比缩小，
+                // 避免溢出卡片边缘。
+                let text_x = icon_box.right() + 12.0;
+                let avail_w = (cr.right() - 10.0 - text_x).max(20.0);
+                let natural_w = painter
+                    .layout_no_wrap(
+                        m.title.to_string(),
+                        FontId::new(15.0, FontFamily::Proportional),
+                        pal.on_bg,
+                    )
+                    .size()
+                    .x;
+                let font_px = if natural_w > avail_w {
+                    (15.0 * avail_w / natural_w).max(10.0)
+                } else {
+                    15.0
+                };
                 painter.text(
-                    Pos2::new(icon_box.right() + 12.0, cr.center().y),
+                    Pos2::new(text_x, cr.center().y),
                     Align2::LEFT_CENTER,
                     m.title,
-                    FontId::new(15.0, FontFamily::Proportional),
+                    FontId::new(font_px, FontFamily::Proportional),
                     pal.on_bg,
                 );
                 if resp.clicked() {
@@ -909,8 +949,11 @@ pub fn draw_home(
 
             // `.home-keys`（桌面端才显示）—— 移动端隐藏，这里省略
 
-            *scroll_y = y - body_top;
+            // 告知 ScrollArea 内容总高度（含底部留白），使其可滚动
+            let total_h = (y - origin_y).max(0.0);
+            ui.allocate_space(Vec2::new(content_w, total_h));
         });
+    *scroll_y = scroll_out.state.offset.y;
 
     // --- 6. `.home-nav` 底部导航（sticky）---
     let nav_rect = Rect::from_min_max(
@@ -918,7 +961,7 @@ pub fn draw_home(
         Pos2::new(screen.right(), screen.bottom()),
     );
     painter.rect_filled(nav_rect, Rounding::ZERO, pal.surface2);
-    let mut nav_ui = layer_ui(ctx, "home_nav", nav_rect.translate(Vec2::new(0.0, 6.0)));
+    let mut nav_ui = layer_ui_over(ctx, "home_nav", nav_rect.translate(Vec2::new(0.0, 6.0)));
     nav_ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let each = panel_w / 4.0;
@@ -997,19 +1040,38 @@ pub fn draw_sub_shell(
     });
 
     let body_top = head_top + head_h + 6.0;
-    let mut body_ui2 = layer_ui(
-        ctx,
-        "sub_body",
-        Rect::from_min_max(
-            Pos2::new(left, body_top),
-            Pos2::new(left + content_w, screen.bottom() - 28.0),
-        ),
+    let body_rect = Rect::from_min_max(
+        Pos2::new(left, body_top),
+        Pos2::new(left + content_w, screen.bottom() - 28.0),
     );
+    let mut body_ui2 = layer_ui_over(ctx, "sub_body", body_rect);
+    // painter 也要裁剪到正文区域，否则滚动出去的内容会画到标题栏上。
+    let painter = painter.with_clip_rect(body_rect.expand2(Vec2::new(pad_x, 0.0)));
+    // 正文用 painter 绝对定位绘制，ScrollArea 自己不知道内容多高。
+    // 做法：以滚动区内容原点（已含滚动偏移）为起点交给 `body`；
+    // 事后统计这次 `body` 往图层里新增的图元的底边，据此 allocate_space，
+    // 这样成就 / 战绩 / 主题 / 战役这些长页面才能真正滚动到底。
+    let layer = painter.layer_id();
     egui::ScrollArea::vertical()
         .id_salt(("sub_scroll", title))
         .auto_shrink([false, false])
         .show(&mut body_ui2, |ui| {
-            body(ui, &painter, left, body_top);
+            let origin_y = ui.max_rect().top();
+            let before = ctx.graphics(|g| g.get(layer).map(|l| l.all_entries().len()).unwrap_or(0));
+            body(ui, &painter, left, origin_y);
+            let bottom = ctx.graphics(|g| {
+                g.get(layer)
+                    .map(|l| {
+                        l.all_entries()
+                            .skip(before)
+                            .map(|e| e.shape.visual_bounding_rect().bottom())
+                            .filter(|b| b.is_finite())
+                            .fold(origin_y, f32::max)
+                    })
+                    .unwrap_or(origin_y)
+            });
+            let h = (bottom - origin_y + 16.0).max(0.0);
+            ui.allocate_space(Vec2::new(content_w, h));
         });
 
     res

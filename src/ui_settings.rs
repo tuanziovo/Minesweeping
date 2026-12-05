@@ -51,10 +51,7 @@ pub fn draw_settings(
     // `#settings-overlay{background:#0000008c}`
     backdrop(ctx, "settings_backdrop", Color32::from_rgba_unmultiplied(0, 0, 0, 140));
     let rect = sheet_rect(screen, &SETTINGS_SPEC);
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::new("settings_panel"),
-    ));
+    let painter = crate::ui_pages::ordered_painter(ctx, "settings_panel");
     draw_sheet(&painter, rect, pal, &SETTINGS_SPEC, pal.surface1);
 
     let mut act = SettingsAction::default();
@@ -93,13 +90,7 @@ pub fn draw_settings(
                 theme::mix_opaque(pal.on_bg, Color32::TRANSPARENT, 0.08),
             );
         }
-        painter.text(
-            close_r.center(),
-            Align2::CENTER_CENTER,
-            "✕",
-            FontId::new(16.0, FontFamily::Proportional),
-            pal.on_variant,
-        );
+        crate::md3::draw_x(&painter, close_r.center(), 5.5, 1.8, pal.on_variant);
         if close_resp.clicked() {
             act.close = true;
         }
@@ -112,7 +103,7 @@ pub fn draw_settings(
         Pos2::new(rect.right() - 16.0, rect.bottom() - 16.0),
     );
     let inner_w = content_rect.width();
-    let mut body = layer_ui(ctx, "settings_content", content_rect);
+    let mut body = crate::ui_pages::layer_ui_over(ctx, "settings_content", content_rect);
     body.set_clip_rect(content_rect);
 
     let mut y = content_top;
@@ -1786,10 +1777,7 @@ pub fn draw_replay(
 ) -> ReplayResult {
     let screen = ctx.screen_rect();
     let mut out = ReplayResult::default();
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::new("rp_layer"),
-    ));
+    let painter = crate::ui_pages::ordered_painter(ctx, "rp_layer");
     painter.rect_filled(screen, Rounding::ZERO, pal.bg);
 
     let mut ui = layer_ui(ctx, "rp_ui", screen);

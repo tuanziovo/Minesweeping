@@ -75,10 +75,18 @@ fn first_click_on_flagged_cell_ignored() {
     // HTML toggleFlag：firstClick 时不允许插旗 —— 所以先翻一格再测旗格忽略。
     let mut g = game_traditional(9, 9, 10);
     g.reveal_cell(4, 4, &settings(), &mut audio(), &mut meta());
-    g.toggle_flag(0, 0, &settings(), &mut audio());
-    assert!(g.flagged[0]);
+    // 首触可能连锁展开到角落，所以不能假定 (0,0) 仍未翻开（旧测试因此随机失败）；
+    // 改为挑第一个还没翻开的格子。
+    let idx = g
+        .revealed
+        .iter()
+        .position(|&x| !x)
+        .expect("首触后必然还有未翻开的格子");
+    let (r, c) = (idx / 9, idx % 9);
+    g.toggle_flag(r, c, &settings(), &mut audio());
+    assert!(g.flagged[idx]);
     let before = g.revealed.iter().filter(|&&x| x).count();
-    g.reveal_cell(0, 0, &settings(), &mut audio(), &mut meta());
+    g.reveal_cell(r, c, &settings(), &mut audio(), &mut meta());
     let after = g.revealed.iter().filter(|&&x| x).count();
     assert_eq!(before, after, "翻开已插旗的格应被忽略");
 }
