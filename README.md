@@ -94,37 +94,19 @@ HEX 主色**下两版配色一致。
 
 ## 📱 下载 APK
 
-### 方式一：直接下载已发布版本（推荐）
+前往 [**Releases**](https://github.com/tuanziovo/Minesweeping/releases/latest)
+下载最新的 `MinesweeperRust-v2.1.0-release.apk`
+（固定 release 签名，可直接覆盖安装升级；架构 `arm64-v8a` / `armeabi-v7a` / `x86_64`）。
 
-前往 [**Releases**](https://github.com/tuanziovo/Minesweeping/releases/latest) 页面，
-下载最新的 `MinesweeperRust-v2.1.0-release.apk`（已用固定密钥签名，可直接覆盖安装升级）。
+也可以从 [**Actions**](https://github.com/tuanziovo/Minesweeping/actions)
+最近一次 **Build Rust Android APK** 运行的 Artifacts 下载 `minesweeper-rust-apk`。
 
-| 项目 | 值 |
-|---|---|
-| 文件 | `MinesweeperRust-v2.1.0-release.apk` |
-| 签名 | **固定 release 签名**（keystore 见「签名」章节；每次构建同一把密钥） |
-| 架构 | `arm64-v8a` / `armeabi-v7a` / `x86_64` |
-| 体积 | 见 Release 页或 CI 的 Build Report |
-
-### 方式二：从 Actions 产物下载
-
-每次推送到 `main` 都会自动构建，无需本地环境：
-
-1. 前往 [**Actions**](https://github.com/tuanziovo/Minesweeping/actions) 页面
-2. 选择最近一次 **Build Rust Android APK** 运行
-3. 在页面底部 **Artifacts** 下载 `minesweeper-rust-apk`
-4. 解压得到 `MinesweeperRust-v<版本号>-release.apk`
-
-也可以直接推送版本标签触发 Release：
+推送版本标签会自动创建 Release 并附上 APK：
 
 ```bash
 git tag v2.1.0
 git push --tags
 ```
-
-会自动创建 [Releases](https://github.com/tuanziovo/Minesweeping/releases) 并附上带版本号的 APK。
-
-> APK 为 **debug 签名**，仅供测试安装。正式分发请配置 release 签名（见下方"签名"）。
 
 ---
 
@@ -144,6 +126,7 @@ git push --tags
 │   ├── renderer.rs         # 棋盘逐像素渲染（drawCellBase 全参数对齐）
 │   ├── svg.rs              # SVG path 解析 + earcut 三角化 + 31 个图标
 │   ├── svg_tests.rs        # SVG 解析/三角化单元测试（18 项）
+│   ├── core_logic_tests.rs # 核心玩法单元测试
 │   ├── md3.rs              # MD3 组件库（逐条 CSS 规则翻译）
 │   ├── ui_pages.rs         # #home / #sub / #modal 页面骨架
 │   ├── ui_settings.rs      # 设置 / 成就 / 战役 / 战绩 / 主题 / 回放
@@ -163,6 +146,8 @@ git push --tags
 │           └── res/        # 应用图标与字符串资源
 ├── .github/workflows/
 │   └── build-apk.yml       # APK 自动构建工作流
+├── tests/
+│   └── layout_regression.rs # 页面版面回归测试（无头 egui）
 └── .gitignore
 ```
 
@@ -178,13 +163,13 @@ git push --tags
 cargo run --release
 ```
 
-### 本地构建 APK
+### 本地构建 APK（Android）
 
 需要：Rust toolchain（`rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android`）、`cargo-ndk`、Android SDK + NDK、JDK 17、Gradle。
 
 ```bash
 cargo install cargo-ndk
-./build-apk.sh
+cd android && gradle assembleDebug
 ```
 
 产物：`android/app/build/outputs/apk/debug/app-debug.apk`
