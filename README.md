@@ -22,6 +22,76 @@ Material Design 3 风格扫雷，**双版本并行**：
 
 ---
 
+## 🎯 视觉等价：Rust 版如何做到与网页版一致
+
+原生版不是“照着功能重写一个差不多的界面”，而是把网页版的 CSS 与 Canvas
+绘制逻辑逐项翻译成 Rust，目标是一像素不差。关键差异点与处理方式：
+
+### 1. 页面架构同构，不用小弹窗
+
+网页版是「整屏 overlay + 居中面板」而不是弹窗：
+
+| 网页版 | 旧错误的做法 | 现在 |
+|---|---|---|
+| `#home` / `#sub` | `egui::Window` 小窗 + 系统标题栏 | 整屏铺满，`max-width:560px` 居中 |
+| `#settings-overlay` | `egui::Window` | 居中面板 560px，头部自绘，无标题栏 |
+| `#modal` | `Window` + `ui.label` 堆文字 | 居中 420px，图标 72×72 r24，2 列统计卡 |
+
+`egui::Window` 会带上与网页版完全不同的边框、标题栏、阴影和内边距，
+月就是“看着不像”的首因。现在全部改为 `ctx.layer_painter` 自绘。
+
+### 2. 图标：真 SVG 路径，不用 emoji
+
+网页版用 31 个内联 SVG（Material Symbols）。旧版用 `📊 🏆 🎨 ⚙ 💣` emoji，
+字形、字重、对齐全部不可控。
+
+`svg.rs` 直接解析 SVG path 的 `d` 字符串（与 `index.html` **逐字符一致**）：
+
+- 支持 `M L H V C S Q T A Z`，绝对与相对指令
+- 椭圆弧按 SVG 规范 F.6.5 实现
+- 贝塞尔自适应扁平化
+- 关键点：**epaint 自带的路径填充是扇形三角化**（`add_triangle(idx, idx+i-1, idx+i)`），
+  对调色板、奖杯、齿轮这类**凹多边形 + 带洞**路径会渲染错误，
+  因此引入 `earcutr` 自行三角化，并按 SVG nonzero 规则通过环的包含关系分层、
+  绕向配对决定洞的镂空。
+
+### 3. 棋盘：`drawCellBase` 逐参数对齐
+
+| 参数 | 网页版 | Rust |
+|---|---|---|
+| 格子圆角 | `clamp(round(0.22*cs), 2, 10)` | 同 |
+| 数字字号 | `max(5, round(0.56*cs))` | 同 |
+| 未翻开阴影 | `rgba(0,0,0,.09)` 下移 1px | 同 |
+| 未翻开描边 | 1px，内缩 0.5 | 同 |
+| 数字基线 | 偏下 `0.05*fontPx` | 同 |
+| 数字字重 | 800 | 同 |
+| 旗帜 | `FLAG_POLY` 10 点单位坐标，`0.6*cs` | 同 |
+| 地雷 | 8 射线 + 主圆 r5.8 + 高光椭圆 | 同 |
+| 翻开动画 | `0.26s` 缩放 `0.62→1.06→1` | 同（线性插值） |
+| 插旗动画 | `0.18s` 缩放 `0→1.18→1` 旋转 `-35°→7°→0` | 同 |
+| 拔旗动画 | `0.12s` 缩放 `0.84→1.045→1` | 同 |
+| 爆炸动画 | `0.35s` 缩放 `1→1.25→0.96→1` | 同 |
+| 地雷显现 | `0.12s` alpha `0.45→1` | 同 |
+
+### 4. 主题：`buildThemeTokens` 算法级复刻
+
+网页版的主色不是简单赋值，而是从 HEX 主色派生整套 HSL 色阶（`p / pc / sc / tc /
+bg / s0..s4 / onv / out …`）。`theme.rs` 把这个函数完整翻译，因此**任意自定义
+HEX 主色**下两版配色一致。
+
+同时修正了旧版两处错误：
+
+- 经典数字色板 `#1E64D8` → 正确值 `#1565C0`
+- 关键帧插值误用 ease-out → 网页版是**线性插值**
+
+### 5. 颜色混合语义
+
+网页版大量用 `color-mix(in srgb, A P%, B)`。Rust 端提供
+`theme::mix_color(a, b, p)` / `mix_opaque(a, b, p)` 两个函数，语义与 CSS 一致，
+逐处替换而不是近似。
+
+---
+
 ## 📱 下载 APK
 
 由 GitHub Actions 自动构建，无需本地环境：
@@ -57,9 +127,14 @@ git push --tags
 │   ├── models.rs           # 数据模型、战役关卡、成就定义
 │   ├── game.rs             # 核心状态机、波纹动画、撤销栈、回放录制
 │   ├── solver.rs           # 布雷、3BV 计算、子集消元求解器、多线程无猜生成
-│   ├── renderer.rs         # GPU 棋盘与矢量图标渲染
-│   ├── ui.rs               # 主页 / 顶栏 / 设置 / 结算 / 战绩 / 成就 / 战役 / 主题 / 回放
-│   ├── theme.rs            # HSL 主题引擎 + WCAG 对比度自适应
+│   ├── renderer.rs         # 棋盘逐像素渲染（drawCellBase 全参数对齐）
+│   ├── svg.rs              # SVG path 解析 + earcut 三角化 + 31 个图标
+│   ├── svg_tests.rs        # SVG 解析/三角化单元测试（18 项）
+│   ├── md3.rs              # MD3 组件库（逐条 CSS 规则翻译）
+│   ├── ui_pages.rs         # #home / #sub / #modal 页面骨架
+│   ├── ui_settings.rs      # 设置 / 成就 / 战役 / 战绩 / 主题 / 回放
+│   ├── ui.rs               # 顶栏 / 棋盘交互 / 页面分发
+│   ├── theme.rs            # buildThemeTokens 精确复刻 + 12 套预设
 │   ├── audio.rs            # 纯 Rust PCM 合成 + JNI AudioTrack / Vibrator
 │   ├── replay.rs           # 回放播放器
 │   └── storage.rs          # 跨平台 JSON 持久化
