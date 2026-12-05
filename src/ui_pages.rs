@@ -115,7 +115,7 @@ pub fn sheet_rect(screen: Rect, spec: &SheetSpec) -> Rect {
 pub fn draw_sheet(
     painter: &egui::Painter,
     rect: Rect,
-    pal: &Palette,
+    _pal: &Palette,
     spec: &SheetSpec,
     fill: Color32,
 ) {
@@ -236,7 +236,7 @@ pub fn draw_end_modal(
     let left_x = rect.left() + pad;
     // quick-stats 宽度（右侧）
     let quick_w = 72.0;
-    let title_w = inner_w - quick_w - 10.0;
+    let _title_w = inner_w - quick_w - 10.0;
 
     // .modal-badge-row{margin-bottom:8px}
     let badge = if d.cheated {
@@ -524,7 +524,7 @@ pub fn draw_end_modal(
                     crate::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
                 );
             }
-            painter.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0, fg));
+            painter.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0_f32, fg));
             painter.text(
                 br.center(),
                 Align2::CENTER_CENTER,
@@ -775,7 +775,7 @@ pub fn draw_home(
             };
             {
                 let r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(content_w, 40.0));
-                painter.rect_stroke(r, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+                painter.rect_stroke(r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
                 let each = content_w / 3.0;
                 for i in 0..3 {
                     let cr = Rect::from_min_size(
@@ -809,7 +809,7 @@ pub fn draw_home(
                         painter.vline(
                             cr.left(),
                             cr.y_range().shrink(6.0),
-                            Stroke::new(1.0, pal.outline),
+                            Stroke::new(1.0_f32, pal.outline),
                         );
                     }
                     let fg = if i == active_idx {

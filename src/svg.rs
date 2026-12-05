@@ -420,9 +420,8 @@ pub fn parse_path(d: &str) -> Vec<Vec<Seg>> {
             }
             b'S' | b's' | b'Q' | b'q' | b'T' | b't' => {
                 // 二次曲线 / 平滑三次曲线，按二次近似处理
-                let n_params = match c { b'S' | b's' => 4, _ => 4 };
+                let _n_params = match c { b'S' | b's' => 4, _ => 4 };
                 let rel = c.is_ascii_lowercase();
-                let mut prev_ctrl = (cx, cy);
                 loop {
                     let mut params = [0.0f32; 4];
                     let mut got = true;
@@ -448,10 +447,8 @@ pub fn parse_path(d: &str) -> Vec<Vec<Seg>> {
                     for (px, py) in quadratic_to_points(cx, cy, qx1, qy1, ax, ay) {
                         current.push(Seg::LineTo(px, py));
                     }
-                    prev_ctrl = (qx1, qy1);
                     cx = ax;
                     cy = ay;
-                    let _ = prev_ctrl;
                     sc.skip_ws();
                     match sc.peek() {
                         Some(n) if n.is_ascii_digit() || n == b'-' || n == b'+' || n == b'.' => continue,
@@ -495,31 +492,17 @@ pub fn triangulate(d: &str) -> SvgPath {
 
     for sp in &subpaths {
         let mut idxs: Vec<usize> = Vec::new();
-        let mut cx = 0.0f32;
-        let mut cy = 0.0f32;
-        let mut sx = 0.0f32;
-        let mut sy = 0.0f32;
-        let mut first = true;
         for seg in sp {
             match *seg {
                 Seg::MoveTo(x, y) => {
-                    cx = x;
-                    cy = y;
-                    sx = x;
-                    sy = y;
                     points.push([x, y]);
                     idxs.push(points.len() - 1);
-                    first = false;
                 }
                 Seg::LineTo(x, y) => {
+                    let first = idxs.is_empty();
                     if first {
-                        cx = x;
-                        cy = y;
-                        sx = x;
-                        sy = y;
                         points.push([x, y]);
                         idxs.push(points.len() - 1);
-                        first = false;
                     } else {
                         let last = points[idxs[idxs.len() - 1]];
                         if (last[0] - x).abs() > 1e-6 || (last[1] - y).abs() > 1e-6 {
@@ -527,13 +510,8 @@ pub fn triangulate(d: &str) -> SvgPath {
                             idxs.push(points.len() - 1);
                         }
                     }
-                    cx = x;
-                    cy = y;
                 }
-                Seg::Close => {
-                    cx = sx;
-                    cy = sy;
-                }
+                Seg::Close => {}
             }
         }
         if idxs.len() >= 3 {

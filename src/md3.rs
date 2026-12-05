@@ -92,11 +92,6 @@ pub mod font_size {
     pub const THEME_CARD: f32 = 13.0;
 }
 
-/// 生成 RichText，按网页版的字重设置。
-fn text(s: impl Into<String>, size: f32, color: Color32) -> RichText {
-    RichText::new(s).size(size).color(color)
-}
-
 /// 粗体版本（800 字重）。
 fn bold(s: impl Into<String>, size: f32, color: Color32) -> RichText {
     RichText::new(s).size(size).color(color).strong()
@@ -177,11 +172,11 @@ fn draw_outline_button(
     };
     painter.rect_filled(rect, Rounding::same(999.0), bg);
     if !active {
-        painter.rect_stroke(rect, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+        painter.rect_stroke(rect, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
     }
     painter.text(
         rect.center(),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         label,
         FontId::new(font_size::BUTTON, FontFamily::Proportional),
         fg,
@@ -210,7 +205,7 @@ fn draw_filled_button(
     painter.rect_filled(rect, Rounding::same(999.0), bg);
     painter.text(
         rect.center(),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         label,
         FontId::new(font_size::BUTTON, FontFamily::Proportional),
         fg,
@@ -218,7 +213,7 @@ fn draw_filled_button(
 }
 
 /// egui 的居中对齐常量。
-const Align2_CENTER: egui::Align2 = egui::Align2::CENTER_CENTER;
+const ALIGN2_CENTER: egui::Align2 = egui::Align2::CENTER_CENTER;
 
 // ============================================================================
 // 图标按钮
@@ -240,14 +235,14 @@ pub fn icon_button(
             Color32::TRANSPARENT
         };
         painter.rect_filled(rect, Rounding::same(999.0), bg);
-        painter.rect_stroke(rect, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+        painter.rect_stroke(rect, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
         icon.draw(&painter, rect.center(), 15.0, pal.primary);
     } else {
         // `.icon-btn:disabled{opacity:.38}`
         ui.painter().rect_stroke(
             rect,
             Rounding::same(999.0),
-            Stroke::new(1.0, crate::theme::mix_opaque(pal.outline, pal.bg, 0.38)),
+            Stroke::new(1.0_f32, crate::theme::mix_opaque(pal.outline, pal.bg, 0.38)),
         );
     }
     resp
@@ -266,7 +261,7 @@ pub fn close_button(ui: &mut Ui, pal: &Palette) -> Response {
     }
     painter.text(
         rect.center(),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         "✕",
         FontId::new(16.0, FontFamily::Proportional),
         pal.on_variant,
@@ -292,7 +287,7 @@ pub fn nav_icon_button(
     icon.draw(&painter, icon_rect.center(), 24.0, pal.on_secondary_container);
     painter.text(
         Pos2::new(rect.center().x, rect.bottom() - 8.0),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         label,
         FontId::new(12.0, FontFamily::Proportional),
         pal.on_variant,
@@ -343,7 +338,7 @@ pub fn stat_item(
     }
     painter.text(
         Pos2::new(row_x + icon_w + text_width * 0.5, row_y),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         value,
         FontId::new(value_size, FontFamily::Proportional),
         pal.on_bg,
@@ -352,7 +347,7 @@ pub fn stat_item(
     // 标签
     painter.text(
         Pos2::new(rect.center().x, rect.bottom() - 9.0),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         label,
         FontId::new(font_size::STAT_LABEL, FontFamily::Proportional),
         pal.on_variant,
@@ -414,7 +409,7 @@ pub fn setting_option(
     let w = painter.layout_no_wrap(subtitle.to_string(), egui::FontId::new(font_size::OPTION_SMALL, FontFamily::Proportional), Color32::WHITE).size().x;
     painter.text(
         Pos2::new(rect.right() - 12.0 - w * 0.5, rect.center().y),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         subtitle,
         FontId::new(font_size::OPTION_SMALL, FontFamily::Proportional),
         sub_fg,
@@ -458,7 +453,7 @@ pub fn segmented(
             };
             painter.text(
                 rect.center(),
-                Align2_CENTER,
+                ALIGN2_CENTER,
                 *label,
                 FontId::new(14.0, FontFamily::Proportional),
                 fg,
@@ -485,7 +480,7 @@ pub fn toggle_switch(ui: &mut Ui, on: bool, pal: &Palette) -> Response {
         (pal.surface4, pal.outline)
     };
     painter.rect_filled(track, Rounding::same(999.0), track_bg);
-    painter.rect_stroke(track, Rounding::same(999.0), Stroke::new(2.0, track_border));
+    painter.rect_stroke(track, Rounding::same(999.0), Stroke::new(2.0_f32, track_border));
 
     // 滑块
     let knob_x = if on { track.left() + 24.0 } else { track.left() + 14.0 };
@@ -678,19 +673,19 @@ pub fn campaign_level(
         crate::theme::mix_opaque(bg, pal.bg, alpha),
     );
     if current {
-        painter.rect_stroke(rect, Rounding::same(16.0), Stroke::new(1.0, pal.primary));
+        painter.rect_stroke(rect, Rounding::same(16.0), Stroke::new(1.0_f32, pal.primary));
     }
 
     painter.text(
         Pos2::new(rect.center().x, rect.top() + 22.0),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         (index + 1).to_string(),
         FontId::new(font_size::LEVEL, FontFamily::Proportional),
         pal.on_bg,
     );
     painter.text(
         Pos2::new(rect.center().x, rect.bottom() - 14.0),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         size_text,
         FontId::new(font_size::LEVEL_SMALL, FontFamily::Proportional),
         pal.on_variant,
@@ -728,7 +723,7 @@ pub fn history_row(
     painter.rect_filled(badge_box, Rounding::same(11.0), bbg);
     painter.text(
         badge_box.center(),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         badge,
         FontId::new(13.0, FontFamily::Proportional),
         bfg,
@@ -755,7 +750,7 @@ pub fn history_row(
     let tw = painter.layout_no_wrap(time.to_string(), egui::FontId::new(font_size::HISTORY_TIME, FontFamily::Proportional), Color32::WHITE).size().x;
     painter.text(
         Pos2::new(rect.right() - 14.0 - tw * 0.5, rect.center().y),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         time,
         FontId::new(font_size::HISTORY_TIME, FontFamily::Proportional),
         pal.on_bg,
@@ -804,7 +799,7 @@ pub fn theme_card(
     };
     painter.rect_filled(rect, Rounding::same(18.0), bg);
     if active {
-        painter.rect_stroke(rect, Rounding::same(18.0), Stroke::new(2.0, pal.primary));
+        painter.rect_stroke(rect, Rounding::same(18.0), Stroke::new(2.0_f32, pal.primary));
     }
 
     // 圆形双色渐变（用两个半圆近似）
@@ -813,7 +808,7 @@ pub fn theme_card(
         Vec2::splat(44.0),
     );
     let mut mesh = egui::Mesh::with_texture(egui::TextureId::default());
-    let steps = 32;
+    let _steps = 32;
     let c = sw.center();
     let r = 22.0;
     // 左上三角 sw1，右下三角 sw2
@@ -829,11 +824,11 @@ pub fn theme_card(
     mesh.indices.push(3);
     painter.add(egui::Shape::mesh(mesh));
     // 内描边 `inset 0 0 0 1px #0003`
-    painter.circle_stroke(c, r, Stroke::new(1.0, Color32::from_black_alpha(77)));
+    painter.circle_stroke(c, r, Stroke::new(1.0_f32, Color32::from_black_alpha(77)));
 
     painter.text(
         Pos2::new(rect.center().x, rect.bottom() - 16.0),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         name,
         FontId::new(font_size::THEME_CARD, FontFamily::Proportional),
         pal.on_bg,
@@ -889,14 +884,14 @@ pub fn modal_stat_card(ui: &mut Ui, label: &str, value: &str, pal: &Palette) {
     painter.rect_filled(rect, Rounding::same(16.0), pal.surface2);
     painter.text(
         Pos2::new(rect.center().x, rect.top() + 13.0),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         label,
         FontId::new(font_size::STAT_LABEL_IN_MODAL, FontFamily::Proportional),
         pal.on_variant,
     );
     painter.text(
         Pos2::new(rect.center().x, rect.bottom() - 14.0),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         value,
         FontId::new(font_size::STAT_VALUE_IN_MODAL, FontFamily::Proportional),
         pal.on_bg,
@@ -937,7 +932,7 @@ pub fn seg_box(
     painter.rect_stroke(
         rect,
         Rounding::same(999.0),
-        Stroke::new(1.0, pal.outline),
+        Stroke::new(1.0_f32, pal.outline),
     );
 
     let each = w / n as f32;
@@ -961,7 +956,7 @@ pub fn seg_box(
             painter.vline(
                 r.left(),
                 r.y_range().shrink(6.0),
-                Stroke::new(1.0, pal.outline),
+                Stroke::new(1.0_f32, pal.outline),
             );
         }
         let fg = if i == active {
@@ -971,7 +966,7 @@ pub fn seg_box(
         };
         painter.text(
             r.center(),
-            Align2_CENTER,
+            ALIGN2_CENTER,
             *label,
             FontId::new(font_size, FontFamily::Proportional),
             fg,
@@ -1011,7 +1006,7 @@ pub fn nav_button(
     icon.draw(&painter, icon_rect.center(), 24.0, pal.on_variant);
     painter.text(
         Pos2::new(rect.center().x, rect.bottom() - 8.0),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         label,
         FontId::new(12.0, FontFamily::Proportional),
         pal.on_variant,
@@ -1066,7 +1061,7 @@ pub fn range_row(
     );
     painter.text(
         pill.center(),
-        Align2_CENTER,
+        ALIGN2_CENTER,
         value_text,
         FontId::new(12.0, FontFamily::Proportional),
         pal.primary,
@@ -1122,9 +1117,9 @@ pub fn num_field(
     let mut changed = false;
     ui.scope(|ui| {
         ui.visuals_mut().extreme_bg_color = pal.surface0;
-        ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, pal.border);
-        ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0, pal.primary);
-        ui.visuals_mut().widgets.active.bg_stroke = Stroke::new(1.0, pal.primary);
+        ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0_f32, pal.border);
+        ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0_f32, pal.primary);
+        ui.visuals_mut().widgets.active.bg_stroke = Stroke::new(1.0_f32, pal.primary);
         ui.visuals_mut().widgets.inactive.rounding = Rounding::same(14.0);
         ui.visuals_mut().widgets.hovered.rounding = Rounding::same(14.0);
         ui.visuals_mut().widgets.active.rounding = Rounding::same(14.0);
@@ -1331,7 +1326,7 @@ pub fn icon_button_sized(
             crate::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
         );
     }
-    painter.rect_stroke(rect, Rounding::same(999.0), Stroke::new(1.0, border));
+    painter.rect_stroke(rect, Rounding::same(999.0), Stroke::new(1.0_f32, border));
     icon.draw(&painter, rect.center(), 15.0, fg);
     resp
 }
@@ -1361,7 +1356,7 @@ pub fn icon_button_stroke_sized(
             crate::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
         );
     }
-    painter.rect_stroke(rect, Rounding::same(999.0), Stroke::new(1.0, border));
+    painter.rect_stroke(rect, Rounding::same(999.0), Stroke::new(1.0_f32, border));
     icon.draw(&painter, rect.center(), 15.0, fg);
     resp
 }

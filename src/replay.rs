@@ -127,13 +127,24 @@ impl ReplayPlayer {
         self.last_tick = Instant::now();
     }
 
-    pub fn seek(&mut self, idx: usize) {
-        self.playing = false;
+    /// 跳转到指定步。
+    ///
+    /// 对应网页版 `rpSeek(idx, user)`：用户拖动进度条时不打断播放状态，
+    /// 播放头直接对齐目标步的时间戳（网页版 `RP.target = idx; RP.playhead = tl[idx]`）。
+    /// `pause` 为 true 时才显式暂停（对应网页版点按钮的 `rpSeek(i)`）。
+    pub fn seek_ex(&mut self, idx: usize, pause: bool) {
+        if pause {
+            self.playing = false;
+        }
         let max_idx = self.steps_actions.len().saturating_sub(1);
         let idx = idx.min(max_idx);
         self.playhead_ms = self.timeline.get(idx).copied().unwrap_or(0) as f64;
         self.target = idx;
         self.show_to(idx);
+    }
+
+    pub fn seek(&mut self, idx: usize) {
+        self.seek_ex(idx, true);
     }
 
     pub fn tick(&mut self) {

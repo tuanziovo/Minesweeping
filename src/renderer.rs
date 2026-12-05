@@ -131,8 +131,10 @@ pub fn keyframe(t: f32, pts: &[(f32, f32)]) -> f32 {
             if (x1 - x0).abs() < f32::EPSILON {
                 return y1;
             }
+            // 网页版每段是 ease-out 三次曲线：y0 + (y1-y0) * (1-(1-k)^3)
             let k = (t - x0) / (x1 - x0);
-            return y0 + (y1 - y0) * k;
+            let ease = 1.0 - (1.0 - k).powi(3);
+            return y0 + (y1 - y0) * ease;
         }
     }
     pts[pts.len() - 1].1
@@ -415,7 +417,7 @@ pub fn draw_cell(
         painter.rect_stroke(
             stroke_rect,
             Rounding::same((radius * sc - 0.5 * sc).max(0.0)),
-            Stroke::new(1.0, apply_alpha(pal.border)),
+            Stroke::new(1.0_f32, apply_alpha(pal.border)),
         );
     }
 
@@ -624,6 +626,167 @@ pub mod icons_support {
     /// 图标引用包装。
     pub struct IconRef(pub &'static crate::svg::LazyIcon);
 }
+
+// ============================================================================
+// 覆盖层 —— 对应网页版 drawCellOverlay()（在所有格子基础层之后统一绘制，
+// 保证溢出描边不被相邻格子的底色盖住）
+// ============================================================================
+
+/// 单个格子的溢出/覆盖效果（绘制在棋盘基础层之上）。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CellOverlay {
+    pub pressing: bool,
+    pub hint: bool,
+    pub hint_dim: bool,
+    pub kb_focus: bool,
+    /// hint-flash 进度（0..=1）；None 表示不在闪。
+    pub hint_flash: Option<f32>,
+    /// 爆炸冲击波进度（0..=1）；None 表示无。
+    pub explode_ring: Option<f32>,
+}
+
+fn stroke_round_rect(
+    painter: &egui::Painter,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    r: f32,
+    stroke: Stroke,
+) {
+    painter.rect_stroke(
+        Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h)),
+        Rounding::same(r.max(0.0)),
+        stroke,
+    );
+}
+
+/// 对应网页版 `drawCellOverlay(ctx, cell, now, pal, g)`。
+pub fn draw_cell_overlay(
+    painter: &egui::Painter,
+    origin: Pos2,
+    geo: &Geo,
+    ov: &CellOverlay,
+    pal: &Palette,
+) {
+    let cs = geo.cs;
+    let radius = geo.radius;
+    let x = origin.x;
+    let y = origin.y;
+
+    // 按下：0.92 缩放的 warn 描边（lw 2，外扩 1）
+    if ov.pressing {
+        let s = 0.92;
+        painter.rect_stroke(
+            Rect::from_center_size(
+                Pos2::new(x + cs / 2.0, y + cs / 2.0),
+                Vec2::new(cs * s + 2.0, cs * s + 2.0),
+            ),
+            Rounding::same(radius + 1.0),
+            Stroke::new(2.0_f32, pal.warn),
+        );
+    }
+
+    // 提示：accent 描边（lw 2.5，外扩 1.25）
+    if ov.hint {
+        stroke_round_rect(
+            painter,
+            x - 1.25,
+            y - 1.25,
+            cs + 2.5,
+            cs + 2.5,
+            radius + 1.25,
+            Stroke::new(2.5_f32, pal.accent),
+        );
+    } else if ov.hint_dim {
+        // 变暗：outline 描边，72% 不透明度（lw 2，外扩 1）
+        let mut col = pal.outline;
+        col = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), (col.a() as f32 * 0.72) as u8);
+        stroke_round_rect(
+            painter,
+            x - 1.0,
+            y - 1.0,
+            cs + 2.0,
+            cs + 2.0,
+            radius + 1.0,
+            Stroke::new(2.0_f32, col),
+        );
+    }
+
+    // 键盘焦点：accent 描边（lw 3，内缩 0.5）
+    if ov.kb_focus {
+        stroke_round_rect(
+            painter,
+            x + 0.5,
+            y + 0.5,
+            cs - 1.0,
+            cs - 1.0,
+            radius,
+            Stroke::new(3.0_f32, pal.accent),
+        );
+    }
+
+    // 冲击波环：hint-flash（accentRing，1s）与 anim-explode（红 55%，0.6s）
+    let rings = [
+        (ov.hint_flash, HINT_FLASH_DUR, pal.accent_ring),
+        (
+            ov.explode_ring,
+            EXPLODE_RING_DUR,
+            Color32::from_rgba_unmultiplied(179, 38, 30, 140), // rgba(179,38,30,.55)
+        ),
+    ];
+    for (prog, _dur, col) in rings {
+        if let Some(p) = prog {
+            if p < 1.0 {
+                let sc = keyframe(p, &[(0.0, 1.0), (1.0, 2.2)]);
+                let sz = cs * sc;
+                let alpha = 1.0 - keyframe(p, &[(0.0, 0.0), (1.0, 1.0)]);
+                let col = Color32::from_rgba_unmultiplied(
+                    col.r(),
+                    col.g(),
+                    col.b(),
+                    (col.a() as f32 * alpha) as u8,
+                );
+                stroke_round_rect(
+                    painter,
+                    x + cs / 2.0 - sz / 2.0 - 1.5,
+                    y + cs / 2.0 - sz / 2.0 - 1.5,
+                    sz + 3.0,
+                    sz + 3.0,
+                    radius * sc + 1.5,
+                    Stroke::new(3.0_f32, col),
+                );
+            }
+        }
+    }
+}
+
+/// 爆炸冲击波环时长 —— 对应网页版 `TIMED_ANIMS` 中 `anim-explode` 的 0.6s。
+pub const EXPLODE_RING_DUR: f32 = 0.6;
+
+/// 绘制所有格子的覆盖层（在 `draw_board` 之后调用）。
+#[allow(clippy::too_many_arguments)]
+pub fn draw_overlays(
+    painter: &egui::Painter,
+    board_origin: Pos2,
+    geo: &Geo,
+    rows: usize,
+    cols: usize,
+    overlays: &[CellOverlay],
+    pal: &Palette,
+) {
+    for r in 0..rows {
+        for c in 0..cols {
+            let idx = r * cols + c;
+            if idx >= overlays.len() {
+                continue;
+            }
+            let pos = geo.cell_pos(r, c);
+            let origin = Pos2::new(board_origin.x + pos.x, board_origin.y + pos.y);
+            draw_cell_overlay(painter, origin, geo, &overlays[idx], pal);
+        }
+    }
+}
 // ============================================================================
 // 与 UI 层对接的接口
 // ============================================================================
@@ -642,6 +805,8 @@ pub struct BoardViewState {
     pub long_press_fired: bool,
     pub dragging: bool,
     pub chord_cell: Option<(usize, usize)>,
+    /// chord 提示高亮 —— 对应网页版 showChordHints()（hint=满足可快开 / hint-dim=不满足）。
+    pub chord_hints: Vec<usize>,
 }
 
 impl Default for BoardViewState {
@@ -655,6 +820,7 @@ impl Default for BoardViewState {
             long_press_fired: false,
             dragging: false,
             chord_cell: None,
+            chord_hints: Vec::new(),
         }
     }
 }
@@ -703,10 +869,15 @@ pub fn compute_board_geometry(
 }
 
 /// 把 `GameState` 转换成渲染用的视觉状态。
-fn to_visuals(game: &GameState, now: Instant) -> (Vec<CellVisual>, Vec<CellAnim>) {
+fn to_visuals(
+    game: &GameState,
+    now: Instant,
+    press_cell: Option<usize>,
+) -> (Vec<CellVisual>, Vec<CellAnim>, Vec<CellOverlay>) {
     let total = game.rows * game.cols;
     let mut vis = vec![CellVisual::default(); total];
     let mut anims = vec![CellAnim::default(); total];
+    let mut overs = vec![CellOverlay::default(); total];
 
     for i in 0..total {
         let mut v = CellVisual {
@@ -714,6 +885,7 @@ fn to_visuals(game: &GameState, now: Instant) -> (Vec<CellVisual>, Vec<CellAnim>
             flagged: game.flagged[i],
             questioned: game.questioned[i],
             exploded: game.exploded_idx == Some(i),
+            wrong_flag: game.wrong_flags.get(i).copied().unwrap_or(false),
             ..Default::default()
         };
 
@@ -723,14 +895,34 @@ fn to_visuals(game: &GameState, now: Instant) -> (Vec<CellVisual>, Vec<CellAnim>
         if v.revealed && game.board[i] > 0 {
             v.num = game.board[i] as u8;
         }
-        if let Some((hi, _)) = game.hint_flash {
+        if let Some((hi, flash_at)) = game.hint_flash {
             if hi == i {
                 v.hint = true;
+                // hint-flash 冲击波：1s 内扩散的 accent 环
+                let elapsed = now.saturating_duration_since(flash_at).as_secs_f32();
+                if elapsed < HINT_FLASH_DUR {
+                    overs[i].hint_flash = Some(elapsed / HINT_FLASH_DUR);
+                }
+            }
+        }
+        if let Some((boom_i, boom_at)) = game.explode_anim_start {
+            if boom_i == i {
+                // anim-explode 冲击波：0.6s 内扩散一次的红环
+                let elapsed = now.saturating_duration_since(boom_at).as_secs_f32();
+                if elapsed < EXPLODE_RING_DUR {
+                    overs[i].explode_ring = Some(elapsed / EXPLODE_RING_DUR);
+                }
             }
         }
         if game.kb_row >= 0 && game.kb_col >= 0 {
             let kb = game.kb_row as usize * game.cols + game.kb_col as usize;
             v.kb_focus = kb == i;
+            overs[i].kb_focus = kb == i;
+        }
+        // 按下状态：对应网页版 MASK.pressing（底色 warnSoft + 0.92 缩放 + warn 描边）
+        if press_cell == Some(i) && !game.game_over {
+            v.pressing = true;
+            overs[i].pressing = true;
         }
 
         if let Some(Some((start, kind))) = game.cell_anim_start.get(i) {
@@ -769,7 +961,7 @@ fn to_visuals(game: &GameState, now: Instant) -> (Vec<CellVisual>, Vec<CellAnim>
 
         vis[i] = v;
     }
-    (vis, anims)
+    (vis, anims, overs)
 }
 
 /// 渲染主棋盘。返回 `(cs, step, board_rect, needs_repaint)`。
@@ -826,11 +1018,41 @@ pub fn render_game_board(
     painter.rect_stroke(
         wrapper,
         Rounding::same(12.0),
-        Stroke::new(1.0, pal.border),
+        Stroke::new(1.0_f32, pal.border),
     );
 
     let geo = Geo::new(game.rows, game.cols, cs, step - cs);
-    let (visuals, anims) = to_visuals(game, now);
+    let (visuals, anims, mut overlays) = to_visuals(game, now, view.press_cell);
+
+    // chord 提示 —— 对应网页版 showChordHints()：按住数字格时高亮未翻开的邻居，
+    // 旗数等于数字（可快开）用 hint，否则用 hint-dim。
+    if let Some((cr, cc)) = view.chord_cell {
+        if cr < game.rows && cc < game.cols {
+            let ci = cr * game.cols + cc;
+            if game.revealed[ci] && game.board[ci] > 0 {
+                let mut flag_cnt = 0usize;
+                let mut hint_cells = Vec::new();
+                crate::solver::neighbors(cr, cc, game.rows, game.cols, |nr, nc| {
+                    let ni = nr * game.cols + nc;
+                    if game.flagged[ni] {
+                        flag_cnt += 1;
+                    } else if !game.revealed[ni] {
+                        hint_cells.push(ni);
+                    }
+                });
+                let ok = flag_cnt == game.board[ci] as usize;
+                for ni in hint_cells {
+                    if ni < overlays.len() {
+                        if ok {
+                            overlays[ni].hint = true;
+                        } else {
+                            overlays[ni].hint_dim = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     let hover = hover_idx.map(|i| (i / game.cols, i % game.cols));
 
@@ -846,13 +1068,24 @@ pub fn render_game_board(
         hover,
     );
 
+    // 溢出覆盖层（pressing/hint/kb-focus/冲击波）画在所有底格之后
+    draw_overlays(
+        &painter,
+        board_rect.min,
+        &geo,
+        game.rows,
+        game.cols,
+        &overlays,
+        pal,
+    );
+
     let animating = anims.iter().any(|a| {
         a.reveal.is_some()
             || a.mine_reveal.is_some()
             || a.flag.is_some()
             || a.unflag.is_some()
             || a.explode.is_some()
-    });
+    }) || overlays.iter().any(|o| o.hint_flash.is_some() || o.explode_ring.is_some());
 
     (cs, step, board_rect, animating)
 }
@@ -874,7 +1107,7 @@ pub fn render_replay_board(
     painter.rect_stroke(
         wrapper,
         Rounding::same(12.0),
-        Stroke::new(1.0, pal.border),
+        Stroke::new(1.0_f32, pal.border),
     );
 
     let geo = Geo::new(rp.rows, rp.cols, cs, step - cs);

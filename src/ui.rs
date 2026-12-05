@@ -10,7 +10,7 @@ use crate::replay::ReplayPlayer;
 use crate::storage;
 use crate::theme::{active_hex, build_palette, Palette};
 use egui::{
-    Align, Color32, Rounding, FontData, FontDefinitions, FontFamily, Key, Layout, Pos2, Rect,
+    Color32, Rounding, FontData, FontDefinitions, FontFamily, Key, Pos2, Rect,
     RichText, Sense, Stroke, Vec2, Visuals,
 };
 use std::time::{Duration, Instant};
@@ -82,14 +82,21 @@ impl MinesweeperApp {
     }
 
     fn screen_dims(&self) -> (usize, usize) {
-        let gap = 2.0_f32;
+        // 与网页版 `computeScreenPreset()` 逐项对齐：
+        //   boardPad(2) → px/py = area.padding(8)×2 + wrapper.padding(--board-pad:8)×2 + extra(2) = 34
+        //   gap = --board-gap = 1.5
+        //   minCell = innerWidth < 640 ? 32 : 36
+        //   fit(space) = clamp(floor((space + gap) / (minCell + gap)), 5, 100)
+        // 注意：last_area_size 对应 dom.area 的 client 尺寸（含其 padding），
+        // 因此扣减口径与 compute_board_geometry 一致（34），不能再只扣 16。
+        let gap = 1.5_f32;
+        let px = 8.0 * 2.0 + 8.0 * 2.0 + 2.0; // 34.0
         let min_cell = if self.last_area_size.x < 640.0 { 32.0 } else { 36.0 };
-        let cols = (((self.last_area_size.x - 16.0).max(160.0) + gap) / (min_cell + gap))
-            .floor()
-            .clamp(5.0, 100.0) as usize;
-        let rows = (((self.last_area_size.y - 16.0).max(160.0) + gap) / (min_cell + gap))
-            .floor()
-            .clamp(5.0, 100.0) as usize;
+        let fit = |space: f32| -> f32 {
+            (((space + gap) / (min_cell + gap)).floor()).clamp(5.0, 100.0)
+        };
+        let cols = fit((self.last_area_size.x - px).max(160.0)) as usize;
+        let rows = fit((self.last_area_size.y - px).max(160.0)) as usize;
         (rows, cols)
     }
 
@@ -282,11 +289,11 @@ impl MinesweeperApp {
         visuals.window_fill = pal.surface2;
         visuals.extreme_bg_color = pal.surface0;
         visuals.widgets.inactive.bg_fill = pal.surface1;
-        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, pal.on_bg);
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, pal.on_bg);
         visuals.widgets.hovered.bg_fill = pal.surface2;
         visuals.widgets.active.bg_fill = pal.primary_container;
         visuals.selection.bg_fill = pal.primary;
-        visuals.selection.stroke = Stroke::new(1.0, pal.on_primary);
+        visuals.selection.stroke = Stroke::new(1.0_f32, pal.on_primary);
         visuals.override_text_color = Some(pal.on_bg);
         ctx.set_visuals(visuals);
     }
@@ -336,13 +343,13 @@ impl MinesweeperApp {
         p.hline(
             bar_rect.x_range(),
             bar_rect.bottom() - 0.5,
-            Stroke::new(1.0, pal.border),
+            Stroke::new(1.0_f32, pal.border),
         );
 
-        let mut bar_ui = ui.child_ui(
-            bar_rect.shrink2(egui::vec2(pad_x, pad_y)),
-            egui::Layout::left_to_right(egui::Align::Center),
-            None,
+        let mut bar_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(bar_rect.shrink2(egui::vec2(pad_x, pad_y)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
 
         // === 右侧操作区宽度先算，剩下的给统计区 ===
@@ -352,10 +359,13 @@ impl MinesweeperApp {
         let stats_w = (bar_rect.width() - pad_x * 2.0 - actions_w - item_gap).max(80.0);
 
         // --- 左侧统计区（`#top-bar-stats{flex:1; gap:6px}`）---
-        let mut stats_ui = bar_ui.child_ui(
-            Rect::from_min_size(bar_ui.cursor().min, egui::vec2(stats_w, stat_h)),
-            egui::Layout::left_to_right(egui::Align::Center),
-            None,
+        let mut stats_ui = bar_ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(
+                    bar_ui.cursor().min,
+                    egui::vec2(stats_w, stat_h),
+                ))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         stats_ui.spacing_mut().item_spacing.x = item_gap;
 
@@ -412,13 +422,13 @@ impl MinesweeperApp {
 
         // --- 右侧操作区（`#top-bar-actions{display:flex; gap:6px}`）---
         let actions_left = bar_rect.right() - pad_x - actions_w;
-        let mut act_ui = bar_ui.child_ui(
-            Rect::from_min_size(
-                Pos2::new(actions_left, bar_rect.top() + pad_y),
-                egui::vec2(actions_w, stat_h),
-            ),
-            egui::Layout::right_to_left(egui::Align::Center),
-            None,
+        let mut act_ui = bar_ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(
+                    Pos2::new(actions_left, bar_rect.top() + pad_y),
+                    egui::vec2(actions_w, stat_h),
+                ))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
         act_ui.spacing_mut().item_spacing.x = item_gap;
 
@@ -983,6 +993,9 @@ impl MinesweeperApp {
         if let Some(step) = r.seek {
             self.replay.seek(step);
         }
+        if let Some(step) = r.scrub {
+            self.replay.seek_ex(step, false);
+        }
         if r.play_toggle {
             self.replay.toggle_play();
         }
@@ -1031,7 +1044,7 @@ impl MinesweeperApp {
         }
         painter.rect_filled(rect, Rounding::same(24.0), pal.surface3);
 
-        let mut ui = crate::ui_pages::layer_ui(ctx, "back_confirm_ui", rect);
+        let ui = crate::ui_pages::layer_ui(ctx, "back_confirm_ui", rect);
 
         let pad = 24.0;
         let mut y = rect.top() + pad;
@@ -1067,7 +1080,7 @@ impl MinesweeperApp {
         );
 
         let no_resp = ui.interact(no_r, ui.id().with("back_no"), Sense::click());
-        painter.rect_stroke(no_r, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+        painter.rect_stroke(no_r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
         painter.text(
             no_r.center(),
             egui::Align2::CENTER_CENTER,
@@ -1139,7 +1152,7 @@ impl eframe::App for MinesweeperApp {
                     p.hline(
                         r.x_range(),
                         r.bottom() - 0.5,
-                        Stroke::new(1.0, crate::theme::mix_color(pal.warn, Color32::TRANSPARENT, 0.45)),
+                        Stroke::new(1.0_f32, crate::theme::mix_color(pal.warn, Color32::TRANSPARENT, 0.45)),
                     );
                     p.text(
                         Pos2::new(r.left() + 12.0, r.center().y),
@@ -1234,7 +1247,7 @@ impl eframe::App for MinesweeperApp {
                         .fill(pal.surface3)
                         .rounding(Rounding::same(16.0))
                         .inner_margin(egui::Margin::symmetric(16.0, 10.0))
-                        .stroke(Stroke::new(1.0, pal.outline_variant))
+                        .stroke(Stroke::new(1.0_f32, pal.outline_variant))
                         .show(ui, |ui| {
                             ui.set_max_width(max_w);
                             ui.label(RichText::new(msg).size(13.5));

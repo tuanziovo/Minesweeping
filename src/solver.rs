@@ -7,13 +7,32 @@ use std::time::{Duration, Instant};
 pub const SOLVER_MAX_VARS: usize = 22;
 pub const SOLVER_MAX_SOLUTIONS: usize = 60_000;
 
-pub fn daily_seed(date_str: &str) -> u32 {
+/// 网页版 `daily()` 的种子算法（FNV-1a 32 位）—— 用于与网页版对齐/校验。
+pub fn daily_seed_legacy(date_str: &str) -> u32 {
     let mut h: u32 = 2166136261;
     for b in date_str.bytes() {
         h ^= b as u32;
         h = h.wrapping_mul(16777619);
     }
     h
+}
+
+/// 加盐后的每日挑战种子：`FNV-1a(date) ∘ FNV-1a(salt ‖ date)` 混合，
+/// 避免只看日期就能预测棋盘（网页版种子是纯日期哈希，可被离线推演出雷区）。
+/// 默认盐固定在二进制内，不改变"同一天所有设备同一棋盘"的可感知行为。
+pub fn daily_seed(date_str: &str, salt: &str) -> u32 {
+    let base = daily_seed_legacy(date_str);
+    let mut h: u32 = 2166136261;
+    for b in salt.bytes() {
+        h ^= b as u32;
+        h = h.wrapping_mul(16777619);
+    }
+    for b in date_str.bytes() {
+        h ^= b as u32;
+        h = h.wrapping_mul(16777619);
+    }
+    // 最终种子把两个不相关的哈希位域折叠到一起，任一侧改变都全盘扰动。
+    base ^ h
 }
 
 pub struct Mulberry32 {

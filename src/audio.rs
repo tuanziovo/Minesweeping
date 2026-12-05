@@ -26,6 +26,9 @@ enum WaveType {
     Noise,
 }
 
+// 以下字段/方法仅在 Android 音频线程（android_audio_loop）中使用；
+// 桌面目标下不参与编译。
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 struct Voice {
     wave: WaveType,
     freq_start: f32,
@@ -57,11 +60,11 @@ impl Voice {
         }
     }
 
-    fn noise(duration: f32, volume: f32, cutoff: f32, delay: f32) -> Self {
+    fn noise(duration: f32, volume: f32, cutoff: f32, cutoff_end: f32, delay: f32) -> Self {
         Self {
             wave: WaveType::Noise,
             freq_start: cutoff,
-            freq_end: cutoff,
+            freq_end: cutoff_end,
             duration: duration.max(0.01),
             volume,
             delay,
@@ -73,6 +76,7 @@ impl Voice {
         }
     }
 
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     fn sample(&mut self, dt: f32, sample_rate: f32) -> Option<f32> {
         self.elapsed += dt;
         if self.elapsed < self.delay {
@@ -96,7 +100,17 @@ impl Voice {
                 self.rng_state ^= self.rng_state >> 17;
                 self.rng_state ^= self.rng_state << 5;
                 let n = ((self.rng_state as f32) / (u32::MAX as f32)) * 2.0 - 1.0;
-                let alpha = (TAU * self.freq_start / sample_rate).clamp(0.02, 0.95);
+                // 对应网页版 Web Audio 滤波器：
+                //   setValueAtTime(cutoff) + exponentialRampToValueAtTime(endCutoff, t + duration)
+                let cutoff = if (self.freq_start - self.freq_end).abs() > f32::EPSILON
+                    && self.freq_start > 0.0
+                    && self.freq_end > 0.0
+                {
+                    self.freq_start * (self.freq_end / self.freq_start).powf(p)
+                } else {
+                    self.freq_start
+                };
+                let alpha = (TAU * cutoff / sample_rate).clamp(0.02, 0.95);
                 self.lp_state += alpha * (n - self.lp_state);
                 self.lp_state
             }
@@ -157,7 +171,7 @@ impl AudioEngine {
         let mut new_voices = Vec::new();
         match event {
             SoundEvent::Reveal { count, value } => {
-                new_voices.push(Voice::noise(0.03, 0.1, 2500.0, 0.0));
+                new_voices.push(Voice::noise(0.03, 0.1, 2500.0, 2500.0, 0.0));
                 if count <= 1 {
                     const SINGLE: [f32; 9] = [392.0, 440.0, 494.0, 523.0, 587.0, 659.0, 698.0, 784.0, 880.0];
                     let f = SINGLE[(value.clamp(0, 8)) as usize];
@@ -179,10 +193,12 @@ impl AudioEngine {
                             p * span,
                         ));
                     }
+                    // 网页版：noise({ duration: span + 0.1, volume: 0.07, cutoff: 600, endCutoff: 3200, q: 1.2 })
+                    new_voices.push(Voice::noise(span + 0.1, 0.07, 600.0, 3200.0, 0.0));
                 }
             }
             SoundEvent::Flag => {
-                new_voices.push(Voice::noise(0.03, 0.1, 900.0, 0.0));
+                new_voices.push(Voice::noise(0.03, 0.1, 900.0, 900.0, 0.0));
                 new_voices.push(Voice::tone(WaveType::Sine, 440.0, 660.0, 0.07, 0.15, 0.0));
                 new_voices.push(Voice::tone(WaveType::Triangle, 880.0, 880.0, 0.05, 0.08, 0.05));
             }
@@ -191,7 +207,7 @@ impl AudioEngine {
             }
             SoundEvent::Undo => {
                 new_voices.push(Voice::tone(WaveType::Triangle, 500.0, 250.0, 0.14, 0.13, 0.0));
-                new_voices.push(Voice::noise(0.12, 0.05, 1000.0, 0.0));
+                new_voices.push(Voice::noise(0.12, 0.05, 1500.0, 500.0, 0.0));
             }
             SoundEvent::Question => {
                 new_voices.push(Voice::tone(WaveType::Sine, 784.0, 988.0, 0.07, 0.11, 0.0));
@@ -207,11 +223,11 @@ impl AudioEngine {
                 }
             }
             SoundEvent::NewGame => {
-                new_voices.push(Voice::noise(0.22, 0.08, 900.0, 0.0));
+                new_voices.push(Voice::noise(0.22, 0.08, 300.0, 1800.0, 0.0));
                 new_voices.push(Voice::tone(WaveType::Sine, 330.0, 494.0, 0.12, 0.07, 0.0));
             }
             SoundEvent::Explode => {
-                new_voices.push(Voice::noise(0.55, 0.35, 700.0, 0.0));
+                new_voices.push(Voice::noise(0.55, 0.35, 1400.0, 80.0, 0.0));
                 new_voices.push(Voice::tone(WaveType::Sine, 110.0, 32.0, 0.50, 0.22, 0.0));
             }
             SoundEvent::Win => {

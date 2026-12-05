@@ -58,7 +58,7 @@ pub fn draw_settings(
     draw_sheet(&painter, rect, pal, &SETTINGS_SPEC, pal.surface1);
 
     let mut act = SettingsAction::default();
-    let mut ui = layer_ui(ctx, "settings_ui", rect);
+    let ui = layer_ui(ctx, "settings_ui", rect);
 
     // --- .settings-header{padding:16px 20px 10px} ---
     let head_h = 16.0 + 26.0 + 10.0;
@@ -69,7 +69,7 @@ pub fn draw_settings(
             head_rect.x_range(),
             head_rect.bottom() - 0.5,
             Stroke::new(
-                1.0,
+                1.0_f32,
                 theme::mix_color(pal.border, Color32::TRANSPARENT, 0.58),
             ),
         );
@@ -133,7 +133,7 @@ pub fn draw_settings(
                 theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
             );
         }
-        p.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+        p.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
         let tw = p
             .layout_no_wrap(
                 "返回主页".to_string(),
@@ -205,7 +205,7 @@ pub fn draw_settings(
     p.rect_stroke(
         list_rect,
         Rounding::same(18.0),
-        Stroke::new(1.0, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.55)),
+        Stroke::new(1.0_f32, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.55)),
     );
     for (i, (title, sub, d)) in diff_items.iter().enumerate() {
         let ir = Rect::from_min_size(
@@ -249,7 +249,7 @@ pub fn draw_settings(
             p.hline(
                 ir.x_range(),
                 ir.bottom() - 0.5,
-                Stroke::new(1.0, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.45)),
+                Stroke::new(1.0_f32, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.45)),
             );
         }
         let fg = if selected {
@@ -320,7 +320,7 @@ pub fn draw_settings(
             );
             // 直接自绘数字框 + 点击时弹出行内编辑（用 DragValue 覆盖绘制）
             p.rect_filled(input_r, Rounding::same(14.0), pal.surface0);
-            p.rect_stroke(input_r, Rounding::same(14.0), Stroke::new(1.0, pal.border));
+            p.rect_stroke(input_r, Rounding::same(14.0), Stroke::new(1.0_f32, pal.border));
             p.text(
                 input_r.center(),
                 Align2::CENTER_CENTER,
@@ -431,7 +431,7 @@ pub fn draw_settings(
         p.rect_stroke(
             sr,
             Rounding::same(999.0),
-            Stroke::new(1.0, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.70)),
+            Stroke::new(1.0_f32, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.70)),
         );
         let inner = sr.shrink(4.0);
         let each = inner.width() / 2.0;
@@ -593,7 +593,7 @@ pub fn draw_settings(
     p.rect_stroke(
         toggle_list,
         Rounding::same(18.0),
-        Stroke::new(1.0, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.55)),
+        Stroke::new(1.0_f32, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.55)),
     );
 
     // 行 0：主题与配色（右侧"打开"按钮）
@@ -621,7 +621,7 @@ pub fn draw_settings(
                 theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
             );
         }
-        p.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+        p.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
         p.text(
             br.center(),
             Align2::CENTER_CENTER,
@@ -635,7 +635,7 @@ pub fn draw_settings(
         p.hline(
             tr.x_range(),
             tr.bottom() - 0.5,
-            Stroke::new(1.0, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.45)),
+            Stroke::new(1.0_f32, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.45)),
         );
     }
 
@@ -673,7 +673,7 @@ pub fn draw_settings(
             (pal.surface4, pal.outline)
         };
         p.rect_filled(sw, Rounding::same(999.0), track_bg);
-        p.rect_stroke(sw, Rounding::same(999.0), Stroke::new(2.0, border));
+        p.rect_stroke(sw, Rounding::same(999.0), Stroke::new(2.0_f32, border));
         let knob_x = if on { sw.left() + 32.0 } else { sw.left() + 16.0 };
         p.circle_filled(
             Pos2::new(knob_x, sw.center().y),
@@ -700,7 +700,7 @@ pub fn draw_settings(
             p.hline(
                 tr.x_range(),
                 tr.bottom() - 0.5,
-                Stroke::new(1.0, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.45)),
+                Stroke::new(1.0_f32, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.45)),
             );
         }
     }
@@ -731,7 +731,7 @@ pub fn draw_settings(
         p.rect_stroke(
             sr,
             Rounding::same(999.0),
-            Stroke::new(1.0, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.70)),
+            Stroke::new(1.0_f32, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.70)),
         );
         let inner = sr.shrink(4.0);
         let each = inner.width() / 2.0;
@@ -799,7 +799,7 @@ pub fn draw_settings(
                 theme::mix_opaque(pal.error, Color32::TRANSPARENT, 0.08),
             );
         }
-        p.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0, pal.error));
+        p.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0_f32, pal.error));
         p.text(
             br.center(),
             Align2::CENTER_CENTER,
@@ -811,7 +811,6 @@ pub fn draw_settings(
             act.reset_all = true;
         }
     }
-    y += other_h + 16.0;
     act
 }
 
@@ -825,7 +824,7 @@ pub fn draw_achievements(
     pal: &Palette,
     meta: &crate::models::MetaData,
 ) -> bool {
-    let mut back = false;
+    let back = false;
     crate::ui_pages::draw_sub_shell(ctx, pal, "成就", |ui, p, left, top| {
         let content_w = ui.max_rect().width();
         let mut y = top;
@@ -990,7 +989,7 @@ pub fn draw_campaign(
                 };
                 p.rect_filled(cr, Rounding::same(16.0), bg);
                 if current {
-                    p.rect_stroke(cr, Rounding::same(16.0), Stroke::new(1.0, pal.primary));
+                    p.rect_stroke(cr, Rounding::same(16.0), Stroke::new(1.0_f32, pal.primary));
                 }
                 let fg = if enabled {
                     pal.on_bg
@@ -1015,8 +1014,6 @@ pub fn draw_campaign(
                     out.start_level = Some(i);
                 }
             }
-            let rows = (CAMPAIGN_LEVELS.len() + cols - 1) / cols;
-            y += rows as f32 * cell_h + (rows as f32 - 1.0).max(0.0) * gap;
         },
     );
     out.back = res.back;
@@ -1074,7 +1071,7 @@ pub fn draw_stats(
                 p.rect_stroke(
                     sr,
                     Rounding::same(999.0),
-                    Stroke::new(1.0, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.7)),
+                    Stroke::new(1.0_f32, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.7)),
                 );
                 let inner = sr.shrink(4.0);
                 let each = inner.width() / 2.0;
@@ -1181,7 +1178,7 @@ pub fn draw_stats(
                             sr,
                             Rounding::same(999.0),
                             Stroke::new(
-                                1.0,
+                                1.0_f32,
                                 theme::mix_color(pal.border, Color32::TRANSPARENT, 0.7),
                             ),
                         );
@@ -1315,7 +1312,7 @@ pub fn draw_stats(
                             p.rect_stroke(
                                 pr,
                                 Rounding::same(999.0),
-                                Stroke::new(1.0, pal.outline),
+                                Stroke::new(1.0_f32, pal.outline),
                             );
                             icons::PLAY.draw(p, pr.center(), 18.0, pal.primary);
                             if resp.clicked() {
@@ -1341,7 +1338,7 @@ pub fn draw_stats(
                             Vec2::new(content_w, 34.0),
                         );
                         let resp = ui.interact(br, ui.id().with("clear_hist"), Sense::click());
-                        p.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+                        p.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
                         p.text(
                             br.center(),
                             Align2::CENTER_CENTER,
@@ -1352,7 +1349,6 @@ pub fn draw_stats(
                         if resp.clicked() {
                             out.clear_history = true;
                         }
-                        y += 34.0;
                     }
                 }
             }
@@ -1452,7 +1448,7 @@ pub fn draw_theme(
             }
 
             // --- `.th-label{margin:18px 4px 8px; font-size:13px/600; color:var(--muted)}` ---
-            let mut th_label = |y: &mut f32, text: &str| {
+            let th_label = |y: &mut f32, text: &str| {
                 *y += 18.0;
                 p.text(
                     Pos2::new(left + 4.0, *y + 8.0),
@@ -1472,7 +1468,7 @@ pub fn draw_theme(
                 p.rect_stroke(
                     sr,
                     Rounding::same(999.0),
-                    Stroke::new(1.0, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.7)),
+                    Stroke::new(1.0_f32, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.7)),
                 );
                 let inner = sr.shrink(4.0);
                 let each = inner.width() / 3.0;
@@ -1542,7 +1538,7 @@ pub fn draw_theme(
                         p.rect_stroke(
                             cr,
                             Rounding::same(18.0),
-                            Stroke::new(2.0, pal.primary),
+                            Stroke::new(2.0_f32, pal.primary),
                         );
                     }
                     // `.th-sw{width:44px;height:44px;border-radius:50%;
@@ -1560,7 +1556,7 @@ pub fn draw_theme(
                     mesh.colored_vertex(Pos2::new(sw_c.x + rr, sw_c.y), sw2);
                     mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
                     p.add(egui::Shape::mesh(mesh));
-                    p.circle_stroke(sw_c, rr, Stroke::new(1.0, Color32::from_black_alpha(77)));
+                    p.circle_stroke(sw_c, rr, Stroke::new(1.0_f32, Color32::from_black_alpha(77)));
 
                     p.text(
                         Pos2::new(cr.center().x, cr.bottom() - 16.0),
@@ -1597,7 +1593,7 @@ pub fn draw_theme(
                     Rounding::same(12.0),
                     Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
                 );
-                p.rect_stroke(sw_rect, Rounding::same(12.0), Stroke::new(2.0, pal.border));
+                p.rect_stroke(sw_rect, Rounding::same(12.0), Stroke::new(2.0_f32, pal.border));
 
                 let rand_r = Rect::from_min_size(
                     Pos2::new(sw_rect.right() + 12.0, y),
@@ -1611,7 +1607,7 @@ pub fn draw_theme(
                         theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
                     );
                 }
-                p.rect_stroke(rand_r, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+                p.rect_stroke(rand_r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
                 p.text(
                     rand_r.center(),
                     Align2::CENTER_CENTER,
@@ -1667,7 +1663,7 @@ pub fn draw_theme(
                     (pal.surface4, pal.outline)
                 };
                 p.rect_filled(sw, Rounding::same(999.0), tb);
-                p.rect_stroke(sw, Rounding::same(999.0), Stroke::new(2.0, bd));
+                p.rect_stroke(sw, Rounding::same(999.0), Stroke::new(2.0_f32, bd));
                 p.circle_filled(
                     Pos2::new(
                         if state.amoled {
@@ -1699,7 +1695,7 @@ pub fn draw_theme(
                 p.rect_stroke(
                     sr,
                     Rounding::same(999.0),
-                    Stroke::new(1.0, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.7)),
+                    Stroke::new(1.0_f32, theme::mix_color(pal.border, Color32::TRANSPARENT, 0.7)),
                 );
                 let inner = sr.shrink(4.0);
                 let each = inner.width() / 3.0;
@@ -1748,7 +1744,7 @@ pub fn draw_theme(
                         theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
                     );
                 }
-                p.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+                p.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
                 p.text(
                     br.center(),
                     Align2::CENTER_CENTER,
@@ -1759,7 +1755,6 @@ pub fn draw_theme(
                 if resp.clicked() {
                     out.reset = true;
                 }
-                y += 34.0;
             }
         },
     );
@@ -1777,6 +1772,8 @@ pub struct ReplayResult {
     pub back: bool,
     pub reset_view: bool,
     pub seek: Option<usize>,
+    /// 进度条拖动中的 seek（不打断播放状态）。
+    pub scrub: Option<usize>,
     pub play_toggle: bool,
     pub speed_cycle: bool,
 }
@@ -1805,7 +1802,7 @@ pub fn draw_replay(
     painter.hline(
         bar.x_range(),
         bar.bottom() - 0.5,
-        Stroke::new(1.0, pal.border),
+        Stroke::new(1.0_f32, pal.border),
     );
 
     // 返回按钮 36×36
@@ -1814,7 +1811,7 @@ pub fn draw_replay(
         Vec2::splat(36.0),
     );
     let resp = ui.interact(back_r, ui.id().with("rp_back"), Sense::click());
-    painter.rect_stroke(back_r, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+    painter.rect_stroke(back_r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
     icons::BACK.draw(&painter, back_r.center(), 18.0, pal.primary);
     if resp.clicked() {
         out.back = true;
@@ -1895,7 +1892,7 @@ pub fn draw_replay(
             Vec2::splat(36.0),
         );
         let resp = ui.interact(rr, ui.id().with("rp_reset"), Sense::click());
-        painter.rect_stroke(rr, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+        painter.rect_stroke(rr, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
         stroke_icons::RESET_VIEW.draw(&painter, rr.center(), 16.0, pal.primary);
         if resp.clicked() {
             out.reset_view = true;
@@ -1943,7 +1940,7 @@ pub fn draw_replay(
         Pos2::new(screen.right(), screen.bottom()),
     );
     painter.rect_filled(dock, Rounding::ZERO, pal.surface1);
-    painter.hline(dock.x_range(), dock.top() + 0.5, Stroke::new(1.0, pal.border));
+    painter.hline(dock.x_range(), dock.top() + 0.5, Stroke::new(1.0_f32, pal.border));
 
     let max_step = replay.steps_actions.len().saturating_sub(1);
     let cur_step = (replay.shown.max(0) as usize).min(max_step);
@@ -1993,7 +1990,12 @@ pub fn draw_replay(
         Sense::click_and_drag(),
     );
     if let Some(pos) = range_resp.interact_pointer_pos() {
-        if range_resp.dragged() || range_resp.clicked() {
+        // 网页版：拖动进度条时仅更新画面（rpSeek(idx, true)），不暂停；
+        // 点击（非拖动）与按钮一致，走显式暂停。
+        if range_resp.dragged() {
+            let t = ((pos.x - range.left()) / range.width()).clamp(0.0, 1.0);
+            out.scrub = Some((t * max_step as f32).round() as usize);
+        } else if range_resp.clicked() {
             let t = ((pos.x - range.left()) / range.width()).clamp(0.0, 1.0);
             out.seek = Some((t * max_step as f32).round() as usize);
         }
@@ -2010,7 +2012,7 @@ pub fn draw_replay(
         // 上一步 42×42
         let prev = Rect::from_min_size(Pos2::new(cx0, btn_y), Vec2::splat(42.0));
         let r1 = ui.interact(prev, ui.id().with("rp_prev"), Sense::click());
-        painter.rect_stroke(prev, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+        painter.rect_stroke(prev, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
         icons::SKIP.draw(&painter, prev.center(), 18.0, pal.primary);
         if r1.clicked() && cur_step > 0 {
             out.seek = Some(cur_step - 1);
@@ -2053,7 +2055,7 @@ pub fn draw_replay(
             Vec2::splat(42.0),
         );
         let r3 = ui.interact(next, ui.id().with("rp_next"), Sense::click());
-        painter.rect_stroke(next, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+        painter.rect_stroke(next, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
         icons::NEXT.draw(&painter, next.center(), 18.0, pal.primary);
         if r3.clicked() && cur_step < max_step {
             out.seek = Some(cur_step + 1);
@@ -2065,7 +2067,7 @@ pub fn draw_replay(
             Vec2::new(48.0, btn_h),
         );
         let r4 = ui.interact(sp, ui.id().with("rp_speed"), Sense::click());
-        painter.rect_stroke(sp, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+        painter.rect_stroke(sp, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
         painter.text(
             sp.center(),
             Align2::CENTER_CENTER,

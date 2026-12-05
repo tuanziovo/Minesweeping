@@ -5,7 +5,7 @@ use crate::models::{
     ReplayStep, Settings, ACHIEVEMENTS, CAMPAIGN_LEVELS,
 };
 use crate::solver::{
-    analyze, daily_seed, gen_board, neighbors, pick_lowest_prob, spawn_noguess_generator,
+    analyze, daily_seed_legacy, gen_board, neighbors, pick_lowest_prob, spawn_noguess_generator,
     GeneratedBoard, Mulberry32, SOLVER_MAX_SOLUTIONS,
 };
 use crate::storage;
@@ -98,6 +98,10 @@ pub struct GameState {
     pub kb_row: isize,
     pub kb_col: isize,
     pub exploded_idx: Option<usize>,
+    /// 失败结算后插错的旗 —— 对应网页版 `MASK["wrong-flag"]`（gameOver && 值非雷）。
+    pub wrong_flags: Vec<bool>,
+    /// 爆炸冲击波动画起点 —— 对应网页版 `anim-explode`（0.6s 扩散环，重复播放）。
+    pub explode_anim_start: Option<(usize, Instant)>,
     pub hint_flash: Option<(usize, Instant)>,
     pub cell_anim_start: Vec<Option<(Instant, WaveAnimKind)>>,
     pub flag_anim_start: Vec<Option<(Instant, bool)>>,
@@ -152,6 +156,8 @@ impl GameState {
             kb_row: -1,
             kb_col: -1,
             exploded_idx: None,
+            wrong_flags: vec![false; n],
+            explode_anim_start: None,
             hint_flash: None,
             cell_anim_start: vec![None; n],
             flag_anim_start: vec![None; n],
@@ -284,6 +290,8 @@ impl GameState {
         self.kb_row = -1;
         self.kb_col = -1;
         self.exploded_idx = None;
+        self.wrong_flags = vec![false; n];
+        self.explode_anim_start = None;
         self.hint_flash = None;
         self.cell_anim_start = vec![None; n];
         self.flag_anim_start = vec![None; n];
@@ -297,7 +305,8 @@ impl GameState {
 
     pub fn start_daily(&mut self, settings: &Settings, meta: &MetaData, audio: &mut AudioEngine) {
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-        let seed = daily_seed(&today);
+        // 1:1 对齐网页版 `daily()`：纯日期 FNV-1a 哈希，保证同一天网页版与原生版棋盘一致。
+        let seed = daily_seed_legacy(&today);
         if self.difficulty != Difficulty::Camp && self.difficulty != Difficulty::Daily {
             self.base_difficulty = self.difficulty;
             self.base_mode = self.mode;
@@ -357,6 +366,12 @@ impl GameState {
         !self.first_click && !self.placing && !self.undo.is_empty()
     }
 
+    /// 测试专用：暴露撤销快照入栈，用于验证 50 步上限等不变量。
+    #[cfg(test)]
+    pub fn push_undo_for_test(&mut self) {
+        self.push_undo();
+    }
+
     fn push_undo(&mut self) {
         if self.first_click {
             return;
@@ -399,6 +414,8 @@ impl GameState {
         if was_over && !u.game_over {
             self.settlement = None;
             self.exploded_idx = None;
+            self.wrong_flags = vec![false; self.wrong_flags.len()];
+            self.explode_anim_start = None;
         }
         self.cheated = true;
         self.undo_used = true;
@@ -784,24 +801,86 @@ impl GameState {
         if coords.is_empty() {
             return;
         }
-        let mut items: Vec<(usize, f32)> = coords
+        // 对应网页版 runWave（index.html:1362-1376）：
+        //   item.depth = d ?? hypot(r-ox, c-oy)   —— 调用方已带 BFS depth 时用之，
+        //                                              终局扫描项 depth=0 时按距离算
+        //   排序键：depth → angle → order 三键
+        //   非终局：visible 项 >450 截断（防大棋盘动画项爆量）
+        //   waveDur(len, maxD, isEnd)：
+        //     终局   = max(150, ceil(len/40) * 1000/60)
+        //     非终局 = min(1600, max(280, 240+16*maxD, 240+0.11*len))
+        let is_end = !matches!(kind, WaveAnimKind::Reveal);
+        let oxf = ox as f32;
+        let oyf = oy as f32;
+
+        #[derive(Clone, Copy)]
+        struct Item {
+            idx: usize,
+            depth: f32,
+            angle: f32,
+            order: usize,
+        }
+        let mut items: Vec<Item> = coords
             .iter()
-            .map(|&(r, c, _)| {
-                let d = ((r as f32 - ox as f32).hypot(c as f32 - oy as f32)).min(60.0);
-                (r * self.cols + c, d)
+            .enumerate()
+            .map(|(order, &(r, c, d))| {
+                let (rf, cf) = (r as f32, c as f32);
+                // 网页版 `d ?? hypot(...)`：终局扫描传入的 d=0 且格子不是原点时按距离
+                let depth = if d > 0 {
+                    d as f32
+                } else if r == ox && c == oy {
+                    0.0
+                } else {
+                    ((rf - oyf).hypot(cf - oxf)).min(60.0)
+                };
+                Item {
+                    idx: r * self.cols + c,
+                    depth,
+                    angle: (rf - oyf).atan2(cf - oxf),
+                    order,
+                }
             })
             .collect();
-        items.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        let max_d = items.last().map_or(0.0, |x| x.1);
-        let dur = match kind {
-            WaveAnimKind::Reveal => (240.0 + 16.0 * max_d).min(1200.0),
-            _ => 220.0,
+
+        // 排序：depth → angle → order 三键（index.html:1365）
+        items.sort_by(|a, b| {
+            a.depth
+                .partial_cmp(&b.depth)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.angle.partial_cmp(&b.angle).unwrap_or(std::cmp::Ordering::Equal))
+                .then(a.order.cmp(&b.order))
+        });
+
+        let len = items.len();
+        let max_d = items.last().map_or(0.0, |x| x.depth);
+
+        // 非终局：可见项 >450 截断（index.html:1376）
+        // 终局波不截断（isEnd 跳过）。这里简化为按排序后的顺序截断前 450 个：
+        // 网页版按「屏幕可见性」截断，Rust 无视口测试可用，退化为前 450 个。
+        let visible_limit = if is_end { usize::MAX } else { 450 };
+        let animated = len.min(visible_limit);
+
+        let dur_ms: f32 = if is_end {
+            // max(150, ceil(len/40) * (1000/60))
+            ((len as f32 / 40.0).ceil() * (1000.0 / 60.0)).max(150.0)
+        } else {
+            // min(1600, max(280, 240+16*maxD, 240+0.11*len))
+            (240.0 + 16.0 * max_d)
+                .max(240.0 + 0.11 * len as f32)
+                .max(280.0)
+                .min(1600.0)
         };
+
         let now = Instant::now();
         self.wave_origin_time = Some(now);
-        for (idx, d) in items {
-            let delay = if max_d > 0.0 { (d / max_d) * dur } else { 0.0 };
-            self.cell_anim_start[idx] = Some((now + Duration::from_secs_f32(delay / 1000.0), kind));
+        for (i, it) in items.iter().enumerate() {
+            // 延迟按深度比例分布；被截断的格子立即生效（无动画）
+            let delay = if i < animated && max_d > 0.0 {
+                (it.depth / max_d) * dur_ms
+            } else {
+                0.0
+            };
+            self.cell_anim_start[it.idx] = Some((now + Duration::from_secs_f32(delay / 1000.0), kind));
         }
     }
 
@@ -849,11 +928,16 @@ impl GameState {
                         if boom != Some((r, c)) {
                             mines.push((r, c, 0));
                         }
+                    } else if self.board[i] != -1 && self.flagged[i] {
+                        // 对应网页版 syncCell：gameOver 时插错的旗加 wrong-flag
+                        self.wrong_flags[i] = true;
                     }
                 }
             }
             if let Some((br, bc)) = boom {
                 self.exploded_idx = Some(br * self.cols + bc);
+                // 对应网页版 anim-explode 冲击波：0.6s 扩散环
+                self.explode_anim_start = Some((br * self.cols + bc, Instant::now()));
                 self.capture_replay_step("失败结算", true, Some((br, bc)));
                 self.enqueue_wave(&mines, br, bc, WaveAnimKind::MineReveal);
             } else {
