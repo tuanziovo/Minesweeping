@@ -126,6 +126,31 @@ jobs:
           fi
           ls -la dist/
 
+      - name: Build report (size & timing)
+        if: always()
+        run: |
+          echo "## 📦 Build Report" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Artifact | Size |" >> $GITHUB_STEP_SUMMARY
+          echo "|---|---|" >> $GITHUB_STEP_SUMMARY
+          for f in dist/MinesweeperRust-v*.apk; do
+            [ -f "$f" ] || continue
+            SZ=$(du -h "$f" | cut -f1)
+            echo "| $(basename "$f") | $SZ |" >> $GITHUB_STEP_SUMMARY
+          done
+          # 各 .so 体积（Native 库是 APK 体积大头，单独列出）
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Native libraries (.so)" >> $GITHUB_STEP_SUMMARY
+          find android/app/src/main/jniLibs -name "*.so" -exec du -h {} \; \
+            | while read -r sz path; do echo "- \`$(basename "$path")\` ($sz)"; done \
+            >> $GITHUB_STEP_SUMMARY
+          # 构建耗时（GitHub 提供 step 时间，这里汇总关键步骤）
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "构建总耗时见上方各 step 的 Duration 列；Rust 交叉编译（cargo ndk）通常占大头。" >> $GITHUB_STEP_SUMMARY
+          RUST_V=$(cargo --version)
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Rust 工具链：$RUST_V" >> $GITHUB_STEP_SUMMARY
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:

@@ -97,15 +97,14 @@ HEX 主色**下两版配色一致。
 ### 方式一：直接下载已发布版本（推荐）
 
 前往 [**Releases**](https://github.com/tuanziovo/Minesweeping/releases/latest) 页面，
-下载 `MinesweeperRust-v2.0.0-debug.apk`（约 7.1 MB）。
+下载最新的 `MinesweeperRust-v2.1.0-release.apk`（已用固定密钥签名，可直接覆盖安装升级）。
 
 | 项目 | 值 |
 |---|---|
-| 文件 | `MinesweeperRust-v2.0.0-debug.apk` |
-| 大小 | 7,481,552 字节 |
-| SHA-256 | `ab84a32a5a0cf4f9169cf0a921805989287475cd73f46dea486115ac70635198` |
-| 签名 | debug（可直接安装，不适合上架） |
+| 文件 | `MinesweeperRust-v2.1.0-release.apk` |
+| 签名 | **固定 release 签名**（keystore 见「签名」章节；每次构建同一把密钥） |
 | 架构 | `arm64-v8a` / `armeabi-v7a` / `x86_64` |
+| 体积 | 见 Release 页或 CI 的 Build Report |
 
 ### 方式二：从 Actions 产物下载
 
@@ -113,8 +112,8 @@ HEX 主色**下两版配色一致。
 
 1. 前往 [**Actions**](https://github.com/tuanziovo/Minesweeping/actions) 页面
 2. 选择最近一次 **Build Rust Android APK** 运行
-3. 在页面底部 **Artifacts** 下载 `minesweeper-rust-debug-apk`
-4. 解压得到 `MinesweeperRust-v2.0.0-debug.apk`
+3. 在页面底部 **Artifacts** 下载 `minesweeper-rust-apk`
+4. 解压得到 `MinesweeperRust-v<版本号>-release.apk`
 
 也可以直接推送版本标签触发 Release：
 
@@ -198,7 +197,7 @@ cargo install cargo-ndk
 
 ## 🔐 签名
 
-当前工作流输出 **debug 签名** APK。要发布正式版，在仓库 **Settings → Secrets and variables → Actions** 添加：
+已配置**固定签名**：仓库 Secrets 中预置了 keystore（别名 `minesweeper`），每次 CI 构建的 release APK 使用同一把密钥签名，可直接覆盖安装升级。
 
 | Secret | 说明 |
 |---|---|
@@ -208,6 +207,19 @@ cargo install cargo-ndk
 | `ANDROID_KEY_PASSWORD` | 密钥密码 |
 
 工作流会自动解码 keystore、注入 `signingConfigs` 并输出签名后的 release APK。
+
+> ⚠️ **务必备份 keystore**（本地备份：`/sdcard/Download/DSH-Go/minesweeper-release.keystore`）。丢失后无法再产出相同签名的 APK，已安装用户只能卸载重装。
+
+---
+
+## 🦀 Rust 版本与升级路径
+
+当前工具链：**stable**（CI 用 `dtolnay/rust-toolchain@stable`，本地开发建议 ≥ 1.85，`edition 2021`）。
+
+升级建议：
+- 保持 `Cargo.lock` 提交到仓库，CI 用 `--locked` 构建，保证可复现；
+- 升级 Rust 版本时先本地 `cargo update` + 全量 `cargo test`，再同步 CI 的 toolchain pin（如需锁定版本，把 `@stable` 改为 `@<具体版本>`）；
+- `eframe`/`egui` 大版本升级可能引入绘制 API 变化，升级前对照 README「视觉等价」章节回归验证。
 
 ---
 
