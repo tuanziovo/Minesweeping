@@ -1,12 +1,19 @@
 pub mod audio;
 pub mod game;
+pub mod md3;
 pub mod models;
 pub mod renderer;
 pub mod replay;
 pub mod solver;
 pub mod storage;
+pub mod svg;
 pub mod theme;
 pub mod ui;
+pub mod ui_pages;
+pub mod ui_settings;
+
+#[cfg(test)]
+mod svg_tests;
 
 pub use ui::MinesweeperApp;
 

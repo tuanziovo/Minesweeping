@@ -1,17 +1,14 @@
 use crate::audio::{AudioEngine, SoundEvent};
 use crate::game::{ActiveRun, GameState};
 use crate::models::{
-    achievement_progress, fmt_ms, fmt_sec, ActionMode, ActiveOverlay, AppearanceMode,
-    BoardConfig, Difficulty, GameMode, MetaData, NumberPaletteKind, Settings, ThemeState,
-    ACHIEVEMENTS, CAMPAIGN_LEVELS,
+    fmt_sec, ActionMode, ActiveOverlay, BoardConfig, Difficulty, GameMode, MetaData, Settings,
+    ThemeState,
 };
-use crate::renderer::{
-    compute_board_geometry, draw_flag, render_game_board, render_replay_board,
-    BoardViewState,
-};
+use crate::renderer::{compute_board_geometry, render_game_board, BoardViewState};
+use crate::md3;
 use crate::replay::ReplayPlayer;
 use crate::storage;
-use crate::theme::{active_hex, build_palette, hsl_to_color32, parse_hex, rgb_to_hex, Palette, THEME_PRESETS};
+use crate::theme::{active_hex, build_palette, Palette};
 use egui::{
     Align, Color32, Rounding, FontData, FontDefinitions, FontFamily, Key, Layout, Pos2, Rect,
     RichText, Sense, Stroke, Vec2, Visuals,
@@ -48,6 +45,8 @@ pub struct MinesweeperApp {
     pub last_area_size: Vec2,
     pub custom_hex_input: String,
     pub fonts_loaded: bool,
+    /// 首页滚动偏移（网页版 `#home{overflow-y:auto}`）。
+    pub home_scroll: f32,
 }
 
 impl MinesweeperApp {
@@ -78,6 +77,7 @@ impl MinesweeperApp {
             last_area_size: Vec2::new(360.0, 560.0),
             custom_hex_input,
             fonts_loaded: true,
+            home_scroll: 0.0,
         }
     }
 
@@ -292,91 +292,129 @@ impl MinesweeperApp {
     }
 
     fn draw_top_bar(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        egui::Frame::none()
-            .fill(pal.surface1)
-            .inner_margin(egui::Margin::symmetric(12.0, 8.0))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    let rem_mines = self.game.mines.saturating_sub(self.game.flag_count);
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new(format!("💣 {}", rem_mines))
-                                .strong()
-                                .size(16.0)
-                                .color(pal.boom),
-                        );
-                        ui.label(RichText::new("雷").size(10.0).color(pal.outline));
-                    });
+        // 对应网页版 #top-bar：
+        //   min-height:56px; padding:8px 14px; background:var(--s1);
+        //   border-bottom:1px solid var(--border); box-shadow:0 1px 2px #0000000f
+        let bar_h = 56.0;
+        let full_w = ui.available_width();
+        let (bar_rect, _) =
+            ui.allocate_exact_size(egui::vec2(full_w, bar_h), egui::Sense::hover());
+        ui.painter().rect_filled(bar_rect, Rounding::ZERO, pal.surface1);
+        // 底部分隔线
+        ui.painter().hline(
+            bar_rect.x_range(),
+            bar_rect.bottom() - 0.5,
+            Stroke::new(1.0, pal.border),
+        );
 
-                    let ms = self.game.current_time_ms();
-                    let sec = ms / 1000;
-                    let cs = (ms % 1000) / 10;
-                    let time_str = if self.game.first_click {
-                        fmt_sec(sec)
-                    } else {
-                        format!("{}.{:02}", fmt_sec(sec), cs)
-                    };
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new(format!("⏱ {}", time_str)).strong().size(16.0));
-                        ui.label(RichText::new("用时").size(10.0).color(pal.outline));
-                    });
+        let mut bar_ui = ui.child_ui(
+            bar_rect.shrink2(egui::vec2(14.0, 8.0)),
+            egui::Layout::left_to_right(egui::Align::Center),
+            None,
+        );
 
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new(format!("🚩 {}", self.game.flag_count))
-                                .strong()
-                                .size(16.0)
-                                .color(pal.flag),
-                        );
-                        ui.label(RichText::new("旗").size(10.0).color(pal.outline));
-                    });
+        // --- 左侧统计区（flex:1）---
+        let stats_w = full_w - 14.0 * 2.0 - 176.0; // 右侧按钮预留
+        let mut stats_ui = bar_ui.child_ui(
+            Rect::from_min_size(
+                bar_ui.cursor().min,
+                egui::vec2(stats_w, bar_h - 16.0),
+            ),
+            egui::Layout::left_to_right(egui::Align::Center),
+            None,
+        );
+        stats_ui.spacing_mut().item_spacing.x = 6.0;
 
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button(RichText::new("⚙ 设置").size(14.0)).clicked() {
-                            self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
-                            if self.game.timer_running && !self.game.game_over {
-                                self.game.stop_timer();
-                            }
-                            self.overlay = ActiveOverlay::Settings;
-                        }
-                        let restart_btn = egui::Button::new(
-                            RichText::new("重开").color(pal.on_primary).strong().size(14.0),
-                        )
-                        .fill(pal.primary)
-                        .rounding(Rounding::same(10.0));
-                        if ui.add(restart_btn).clicked() {
-                            if self.game.can_continue()
-                                && self
-                                    .confirm_restart_at
-                                    .map_or(true, |t| t.elapsed() > Duration::from_millis(1800))
-                            {
-                                self.confirm_restart_at = Some(Instant::now());
-                                self.game.show_toast("再点一次重开确认", 1600);
-                            } else {
-                                self.confirm_restart_at = None;
-                                self.start_new_game(self.game.difficulty, self.game.mode, None);
-                            }
-                        }
-                        if ui
-                            .add_enabled(!self.game.placing, egui::Button::new("💡"))
-                            .on_hover_text("提示 (H)")
-                            .clicked()
-                        {
-                            self.game
-                                .request_hint(&self.settings, &mut self.audio, &mut self.meta);
-                        }
-                        if ui
-                            .add_enabled(self.game.can_undo(), egui::Button::new("↩"))
-                            .on_hover_text("撤销 (Ctrl+Z)")
-                            .clicked()
-                        {
-                            self.game
-                                .perform_undo(&mut self.audio, self.settings.sound_enabled);
-                        }
-                    });
-                });
-            });
+        let rem_mines = self.game.mines.saturating_sub(self.game.flag_count);
+        md3::stat_item(
+            &mut stats_ui,
+            Some(&crate::svg::icons::MINE_SMALL),
+            pal.boom,
+            &rem_mines.to_string(),
+            "雷",
+            pal,
+            1.0,
+        );
+
+        let ms = self.game.current_time_ms();
+        let sec = ms / 1000;
+        let cs = (ms % 1000) / 10;
+        let time_str = if self.game.first_click {
+            fmt_sec(sec)
+        } else {
+            format!("{}.{:02}", fmt_sec(sec), cs)
+        };
+        md3::stat_item(
+            &mut stats_ui,
+            Some(&crate::svg::icons::CLOCK),
+            pal.on_variant,
+            &time_str,
+            "用时",
+            pal,
+            1.45,
+        );
+
+        md3::stat_item(
+            &mut stats_ui,
+            Some(&crate::svg::icons::FLAG),
+            pal.flag,
+            &self.game.flag_count.to_string(),
+            "旗",
+            pal,
+            1.0,
+        );
+
+        // --- 右侧操作区 ---
+        let actions_rect = Rect::from_min_size(
+            egui::pos2(bar_rect.right() - 14.0 - 170.0, bar_rect.top() + 10.0),
+            egui::vec2(170.0, 36.0),
+        );
+        let mut act_ui = bar_ui.child_ui(
+            actions_rect,
+            egui::Layout::right_to_left(egui::Align::Center),
+            None,
+        );
+        act_ui.spacing_mut().item_spacing.x = 6.0;
+
+        // 设置
+        if md3::icon_button(&mut act_ui, &crate::svg::icons::SETTINGS, pal, true).clicked() {
+            self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
+            if self.game.timer_running && !self.game.game_over {
+                self.game.stop_timer();
+            }
+            self.overlay = ActiveOverlay::Settings;
+        }
+
+        // 重开
+        let restart_btn = md3::button_primary_sized(&mut act_ui, "重开", 62.0, 34.0, pal);
+        if restart_btn.clicked() {
+            if self.game.can_continue()
+                && self
+                    .confirm_restart_at
+                    .map_or(true, |t| t.elapsed() > Duration::from_millis(1800))
+            {
+                self.confirm_restart_at = Some(Instant::now());
+                self.game.show_toast("再点一次重开确认", 1600);
+            } else {
+                self.confirm_restart_at = None;
+                self.start_new_game(self.game.difficulty, self.game.mode, None);
+            }
+        }
+
+        // 提示
+        let hint_ok = !self.game.placing;
+        if md3::icon_button(&mut act_ui, &crate::svg::icons::HINT, pal, hint_ok).clicked() && hint_ok
+        {
+            self.game
+                .request_hint(&self.settings, &mut self.audio, &mut self.meta);
+        }
+
+        // 撤销
+        let undo_ok = self.game.can_undo();
+        if md3::icon_button(&mut act_ui, &crate::svg::icons::UNDO, pal, undo_ok).clicked() && undo_ok {
+            self.game
+                .perform_undo(&mut self.audio, self.settings.sound_enabled);
+        }
     }
 
     fn handle_board_input(
@@ -557,1005 +595,437 @@ impl MinesweeperApp {
         }
     }
 
-    fn draw_overlay(&mut self, ctx: &egui::Context, pal: &Palette) {
-        let screen = ctx.screen_rect();
-        egui::Area::new(egui::Id::new("modal_backdrop"))
-            .fixed_pos(screen.min)
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
-                ui.painter().rect_filled(
-                    screen,
-                    Rounding::ZERO,
-                    Color32::from_rgba_unmultiplied(0, 0, 0, 145),
-                );
-            });
+    // ========================================================================
+    // overlay 分发 —— 结构对齐网页版的 `#home` / `#sub` / `#settings-overlay` / `#modal`
+    // ========================================================================
 
+    fn draw_overlay(&mut self, ctx: &egui::Context, pal: &Palette) {
         match self.overlay {
-            ActiveOverlay::Home => self.draw_home(ctx, pal),
-            ActiveOverlay::Settings => self.draw_settings(ctx, pal),
-            ActiveOverlay::EndModal => self.draw_end_modal(ctx, pal),
-            ActiveOverlay::Stats => self.draw_stats(ctx, pal),
-            ActiveOverlay::Achievements => self.draw_achievements(ctx, pal),
-            ActiveOverlay::Campaign => self.draw_campaign(ctx, pal),
-            ActiveOverlay::Theme => self.draw_theme_page(ctx, pal),
-            ActiveOverlay::Replay => self.draw_replay_page(ctx, pal),
-            ActiveOverlay::BackConfirm => self.draw_back_confirm(ctx, pal),
+            ActiveOverlay::Home => self.page_home(ctx, pal),
+            ActiveOverlay::Settings => self.page_settings(ctx, pal),
+            ActiveOverlay::EndModal => self.page_end_modal(ctx, pal),
+            ActiveOverlay::Stats
+            | ActiveOverlay::Achievements
+            | ActiveOverlay::Campaign
+            | ActiveOverlay::Theme => self.page_sub(ctx, pal),
+            ActiveOverlay::Replay => self.page_replay(ctx, pal),
+            ActiveOverlay::BackConfirm => self.page_back_confirm(ctx, pal),
             ActiveOverlay::None => {}
         }
     }
 
-    fn draw_home(&mut self, ctx: &egui::Context, pal: &Palette) {
-        egui::Window::new("扫雷主页")
-            .title_bar(false)
-            .resizable(false)
-            .collapsible(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size(Vec2::new(ctx.screen_rect().width().min(420.0) - 24.0, ctx.screen_rect().height().min(640.0) - 32.0))
-            .frame(
-                egui::Frame::window(&ctx.style())
-                    .fill(pal.surface1)
-                    .rounding(Rounding::same(24.0))
-                    .inner_margin(egui::Margin::same(20.0)),
-            )
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(4.0);
-                        ui.label(RichText::new("扫雷").size(30.0).strong().color(pal.primary));
-                        ui.label(RichText::new("Rust 原生引擎 · 零 HTML").size(12.0).color(pal.outline));
-                        ui.add_space(12.0);
-                    });
+    // ---------------------------------------------------------------- 首页
+    //
+    // 网页版 `#home` 是**整屏** overlay（`background:var(--bg)`），
+    // 不是居中弹窗。结构见 `ui_pages::draw_home`。
 
-                    if self.game.can_continue() {
-                        let btn = egui::Button::new(
-                            RichText::new("▶ 继续当前游戏").size(16.0).strong().color(pal.on_primary),
-                        )
-                        .fill(pal.primary)
-                        .min_size(Vec2::new(ui.available_width(), 44.0))
-                        .rounding(Rounding::same(14.0));
-                        if ui.add(btn).clicked() {
-                            self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
-                            self.overlay = ActiveOverlay::None;
-                            self.game.start_timer();
-                        }
-                        ui.add_space(10.0);
-                    }
+    fn page_home(&mut self, ctx: &egui::Context, pal: &Palette) {
+        let can_continue = self.game.can_continue();
+        let hint = if self.settings.difficulty == Difficulty::Screen {
+            "按屏幕尺寸自适应".to_string()
+        } else {
+            match GameState::config_for(
+                self.settings.difficulty,
+                &self.settings,
+                self.screen_dims(),
+            ) {
+                cfg => format!("{}×{} · {} 雷", cfg.rows, cfg.cols, cfg.mines),
+            }
+        };
 
-                    ui.label(RichText::new("难度").size(13.0).color(pal.outline));
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        let w = (ui.available_width() - 16.0) / 3.0;
-                        for (d, lbl) in [
-                            (Difficulty::Easy, "简单"),
-                            (Difficulty::Medium, "中等"),
-                            (Difficulty::Hard, "困难"),
-                        ] {
-                            let active = self.settings.difficulty == d;
-                            let btn = egui::Button::new(
-                                RichText::new(lbl).color(if active { pal.on_primary } else { pal.on_bg }),
-                            )
-                            .fill(if active { pal.primary } else { pal.surface2 })
-                            .min_size(Vec2::new(w, 36.0))
-                            .rounding(Rounding::same(10.0));
-                            if ui.add(btn).clicked() {
-                                self.audio.play(SoundEvent::Select, self.settings.sound_enabled);
-                                self.settings.difficulty = d;
-                                storage::save_settings(&self.settings);
-                            }
-                        }
-                    });
-                    let cfg = GameState::config_for(self.settings.difficulty, &self.settings, self.screen_dims());
-                    let hint_txt = if self.settings.difficulty == Difficulty::Screen {
-                        "按屏幕尺寸自适应".to_string()
+        let res = crate::ui_pages::draw_home(
+            ctx,
+            pal,
+            can_continue,
+            self.settings.difficulty,
+            &hint,
+            &mut self.home_scroll,
+        );
+
+        if res.continue_game {
+            self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
+            self.overlay = ActiveOverlay::None;
+            self.game.start_timer();
+        }
+        if let Some(d) = res.difficulty {
+            if d != self.settings.difficulty {
+                self.audio.play(SoundEvent::Select, self.settings.sound_enabled);
+                self.settings.difficulty = d;
+                storage::save_settings(&self.settings);
+            }
+        }
+        if let Some(nav) = res.nav {
+            self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
+            self.overlay = nav;
+        }
+        if let Some(action) = res.mode_action {
+            use crate::ui_pages::ModeAction;
+            self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
+            match action {
+                ModeAction::StartTraditional | ModeAction::StartNoGuess => {
+                    let mode = if action == ModeAction::StartNoGuess {
+                        GameMode::NoGuess
                     } else {
-                        format!("{}×{} · {} 雷", cfg.rows, cfg.cols, cfg.mines)
+                        GameMode::Traditional
                     };
-                    ui.label(RichText::new(hint_txt).size(12.0).color(pal.outline));
-
-                    ui.add_space(12.0);
-                    ui.label(RichText::new("玩法").size(13.0).color(pal.outline));
-                    ui.add_space(6.0);
-
-                    let modes = [
-                        ("经典模式", "传统随机布雷", 0),
-                        ("无猜模式", "纯逻辑可解棋盘", 1),
-                        ("自定义棋盘", "自由设置行列与雷数", 2),
-                        ("每日挑战", "每日固定种子 16×16", 3),
-                        ("战役闯关", "8 关渐进挑战", 4),
-                    ];
-                    for (title, sub, kind) in modes {
-                        let card = egui::Button::new(
-                            RichText::new(format!("{}  —  {}", title, sub)).size(15.0),
-                        )
-                        .fill(pal.surface2)
-                        .min_size(Vec2::new(ui.available_width(), 44.0))
-                        .rounding(Rounding::same(12.0));
-                        if ui.add(card).clicked() {
-                            self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
-                            match kind {
-                                0 => {
-                                    self.settings.mode = GameMode::Traditional;
-                                    storage::save_settings(&self.settings);
-                                    self.overlay = ActiveOverlay::None;
-                                    self.start_new_game(self.settings.difficulty, GameMode::Traditional, None);
-                                }
-                                1 => {
-                                    self.settings.mode = GameMode::NoGuess;
-                                    storage::save_settings(&self.settings);
-                                    self.overlay = ActiveOverlay::None;
-                                    self.start_new_game(self.settings.difficulty, GameMode::NoGuess, None);
-                                }
-                                2 => {
-                                    self.settings.difficulty = Difficulty::Custom;
-                                    self.overlay = ActiveOverlay::Settings;
-                                }
-                                3 => {
-                                    self.overlay = ActiveOverlay::None;
-                                    self.game.start_daily(&self.settings, &self.meta, &mut self.audio);
-                                    self.view.reset_view();
-                                }
-                                _ => {
-                                    self.overlay = ActiveOverlay::Campaign;
-                                }
-                            }
-                        }
-                        ui.add_space(4.0);
-                    }
-
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        let w = (ui.available_width() - 24.0) / 4.0;
-                        for (lbl, target) in [
-                            ("📊 战绩", ActiveOverlay::Stats),
-                            ("🏆 成就", ActiveOverlay::Achievements),
-                            ("🎨 主题", ActiveOverlay::Theme),
-                            ("⚙ 设置", ActiveOverlay::Settings),
-                        ] {
-                            let btn = egui::Button::new(RichText::new(lbl).size(13.0))
-                                .fill(pal.surface2)
-                                .min_size(Vec2::new(w, 40.0))
-                                .rounding(Rounding::same(10.0));
-                            if ui.add(btn).clicked() {
-                                self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
-                                self.overlay = target;
-                            }
-                        }
-                    });
-                });
-            });
+                    self.settings.mode = mode;
+                    storage::save_settings(&self.settings);
+                    self.overlay = ActiveOverlay::None;
+                    self.start_new_game(self.settings.difficulty, mode, None);
+                }
+                ModeAction::OpenCustom => {
+                    self.settings.difficulty = Difficulty::Custom;
+                    storage::save_settings(&self.settings);
+                    self.overlay = ActiveOverlay::Settings;
+                }
+                ModeAction::Daily => {
+                    self.overlay = ActiveOverlay::None;
+                    self.game.start_daily(&self.settings, &self.meta, &mut self.audio);
+                    self.view.reset_view();
+                }
+                ModeAction::Campaign => {
+                    self.overlay = ActiveOverlay::Campaign;
+                }
+            }
+        }
     }
 
-    fn draw_settings(&mut self, ctx: &egui::Context, pal: &Palette) {
-        egui::Window::new("设置")
-            .title_bar(false)
-            .resizable(false)
-            .collapsible(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size(Vec2::new(ctx.screen_rect().width().min(420.0) - 24.0, ctx.screen_rect().height().min(640.0) - 32.0))
-            .frame(
-                egui::Frame::window(&ctx.style())
-                    .fill(pal.surface1)
-                    .rounding(Rounding::same(24.0))
-                    .inner_margin(egui::Margin::same(18.0)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("设置").size(20.0).strong());
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("✕").clicked() {
-                            self.step_back();
-                        }
-                    });
-                });
-                ui.add_space(8.0);
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new("🏠 返回主页")
-                                .min_size(Vec2::new(ui.available_width(), 36.0)),
-                        )
-                        .clicked()
-                    {
-                        self.game.stop_timer();
-                        self.overlay = ActiveOverlay::Home;
-                    }
-                    ui.add_space(10.0);
+    // ------------------------------------------------------------ 子页面
+    //
+    // 网页版 `#sub` 是全屏容器，成就/战役/主题/战绩四个页面共用，
+    // 只有 `sub-title` 和 `sub-body` 内容变化。
 
-                    ui.label(RichText::new("难度").strong().color(pal.primary));
-                    for (d, desc) in [
-                        (Difficulty::Easy, "简单  9×9 · 10 雷"),
-                        (Difficulty::Medium, "中等  16×16 · 40 雷"),
-                        (Difficulty::Hard, "困难  16×30 · 99 雷"),
-                        (Difficulty::Custom, "自定义  手动设置"),
-                        (Difficulty::Screen, "屏幕  按屏幕自适应"),
-                    ] {
-                        let active = self.settings.difficulty == d;
-                        if ui
-                            .selectable_label(active, desc)
-                            .clicked()
-                        {
-                            self.settings.difficulty = d;
-                            storage::save_settings(&self.settings);
+    fn page_sub(&mut self, ctx: &egui::Context, pal: &Palette) {
+        match self.overlay {
+            ActiveOverlay::Achievements => {
+                let back = crate::ui_settings::draw_achievements(ctx, pal, &self.meta);
+                if back {
+                    self.overlay = ActiveOverlay::Home;
+                }
+            }
+            ActiveOverlay::Campaign => {
+                let r = crate::ui_settings::draw_campaign(ctx, pal, self.meta.camp);
+                if r.back {
+                    self.overlay = ActiveOverlay::Home;
+                }
+                if let Some(lv) = r.start_level {
+                    self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
+                    self.overlay = ActiveOverlay::None;
+                    self.game
+                        .start_campaign_level(lv, &self.settings, &mut self.audio);
+                    self.view.reset_view();
+                    self.game.show_toast(&format!("第 {} 关", lv + 1), 1500);
+                }
+            }
+            ActiveOverlay::Theme => {
+                let r = crate::ui_settings::draw_theme(ctx, pal, &mut self.theme_state);
+                if r.changed {
+                    storage::save_theme(&self.theme_state);
+                    self.custom_hex_input = active_hex(&self.theme_state).to_string();
+                }
+                if r.reset {
+                    self.theme_state = ThemeState::default();
+                    self.custom_hex_input = active_hex(&self.theme_state).to_string();
+                    storage::save_theme(&self.theme_state);
+                    self.game.show_toast("已恢复默认主题", 1500);
+                }
+                if r.back {
+                    self.overlay = ActiveOverlay::Home;
+                }
+            }
+            ActiveOverlay::Stats => {
+                let tab = match self.stats_tab {
+                    StatsTab::Summary => crate::ui_settings::StatsTab::Summary,
+                    StatsTab::History => crate::ui_settings::StatsTab::History,
+                };
+                let mut new_tab = tab;
+                let mut filter = match self.hist_filter {
+                    HistoryFilter::All => crate::ui_settings::HistFilter::All,
+                    HistoryFilter::Traditional => crate::ui_settings::HistFilter::Traditional,
+                    HistoryFilter::NoGuess => crate::ui_settings::HistFilter::NoGuess,
+                };
+                let r = crate::ui_settings::draw_stats(
+                    ctx,
+                    pal,
+                    &self.meta,
+                    &mut new_tab,
+                    &mut filter,
+                );
+                self.stats_tab = match new_tab {
+                    crate::ui_settings::StatsTab::Summary => StatsTab::Summary,
+                    crate::ui_settings::StatsTab::History => StatsTab::History,
+                };
+                self.hist_filter = match filter {
+                    crate::ui_settings::HistFilter::All => HistoryFilter::All,
+                    crate::ui_settings::HistFilter::Traditional => HistoryFilter::Traditional,
+                    crate::ui_settings::HistFilter::NoGuess => HistoryFilter::NoGuess,
+                };
+                if let Some(idx) = r.open_replay {
+                    if let Some(e) = self.meta.hist.get(idx) {
+                        if let Some(rp) = e.rp.clone() {
+                            let (rows, cols) = (e.r, e.c);
+                            if self.replay.open(rows, cols, &rp) {
+                                self.overlay = ActiveOverlay::Replay;
+                            }
                         }
                     }
-
-                    if self.settings.difficulty == Difficulty::Custom {
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            ui.label("行:");
-                            ui.add(egui::DragValue::new(&mut self.settings.custom_rows).range(5..=100));
-                            ui.label("列:");
-                            ui.add(egui::DragValue::new(&mut self.settings.custom_cols).range(5..=100));
-                            let max_m = (self.settings.custom_rows * self.settings.custom_cols).saturating_sub(9).max(1);
-                            ui.label("雷:");
-                            ui.add(egui::DragValue::new(&mut self.settings.custom_mines).range(1..=max_m));
-                        });
-                        if ui.button("应用并重开").clicked() {
-                            let cfg = BoardConfig::sanitize(
-                                self.settings.custom_rows,
-                                self.settings.custom_cols,
-                                self.settings.custom_mines,
-                            );
-                            self.settings.custom_rows = cfg.rows;
-                            self.settings.custom_cols = cfg.cols;
-                            self.settings.custom_mines = cfg.mines;
-                            storage::save_settings(&self.settings);
-                            self.overlay = ActiveOverlay::None;
-                            self.start_new_game(Difficulty::Custom, self.settings.mode, None);
-                        }
-                    }
-
-                    ui.add_space(10.0);
-                    ui.label(RichText::new("规则").strong().color(pal.primary));
-                    ui.horizontal(|ui| {
-                        if ui
-                            .selectable_label(self.settings.mode == GameMode::Traditional, "传统")
-                            .clicked()
-                        {
-                            self.settings.mode = GameMode::Traditional;
-                            storage::save_settings(&self.settings);
-                        }
-                        if ui
-                            .selectable_label(self.settings.mode == GameMode::NoGuess, "无猜")
-                            .clicked()
-                        {
-                            self.settings.mode = GameMode::NoGuess;
-                            storage::save_settings(&self.settings);
-                        }
-                    });
-                    ui.add(
-                        egui::Slider::new(&mut self.settings.long_press_delay_ms, 100..=1000)
-                            .step_by(50.0)
-                            .text("长按触发时间 (ms)"),
-                    );
-                    if self.settings.mode == GameMode::NoGuess {
-                        ui.add(
-                            egui::Slider::new(&mut self.settings.noguess_time_seconds, 0.5..=30.0)
-                                .step_by(0.5)
-                                .text("生成时限 (秒)"),
-                        );
-                    }
-
-                    ui.add_space(10.0);
-                    ui.label(RichText::new("偏好").strong().color(pal.primary));
-                    if ui.button("🎨 打开主题与配色").clicked() {
-                        self.overlay = ActiveOverlay::Theme;
-                    }
-                    let mut dark_on = self.theme_state.appearance == AppearanceMode::Dark;
-                    if ui.checkbox(&mut dark_on, "深色模式").changed() {
-                        self.theme_state.appearance = if dark_on {
-                            AppearanceMode::Dark
-                        } else {
-                            AppearanceMode::Light
-                        };
-                        storage::save_theme(&self.theme_state);
-                    }
-                    if ui
-                        .checkbox(&mut self.settings.sound_enabled, "音效与震动反馈")
-                        .changed()
-                    {
-                        storage::save_settings(&self.settings);
-                    }
-                    if ui
-                        .checkbox(&mut self.settings.question_mark_enabled, "问号标记")
-                        .changed()
-                    {
-                        storage::save_settings(&self.settings);
-                    }
-
-                    ui.add_space(10.0);
-                    ui.label(RichText::new("操作").strong().color(pal.primary));
-                    ui.horizontal(|ui| {
-                        if ui
-                            .selectable_label(self.settings.action_mode == ActionMode::Normal, "左开右标")
-                            .clicked()
-                        {
-                            self.settings.action_mode = ActionMode::Normal;
-                            storage::save_settings(&self.settings);
-                        }
-                        if ui
-                            .selectable_label(self.settings.action_mode == ActionMode::Swap, "右开左标")
-                            .clicked()
-                        {
-                            self.settings.action_mode = ActionMode::Swap;
-                            storage::save_settings(&self.settings);
-                        }
-                    });
-
-                    ui.add_space(14.0);
-                    let reset_lbl = if self
-                        .confirm_reset_at
-                        .map_or(false, |t| t.elapsed() < Duration::from_secs(3))
-                    {
-                        "再点一次确认重置"
+                }
+                if r.clear_history {
+                    let now = Instant::now();
+                    let armed = self
+                        .confirm_clear_hist_at
+                        .map_or(false, |t| now.duration_since(t) < Duration::from_millis(2500));
+                    if armed {
+                        self.confirm_clear_hist_at = None;
+                        self.meta.hist.clear();
+                        storage::save_meta(&self.meta);
+                        self.game.show_toast("已清空历史", 1500);
                     } else {
-                        "重置所有设置"
-                    };
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new(reset_lbl).color(pal.error))
-                                .min_size(Vec2::new(ui.available_width(), 36.0)),
-                        )
-                        .clicked()
-                    {
-                        if self
-                            .confirm_reset_at
-                            .map_or(false, |t| t.elapsed() < Duration::from_secs(3))
-                        {
-                            self.confirm_reset_at = None;
-                            storage::remove_settings_and_theme();
-                            self.settings = Settings::default();
-                            self.theme_state = ThemeState::default();
-                            self.overlay = ActiveOverlay::None;
-                            self.game.show_toast("已重置所有设置", 1800);
-                        } else {
-                            self.confirm_reset_at = Some(Instant::now());
-                        }
+                        self.confirm_clear_hist_at = Some(now);
+                        self.game.show_toast("再点一次确认清空", 2500);
                     }
-                });
-            });
+                }
+                if r.back {
+                    self.overlay = ActiveOverlay::Home;
+                }
+            }
+            _ => {}
+        }
     }
 
-    fn draw_end_modal(&mut self, ctx: &egui::Context, pal: &Palette) {
+    // ------------------------------------------------------------ 设置面板
+
+    fn page_settings(&mut self, ctx: &egui::Context, pal: &Palette) {
+        let act = crate::ui_settings::draw_settings(
+            ctx,
+            pal,
+            &mut self.settings,
+            &mut self.theme_state,
+        );
+        if act.changed {
+            storage::save_settings(&self.settings);
+            storage::save_theme(&self.theme_state);
+        }
+        if act.open_theme {
+            self.overlay = ActiveOverlay::Theme;
+            return;
+        }
+        if act.go_home {
+            self.game.stop_timer();
+            self.overlay = ActiveOverlay::Home;
+            return;
+        }
+        if act.apply_custom {
+            let cfg = BoardConfig::sanitize(
+                self.settings.custom_rows,
+                self.settings.custom_cols,
+                self.settings.custom_mines,
+            );
+            self.settings.custom_rows = cfg.rows;
+            self.settings.custom_cols = cfg.cols;
+            self.settings.custom_mines = cfg.mines;
+            self.settings.difficulty = Difficulty::Custom;
+            storage::save_settings(&self.settings);
+            self.overlay = ActiveOverlay::None;
+            self.start_new_game(Difficulty::Custom, self.settings.mode, None);
+            return;
+        }
+        if act.reset_all {
+            let now = Instant::now();
+            let armed = self
+                .confirm_reset_at
+                .map_or(false, |t| now.duration_since(t) < Duration::from_secs(3));
+            if armed {
+                self.confirm_reset_at = None;
+                storage::remove_settings_and_theme();
+                self.settings = Settings::default();
+                self.theme_state = ThemeState::default();
+                self.custom_hex_input = active_hex(&self.theme_state).to_string();
+                self.game.show_toast("已重置所有设置", 1800);
+            } else {
+                self.confirm_reset_at = Some(now);
+                self.game.show_toast("再点一次确认重置", 3000);
+            }
+        }
+        if act.close {
+            self.step_back();
+        }
+    }
+
+    // ------------------------------------------------------------ 结算弹窗
+
+    fn page_end_modal(&mut self, ctx: &egui::Context, pal: &Palette) {
         let Some(s) = self.game.settlement.clone() else {
             self.overlay = ActiveOverlay::None;
             return;
         };
-        egui::Window::new("结算")
-            .title_bar(false)
-            .resizable(false)
-            .collapsible(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size(Vec2::new(ctx.screen_rect().width().min(360.0) - 24.0, 380.0))
-            .frame(
-                egui::Frame::window(&ctx.style())
-                    .fill(pal.surface2)
-                    .rounding(Rounding::same(24.0))
-                    .inner_margin(egui::Margin::same(20.0)),
-            )
-            .show(ctx, |ui| {
-                ui.vertical_centered(|ui| {
-                    let icon = if s.win { "✓ 通关" } else { "💣 踩雷" };
-                    let col = if s.win { pal.primary } else { pal.error };
-                    ui.label(RichText::new(icon).size(26.0).strong().color(col));
-                    if s.cheated {
-                        ui.label(RichText::new("本局使用了辅助，不计成绩").size(13.0).color(pal.warn));
-                    } else if s.win && s.new_record {
-                        ui.label(RichText::new("★ 新纪录！").size(14.0).strong().color(pal.primary));
-                    }
-                    ui.add_space(10.0);
-
-                    let ms = self.game.time_ms;
-                    let bv3s = if ms > 0 {
-                        format!("{:.2}", self.game.bv3 as f64 / (ms as f64 / 1000.0))
-                    } else {
-                        "0.00".to_string()
-                    };
-                    let ioe = if self.game.useful_clicks > 0 {
-                        format!("{:.2}", self.game.bv3 as f64 / self.game.useful_clicks as f64)
-                    } else {
-                        "0.00".to_string()
-                    };
-                    ui.label(format!("用时: {}   |   插旗: {}   |   有效点击: {}", fmt_ms(ms), self.game.flag_count, self.game.useful_clicks));
-                    ui.label(
-                        RichText::new(format!(
-                            "3BV: {}   |   3BV/s: {}   |   IOE: {}   |   提示: {}次",
-                            self.game.bv3, bv3s, ioe, self.game.hints_used
-                        ))
-                        .size(12.0)
-                        .color(pal.outline),
-                    );
-                    ui.add_space(16.0);
-
-                    let btn = egui::Button::new(RichText::new("再来一局").color(pal.on_primary).strong())
-                        .fill(pal.primary)
-                        .min_size(Vec2::new(ui.available_width(), 40.0))
-                        .rounding(Rounding::same(12.0));
-                    if ui.add(btn).clicked() {
-                        self.overlay = ActiveOverlay::None;
-                        self.start_new_game(self.game.difficulty, self.game.mode, None);
-                    }
-                    ui.add_space(6.0);
-                    if ui
-                        .add_enabled(
-                            self.game.can_undo(),
-                            egui::Button::new("撤销最后一步").min_size(Vec2::new(ui.available_width(), 36.0)),
-                        )
-                        .clicked()
-                    {
-                        self.game
-                            .perform_undo(&mut self.audio, self.settings.sound_enabled);
-                        if !self.game.game_over {
-                            self.overlay = ActiveOverlay::None;
-                        }
-                    }
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        let hw = (ui.available_width() - 8.0) / 2.0;
-                        if ui
-                            .add(egui::Button::new("主页").min_size(Vec2::new(hw, 34.0)))
-                            .clicked()
-                        {
-                            self.overlay = ActiveOverlay::Home;
-                        }
-                        if ui
-                            .add(egui::Button::new("关闭").min_size(Vec2::new(hw, 34.0)))
-                            .clicked()
-                        {
-                            self.overlay = ActiveOverlay::None;
-                        }
-                    });
-                });
-            });
+        let data = crate::ui_pages::EndModalData {
+            win: s.win,
+            cheated: s.cheated,
+            new_record: s.new_record,
+            ms: self.game.time_ms,
+            flag_count: self.game.flag_count,
+            useful_clicks: self.game.useful_clicks,
+            bv3: self.game.bv3,
+            hints_used: self.game.hints_used,
+            can_undo: self.game.can_undo(),
+            rows: self.game.rows,
+            cols: self.game.cols,
+            mines: self.game.mines,
+            difficulty_name: self.game.difficulty.display_name(),
+        };
+        let r = crate::ui_pages::draw_end_modal(ctx, pal, &data);
+        if r.replay_again {
+            self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
+            self.overlay = ActiveOverlay::None;
+            self.start_new_game(self.game.difficulty, self.game.mode, None);
+        }
+        if r.undo {
+            self.game
+                .perform_undo(&mut self.audio, self.settings.sound_enabled);
+            if !self.game.game_over {
+                self.overlay = ActiveOverlay::None;
+            }
+        }
+        if r.home {
+            self.overlay = ActiveOverlay::Home;
+        }
+        if r.close {
+            self.overlay = ActiveOverlay::None;
+        }
     }
 
-    fn draw_stats(&mut self, ctx: &egui::Context, pal: &Palette) {
-        egui::Window::new("战绩")
-            .title_bar(false)
-            .resizable(false)
-            .collapsible(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size(Vec2::new(ctx.screen_rect().width().min(420.0) - 24.0, ctx.screen_rect().height().min(640.0) - 32.0))
-            .frame(
-                egui::Frame::window(&ctx.style())
-                    .fill(pal.surface1)
-                    .rounding(Rounding::same(24.0))
-                    .inner_margin(egui::Margin::same(18.0)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("←").clicked() {
-                        self.overlay = ActiveOverlay::Home;
-                    }
-                    ui.label(RichText::new("战绩").size(20.0).strong());
-                });
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.stats_tab, StatsTab::Summary, "统计");
-                    ui.selectable_value(&mut self.stats_tab, StatsTab::History, "历史");
-                });
-                ui.add_space(8.0);
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    if self.stats_tab == StatsTab::Summary {
-                        for (title, mp, bs) in [
-                            ("传统模式", &self.meta.mp_t, &self.meta.best),
-                            ("无猜模式", &self.meta.mp_n, &self.meta.best_ng),
-                        ] {
-                            egui::Frame::none()
-                                .fill(pal.surface2)
-                                .rounding(Rounding::same(14.0))
-                                .inner_margin(egui::Margin::same(12.0))
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new(title).strong().size(16.0));
-                                    let rate = if mp.played > 0 {
-                                        (100 * mp.wins) / mp.played
-                                    } else {
-                                        0
-                                    };
-                                    ui.label(format!("{} 局 · 赢 {} 局 · 胜率 {}%", mp.played, mp.wins, rate));
-                                    ui.add_space(6.0);
-                                    for (k, lbl) in [("easy", "简单最佳"), ("medium", "中等最佳"), ("hard", "困难最佳")] {
-                                        let val = bs.get(k).map_or("—".to_string(), |&v| fmt_ms(v));
-                                        ui.horizontal(|ui| {
-                                            ui.label(RichText::new(lbl).color(pal.outline));
-                                            ui.label(RichText::new(val).strong());
-                                        });
-                                    }
-                                });
-                            ui.add_space(8.0);
-                        }
-                    } else {
-                        ui.horizontal(|ui| {
-                            ui.selectable_value(&mut self.hist_filter, HistoryFilter::All, "全部");
-                            ui.selectable_value(&mut self.hist_filter, HistoryFilter::Traditional, "传统");
-                            ui.selectable_value(&mut self.hist_filter, HistoryFilter::NoGuess, "无猜");
-                        });
-                        ui.add_space(6.0);
-                        let mut open_replay: Option<(usize, usize, crate::models::ReplayData)> = None;
-                        for e in self.meta.hist.iter().take(100) {
-                            match self.hist_filter {
-                                HistoryFilter::Traditional if e.m != "t" => continue,
-                                HistoryFilter::NoGuess if e.m != "n" => continue,
-                                _ => {}
-                            }
-                            egui::Frame::none()
-                                .fill(pal.surface2)
-                                .rounding(Rounding::same(10.0))
-                                .inner_margin(egui::Margin::same(8.0))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        let badge = if e.w { "胜" } else { "负" };
-                                        let col = if e.w { pal.primary } else { pal.error };
-                                        ui.label(RichText::new(badge).strong().color(col));
-                                        let mode_str = if e.m == "n" { "无猜" } else { "传统" };
-                                        ui.label(format!("{} {}×{} · {}", e.d.display_name(), e.r, e.c, mode_str));
-                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            if let Some(ref rp) = e.rp {
-                                                if ui.button("▶ 回放").clicked() {
-                                                    open_replay = Some((e.r, e.c, rp.clone()));
-                                                }
-                                            }
-                                            ui.label(fmt_ms(e.ms));
-                                        });
-                                    });
-                                });
-                            ui.add_space(4.0);
-                        }
-                        if let Some((r, c, rp)) = open_replay {
-                            if self.replay.open(r, c, &rp) {
-                                self.overlay = ActiveOverlay::Replay;
-                            }
-                        }
-                        if !self.meta.hist.is_empty() {
-                            let lbl = if self
-                                .confirm_clear_hist_at
-                                .map_or(false, |t| t.elapsed() < Duration::from_millis(2500))
-                            {
-                                "再点一次确认清空"
-                            } else {
-                                "清空历史"
-                            };
-                            if ui.button(lbl).clicked() {
-                                if self
-                                    .confirm_clear_hist_at
-                                    .map_or(false, |t| t.elapsed() < Duration::from_millis(2500))
-                                {
-                                    self.confirm_clear_hist_at = None;
-                                    self.meta.hist.clear();
-                                    storage::save_meta(&self.meta);
-                                } else {
-                                    self.confirm_clear_hist_at = Some(Instant::now());
-                                }
-                            }
-                        }
-                    }
-                });
-            });
-    }
+    // ------------------------------------------------------------ 回放页
 
-    fn draw_achievements(&mut self, ctx: &egui::Context, pal: &Palette) {
-        egui::Window::new("成就")
-            .title_bar(false)
-            .resizable(false)
-            .collapsible(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size(Vec2::new(ctx.screen_rect().width().min(420.0) - 24.0, ctx.screen_rect().height().min(640.0) - 32.0))
-            .frame(
-                egui::Frame::window(&ctx.style())
-                    .fill(pal.surface1)
-                    .rounding(Rounding::same(24.0))
-                    .inner_margin(egui::Margin::same(18.0)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("←").clicked() {
-                        self.overlay = ActiveOverlay::Home;
-                    }
-                    ui.label(RichText::new("成就").size(20.0).strong());
-                });
-                let unlocked = ACHIEVEMENTS
-                    .iter()
-                    .filter(|a| self.meta.ach.contains_key(a.name))
-                    .count();
-                ui.label(
-                    RichText::new(format!(
-                        "已解锁 {} / {}，共 {} 局，赢 {} 局",
-                        unlocked,
-                        ACHIEVEMENTS.len(),
-                        self.meta.played,
-                        self.meta.wins
-                    ))
-                    .size(13.0)
-                    .color(pal.outline),
-                );
-                ui.add_space(8.0);
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for (i, def) in ACHIEVEMENTS.iter().enumerate() {
-                        let ok = self.meta.ach.contains_key(def.name);
-                        let (_, cur) = achievement_progress(i, &self.meta);
-                        egui::Frame::none()
-                            .fill(pal.surface2)
-                            .rounding(Rounding::same(12.0))
-                            .inner_margin(egui::Margin::same(10.0))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(if ok { "🏆" } else { "🔒" }).size(20.0));
-                                    ui.vertical(|ui| {
-                                        ui.label(RichText::new(def.name).strong());
-                                        ui.label(RichText::new(def.desc).size(12.0).color(pal.outline));
-                                        if !ok {
-                                            if let Some(target) = def.target {
-                                                let prog = (cur as f32 / target as f32).clamp(0.0, 1.0);
-                                                ui.add(egui::ProgressBar::new(prog).text(format!("{}/{}", cur.min(target), target)));
-                                            }
-                                        }
-                                    });
-                                });
-                            });
-                        ui.add_space(6.0);
-                    }
-                });
-            });
-    }
-
-    fn draw_campaign(&mut self, ctx: &egui::Context, pal: &Palette) {
-        egui::Window::new("战役闯关")
-            .title_bar(false)
-            .resizable(false)
-            .collapsible(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size(Vec2::new(ctx.screen_rect().width().min(420.0) - 24.0, 480.0))
-            .frame(
-                egui::Frame::window(&ctx.style())
-                    .fill(pal.surface1)
-                    .rounding(Rounding::same(24.0))
-                    .inner_margin(egui::Margin::same(18.0)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("←").clicked() {
-                        self.overlay = ActiveOverlay::Home;
-                    }
-                    ui.label(RichText::new("战役闯关").size(20.0).strong());
-                });
-                ui.label(
-                    RichText::new(format!(
-                        "已通过 {} / {} 关，用了提示的对局不计入",
-                        self.meta.camp,
-                        CAMPAIGN_LEVELS.len()
-                    ))
-                    .size(13.0)
-                    .color(pal.outline),
-                );
-                ui.add_space(10.0);
-                for (i, &(r, c, _, ng)) in CAMPAIGN_LEVELS.iter().enumerate() {
-                    let locked = i > self.meta.camp;
-                    let done = i < self.meta.camp;
-                    let tag = if done {
-                        "✓ 已通关"
-                    } else if i == self.meta.camp {
-                        "▶ 当前关卡"
-                    } else {
-                        "🔒 未解锁"
-                    };
-                    let lbl = format!(
-                        "第 {} 关   {}×{}{}   {}",
-                        i + 1,
-                        r,
-                        c,
-                        if ng { " 无猜" } else { "" },
-                        tag
-                    );
-                    if ui
-                        .add_enabled(
-                            !locked,
-                            egui::Button::new(lbl)
-                                .min_size(Vec2::new(ui.available_width(), 40.0))
-                                .fill(if i == self.meta.camp {
-                                    pal.primary_container
-                                } else {
-                                    pal.surface2
-                                }),
-                        )
-                        .clicked()
-                    {
-                        self.overlay = ActiveOverlay::None;
-                        self.game
-                            .start_campaign_level(i, &self.settings, &mut self.audio);
-                        self.view.reset_view();
-                    }
-                    ui.add_space(4.0);
-                }
-            });
-    }
-
-    fn draw_theme_page(&mut self, ctx: &egui::Context, pal: &Palette) {
-        egui::Window::new("主题")
-            .title_bar(false)
-            .resizable(false)
-            .collapsible(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size(Vec2::new(ctx.screen_rect().width().min(420.0) - 24.0, ctx.screen_rect().height().min(640.0) - 32.0))
-            .frame(
-                egui::Frame::window(&ctx.style())
-                    .fill(pal.surface1)
-                    .rounding(Rounding::same(24.0))
-                    .inner_margin(egui::Margin::same(18.0)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("←").clicked() {
-                        self.overlay = ActiveOverlay::Home;
-                    }
-                    ui.label(RichText::new("主题与配色").size(20.0).strong());
-                });
-                ui.add_space(8.0);
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    // 3x3 Live Preview
-                    egui::Frame::none()
-                        .fill(pal.surface0)
-                        .rounding(Rounding::same(12.0))
-                        .inner_margin(egui::Margin::same(10.0))
-                        .show(ui, |ui| {
-                            let (rect, _) = ui.allocate_exact_size(Vec2::new(112.0, 112.0), Sense::hover());
-                            let painter = ui.painter_at(rect);
-                            let cells = ["1", "2", "F", "?", "3", "?", "?", "?", "?"];
-                            for (idx, val) in cells.iter().enumerate() {
-                                let r = idx / 3;
-                                let c = idx % 3;
-                                let cr = Rect::from_min_size(
-                                    Pos2::new(rect.left() + c as f32 * 38.0, rect.top() + r as f32 * 38.0),
-                                    Vec2::splat(34.0),
-                                );
-                                match *val {
-                                    "?" => {
-                                        painter.rect_filled(cr, Rounding::same(6.0), pal.hidden);
-                                    }
-                                    "F" => {
-                                        painter.rect_filled(cr, Rounding::same(6.0), pal.flagged_bg);
-                                        draw_flag(&painter, cr.center(), 20.0, pal.flag, 1.0, 0.0, 1.0);
-                                    }
-                                    n => {
-                                        let num: usize = n.parse().unwrap_or(1);
-                                        painter.rect_filled(cr, Rounding::same(6.0), pal.open);
-                                        painter.text(
-                                            cr.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            n,
-                                            egui::FontId::proportional(18.0),
-                                            pal.numbers[num],
-                                        );
-                                    }
-                                }
-                            }
-                        });
-
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("外观").strong());
-                    ui.horizontal(|ui| {
-                        for (m, lbl) in [
-                            (AppearanceMode::Auto, "跟随系统"),
-                            (AppearanceMode::Light, "浅色"),
-                            (AppearanceMode::Dark, "深色"),
-                        ] {
-                            if ui
-                                .selectable_label(self.theme_state.appearance == m, lbl)
-                                .clicked()
-                            {
-                                self.theme_state.appearance = m;
-                                storage::save_theme(&self.theme_state);
-                            }
-                        }
-                    });
-
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("配色预设").strong());
-                    ui.horizontal_wrapped(|ui| {
-                        for &(id, name, hex) in &THEME_PRESETS {
-                            let active = self.theme_state.custom_hex.is_none() && self.theme_state.preset == id;
-                            let [r, g, b] = parse_hex(hex).unwrap_or([103, 80, 164]);
-                            let swatch = Color32::from_rgb(r, g, b);
-                            let btn = egui::Button::new(RichText::new(name).color(Color32::WHITE))
-                                .fill(swatch)
-                                .stroke(if active {
-                                    Stroke::new(2.5, pal.on_bg)
-                                } else {
-                                    Stroke::NONE
-                                });
-                            if ui.add(btn).clicked() {
-                                self.theme_state.preset = id.to_string();
-                                self.theme_state.custom_hex = None;
-                                storage::save_theme(&self.theme_state);
-                            }
-                        }
-                    });
-
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("自定义主色").strong());
-                    ui.horizontal(|ui| {
-                        let resp = ui.text_edit_singleline(&mut self.custom_hex_input);
-                        if resp.changed() {
-                            if let Some(rgb) = parse_hex(&self.custom_hex_input) {
-                                self.theme_state.custom_hex = Some(rgb_to_hex(rgb));
-                                storage::save_theme(&self.theme_state);
-                            }
-                        }
-                        if ui.button("随机一个").clicked() {
-                            let h = rand::random::<f32>() * 360.0;
-                            let s = 55.0 + rand::random::<f32>() * 30.0;
-                            let c = hsl_to_color32(h, s, 45.0);
-                            let hex = rgb_to_hex([c.r(), c.g(), c.b()]);
-                            self.custom_hex_input = hex.clone();
-                            self.theme_state.custom_hex = Some(hex);
-                            storage::save_theme(&self.theme_state);
-                        }
-                    });
-
-                    if ui
-                        .checkbox(&mut self.theme_state.amoled, "纯黑背景（OLED 更省电）")
-                        .changed()
-                    {
-                        storage::save_theme(&self.theme_state);
-                    }
-
-                    ui.add_space(6.0);
-                    ui.label(RichText::new("数字配色").strong());
-                    ui.horizontal(|ui| {
-                        for (k, lbl) in [
-                            (NumberPaletteKind::Classic, "经典"),
-                            (NumberPaletteKind::Colorblind, "色盲友好"),
-                            (NumberPaletteKind::HighContrast, "高对比"),
-                        ] {
-                            if ui.selectable_label(self.theme_state.nums == k, lbl).clicked() {
-                                self.theme_state.nums = k;
-                                storage::save_theme(&self.theme_state);
-                            }
-                        }
-                    });
-
-                    ui.add_space(12.0);
-                    if ui
-                        .add(
-                            egui::Button::new("恢复默认主题")
-                                .min_size(Vec2::new(ui.available_width(), 36.0)),
-                        )
-                        .clicked()
-                    {
-                        self.theme_state = ThemeState::default();
-                        self.custom_hex_input = active_hex(&self.theme_state).to_string();
-                        storage::save_theme(&self.theme_state);
-                    }
-                });
-            });
-    }
-
-    fn draw_replay_page(&mut self, ctx: &egui::Context, pal: &Palette) {
+    fn page_replay(&mut self, ctx: &egui::Context, pal: &Palette) {
         self.replay.tick();
-        egui::Window::new("对局回放")
-            .title_bar(false)
-            .resizable(false)
-            .collapsible(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size(Vec2::new(ctx.screen_rect().width().min(480.0) - 16.0, ctx.screen_rect().height().min(680.0) - 24.0))
-            .frame(
-                egui::Frame::window(&ctx.style())
-                    .fill(pal.surface1)
-                    .rounding(Rounding::same(20.0))
-                    .inner_margin(egui::Margin::same(14.0)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("← 返回").clicked() {
-                        self.step_back();
-                    }
-                    let fl = self.replay.flag_count();
-                    let rem = self.replay.mine_total.saturating_sub(fl);
-                    ui.label(format!("💣 {}  |  🚩 {}  |  ⏱ {}", rem, fl, fmt_ms(self.replay.playhead_ms as u64)));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("重置视角").clicked() {
-                            self.replay.scale = 1.0;
-                            self.replay.offset = Vec2::ZERO;
-                        }
-                    });
-                });
-
-                let avail = Vec2::new(ui.available_width(), (ui.available_height() - 105.0).max(160.0));
-                let (rect, resp) = ui.allocate_exact_size(avail, Sense::click_and_drag());
-                if resp.dragged() {
-                    self.replay.offset += resp.drag_delta();
-                }
-                let scroll = ui.input(|i| i.raw_scroll_delta.y);
-                if scroll.abs() > 0.1 && resp.hovered() {
-                    let f = if scroll > 0.0 { 1.14 } else { 0.88 };
-                    self.replay.scale = (self.replay.scale * f).clamp(0.5, 5.0);
-                }
-                if resp.double_clicked() {
-                    self.replay.scale = 1.0;
-                    self.replay.offset = Vec2::ZERO;
-                }
-                let (_, repaint) = render_replay_board(ui, rect, &self.replay, pal, Instant::now());
-                if repaint {
-                    ctx.request_repaint();
-                }
-
-                let max_step = self.replay.steps_actions.len().saturating_sub(1);
-                let cur_step = (self.replay.shown.max(0) as usize).min(max_step);
-                let act_name = self
-                    .replay
-                    .steps_actions
-                    .get(cur_step)
-                    .map_or("操作", |s| s.as_str());
-                ui.label(format!("{} / {} 步 · {}", cur_step, max_step, act_name));
-                let mut slider_val = cur_step;
-                if ui
-                    .add(egui::Slider::new(&mut slider_val, 0..=max_step).show_value(false))
-                    .changed()
-                {
-                    self.replay.seek(slider_val);
-                }
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(cur_step > 0, egui::Button::new("⏮")).clicked() {
-                        self.replay.seek(cur_step.saturating_sub(1));
-                    }
-                    let play_lbl = if self.replay.playing { "⏸ 暂停" } else { "▶ 播放" };
-                    if ui.button(play_lbl).clicked() {
-                        self.replay.toggle_play();
-                    }
-                    if ui
-                        .add_enabled(cur_step < max_step, egui::Button::new("⏭"))
-                        .clicked()
-                    {
-                        self.replay.seek(cur_step + 1);
-                    }
-                    if ui.button(format!("{}×", self.replay.speed)).clicked() {
-                        let speeds = [1.0, 2.0, 4.0, 0.5];
-                        let idx = speeds
-                            .iter()
-                            .position(|&s| (s - self.replay.speed).abs() < 0.01)
-                            .unwrap_or(0);
-                        self.replay.speed = speeds[(idx + 1) % speeds.len()];
-                    }
-                });
-            });
+        let r = crate::ui_settings::draw_replay(ctx, pal, &mut self.replay);
+        if r.back {
+            self.replay.close();
+            self.stats_tab = StatsTab::History;
+            self.overlay = ActiveOverlay::Stats;
+            return;
+        }
+        if r.reset_view {
+            self.replay.scale = 1.0;
+            self.replay.offset = Vec2::ZERO;
+        }
+        if let Some(step) = r.seek {
+            self.replay.seek(step);
+        }
+        if r.play_toggle {
+            self.replay.toggle_play();
+        }
+        if r.speed_cycle {
+            let speeds = [1.0_f32, 2.0, 4.0, 0.5];
+            let idx = speeds
+                .iter()
+                .position(|&s| (s - self.replay.speed).abs() < 0.01)
+                .unwrap_or(0);
+            self.replay.speed = speeds[(idx + 1) % speeds.len()];
+        }
+        if self.replay.playing {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
     }
 
-    fn draw_back_confirm(&mut self, ctx: &egui::Context, pal: &Palette) {
-        egui::Window::new("返回主页确认")
-            .title_bar(false)
-            .resizable(false)
-            .collapsible(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size(Vec2::new(280.0, 140.0))
-            .frame(
-                egui::Frame::window(&ctx.style())
-                    .fill(pal.surface3)
-                    .rounding(Rounding::same(20.0))
-                    .inner_margin(egui::Margin::same(18.0)),
-            )
-            .show(ctx, |ui| {
-                ui.label(RichText::new("返回主页吗？").size(18.0).strong());
-                ui.label(RichText::new("当前对局会保留。").size(13.0).color(pal.outline));
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new("是").color(pal.on_primary))
-                                    .fill(pal.primary),
-                            )
-                            .clicked()
-                        {
-                            self.overlay = ActiveOverlay::Home;
-                        }
-                        if ui.button("否").clicked() {
-                            self.overlay = ActiveOverlay::None;
-                            self.game.start_timer();
-                        }
-                    });
-                });
-            });
+    // ------------------------------------------------------- 返回主页确认
+    //
+    // 网页版 `#back-confirm` 是最小化的确认框：
+    // `border-radius:24px; padding:24px; width:min(320px,86vw);
+    //  box-shadow:0 8px 32px #0005; gap:16px`
+
+    fn page_back_confirm(&mut self, ctx: &egui::Context, pal: &Palette) {
+        let screen = ctx.screen_rect();
+        crate::ui_pages::backdrop(
+            ctx,
+            "back_confirm_backdrop",
+            Color32::from_rgba_unmultiplied(0, 0, 0, 128),
+        );
+
+        let w = (screen.width() * 0.86).min(320.0);
+        let h = 24.0 + 24.0 + 16.0 + 20.0 + 16.0 + 34.0 + 24.0;
+        let rect = Rect::from_center_size(screen.center(), Vec2::new(w, h));
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("back_confirm_panel"),
+        ));
+        // `box-shadow:0 8px 32px #0005`
+        for i in (1..=8).rev() {
+            let grow = i as f32 * 2.0;
+            painter.rect_filled(
+                rect.expand(grow),
+                Rounding::same(24.0 + grow),
+                Color32::from_black_alpha(6),
+            );
+        }
+        painter.rect_filled(rect, Rounding::same(24.0), pal.surface3);
+
+        let mut ui = crate::ui_pages::layer_ui(ctx, "back_confirm_ui", rect);
+
+        let pad = 24.0;
+        let mut y = rect.top() + pad;
+        // `font-size:18px; font-weight:600`
+        painter.text(
+            Pos2::new(rect.left() + pad, y + 12.0),
+            egui::Align2::LEFT_CENTER,
+            "返回主页吗？",
+            egui::FontId::new(18.0, FontFamily::Proportional),
+            pal.on_bg,
+        );
+        y += 24.0 + 16.0;
+        // `font-size:14px; opacity:.75`
+        painter.text(
+            Pos2::new(rect.left() + pad, y + 9.0),
+            egui::Align2::LEFT_CENTER,
+            "当前对局会保留。",
+            egui::FontId::new(14.0, FontFamily::Proportional),
+            crate::theme::mix_opaque(pal.on_bg, pal.surface3, 0.75),
+        );
+        y += 20.0 + 16.0;
+
+        // `display:flex; gap:10px; justify-content:flex-end`
+        let btn_h = 34.0;
+        let btn_w = 60.0;
+        let yes_r = Rect::from_min_size(
+            Pos2::new(rect.right() - pad - btn_w, y),
+            Vec2::new(btn_w, btn_h),
+        );
+        let no_r = Rect::from_min_size(
+            Pos2::new(yes_r.left() - 10.0 - btn_w, y),
+            Vec2::new(btn_w, btn_h),
+        );
+
+        let no_resp = ui.interact(no_r, ui.id().with("back_no"), Sense::click());
+        painter.rect_stroke(no_r, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+        painter.text(
+            no_r.center(),
+            egui::Align2::CENTER_CENTER,
+            "否",
+            egui::FontId::new(13.0, FontFamily::Proportional),
+            pal.primary,
+        );
+        if no_resp.clicked() {
+            self.overlay = ActiveOverlay::None;
+            self.game.start_timer();
+        }
+
+        let yes_resp = ui.interact(yes_r, ui.id().with("back_yes"), Sense::click());
+        painter.rect_filled(yes_r, Rounding::same(999.0), pal.primary);
+        painter.text(
+            yes_r.center(),
+            egui::Align2::CENTER_CENTER,
+            "是",
+            egui::FontId::new(13.0, FontFamily::Proportional),
+            pal.on_primary,
+        );
+        if yes_resp.clicked() {
+            self.overlay = ActiveOverlay::Home;
+        }
     }
 }
+
+
 
 impl eframe::App for MinesweeperApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -1586,20 +1056,49 @@ impl eframe::App for MinesweeperApp {
             .frame(egui::Frame::none())
             .show(ctx, |ui| {
                 self.draw_top_bar(ui, &pal);
-                if let Some(ref warn) = self.game.warning_msg.clone() {
-                    egui::Frame::none()
-                        .fill(pal.warn_soft)
-                        .inner_margin(egui::Margin::symmetric(12.0, 6.0))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(warn).size(12.0));
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.button("✕").clicked() {
-                                        self.game.warning_msg = None;
-                                    }
-                                });
-                            });
-                        });
+                // 网页版 `#warning-bar`：
+                //   `padding:6px 12px; border-bottom:1px solid color-mix(var(--warn) 45%);
+                //    background:var(--warn-soft); color:color-mix(var(--warn) 45%, var(--fg));
+                //    font-size:12px; font-weight:600; display:flex; justify-content:space-between`
+                if let Some(warn) = self.game.warning_msg.clone() {
+                    let bar_h = 32.0;
+                    let w = ui.available_width();
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(w, bar_h), Sense::hover());
+                    let p = ui.painter();
+                    p.rect_filled(r, Rounding::ZERO, pal.warn_soft);
+                    p.hline(
+                        r.x_range(),
+                        r.bottom() - 0.5,
+                        Stroke::new(1.0, crate::theme::mix_color(pal.warn, Color32::TRANSPARENT, 0.45)),
+                    );
+                    p.text(
+                        Pos2::new(r.left() + 12.0, r.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        warn,
+                        egui::FontId::new(12.0, FontFamily::Proportional),
+                        crate::theme::mix_color(pal.warn, pal.on_bg, 0.45),
+                    );
+                    // `#btn-close-warning{border:0;background:none;border-radius:var(--r-f)}`
+                    let close_r =
+                        Rect::from_min_size(Pos2::new(r.right() - 12.0 - 24.0, r.center().y - 12.0), Vec2::splat(24.0));
+                    let resp = ui.interact(close_r, ui.id().with("warn_close"), Sense::click());
+                    if resp.hovered() {
+                        p.rect_filled(
+                            close_r,
+                            Rounding::same(999.0),
+                            crate::theme::mix_opaque(pal.warn, Color32::TRANSPARENT, 0.18),
+                        );
+                    }
+                    p.text(
+                        close_r.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "✕",
+                        egui::FontId::new(12.0, FontFamily::Proportional),
+                        crate::theme::mix_color(pal.warn, pal.on_bg, 0.45),
+                    );
+                    if resp.clicked() {
+                        self.game.warning_msg = None;
+                    }
                 }
             });
 

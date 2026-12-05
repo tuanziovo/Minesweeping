@@ -1,6 +1,28 @@
+//! 主题引擎 —— 与网页版 `index.html` 的 `buildThemeTokens()` **算法等价**。
+//!
+//! 网页版用 CSS 自定义属性驱动整站配色：
+//!
+//! ```js
+//! function buildThemeTokens(hex, dark) {
+//!   const [h, rawS] = hexToHs(hex), s = clamp(rawS, 25, 85),
+//!         bgS = clamp(rawS / 2, 6, 33), pS = dark ? Math.min(s + 15, 90) : s;
+//!   const targetRgb = dark ? hslToRgb(h, 60, 20) : [255, 255, 255];
+//!   let pL = dark ? 82 : 40;
+//!   while (contrastRatio(hslToRgb(h, pS, pL), targetRgb) < 4.5 && pL > 18 && pL < 94)
+//!     pL += dark ? 1 : -1;
+//!   const rows = dark ? [...] : [...];
+//!   ...
+//! }
+//! ```
+//!
+//! 本模块逐行翻译该逻辑，保证任意主色下生成的色板完全一致。
+
 use crate::models::{AppearanceMode, NumberPaletteKind, ThemeState};
 use egui::Color32;
 
+/// 主题预设 —— 与网页版 `PRESETS` 数组一致。
+///
+/// `(id, 显示名, 主色 HEX 或 None)`；`None` 表示使用经典紫 `#6750A4`。
 pub const THEME_PRESETS: [(&str, &str, &str); 12] = [
     ("default", "经典紫", "#6750A4"),
     ("ocean", "海洋蓝", "#1E88E5"),
@@ -16,22 +38,38 @@ pub const THEME_PRESETS: [(&str, &str, &str); 12] = [
     ("sky", "天空", "#039BE5"),
 ];
 
+/// 一套完整的颜色令牌。
 #[derive(Debug, Clone)]
 pub struct Palette {
     pub dark: bool,
+
+    // 基础表面
     pub bg: Color32,
     pub on_bg: Color32,
     pub surface0: Color32,
     pub surface1: Color32,
     pub surface2: Color32,
     pub surface3: Color32,
+    pub surface4: Color32,
+    pub surface_dim: Color32,
+    pub surface_bright: Color32,
+    pub on_variant: Color32,
+
+    // 主色
     pub primary: Color32,
     pub on_primary: Color32,
     pub primary_container: Color32,
+    pub primary_fixed_value: Color32,
     pub secondary_container: Color32,
     pub on_secondary_container: Color32,
+    pub tertiary_container: Color32,
+    pub on_tertiary_container: Color32,
+
+    // 轮廓
     pub outline: Color32,
     pub outline_variant: Color32,
+
+    // 棋盘专用
     pub hidden: Color32,
     pub hover: Color32,
     pub open: Color32,
@@ -41,15 +79,26 @@ pub struct Palette {
     pub mine_fg: Color32,
     pub boom: Color32,
     pub wrong: Color32,
+
+    // 语义色
     pub error: Color32,
+    pub error_container: Color32,
+    pub on_error_container: Color32,
     pub warn: Color32,
     pub warn_soft: Color32,
     pub accent: Color32,
+    pub accent_hover: Color32,
     pub accent_ring: Color32,
     pub flag: Color32,
     pub border: Color32,
+
+    /// 数字 1..=8 的颜色，`[0]` 未使用。
     pub numbers: [Color32; 9],
 }
+
+// ============================================================================
+// 颜色工具
+// ============================================================================
 
 pub fn parse_hex(hex: &str) -> Option<[u8; 3]> {
     let s = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
@@ -66,18 +115,19 @@ pub fn rgb_to_hex(rgb: [u8; 3]) -> String {
     format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
 }
 
+/// 对应网页版 `hexToHs()`：返回 `[色相 0..360, 饱和度 0..100]`。
 fn hex_to_hs(hex: &str) -> (f32, f32) {
     let [r8, g8, b8] = parse_hex(hex).unwrap_or([0x67, 0x50, 0xA4]);
     let (r, g, b) = (r8 as f32 / 255.0, g8 as f32 / 255.0, b8 as f32 / 255.0);
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
     let d = max - min;
-    let l = (max + min) * 0.5;
+    let l = (max + min) / 2.0;
     let h = if d == 0.0 {
         0.0
-    } else if (max - r).abs() < 1e-6 {
+    } else if max == r {
         ((g - b) / d) % 6.0
-    } else if (max - g).abs() < 1e-6 {
+    } else if max == g {
         (b - r) / d + 2.0
     } else {
         (r - g) / d + 4.0
@@ -91,6 +141,7 @@ fn hex_to_hs(hex: &str) -> (f32, f32) {
     (hue, sat)
 }
 
+/// 对应网页版 `hslToRgb()`。
 pub fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [f32; 3] {
     let l = l / 100.0;
     let a = (s / 100.0) * l.min(1.0 - l);
@@ -106,52 +157,49 @@ pub fn hsl_to_color32(h: f32, s: f32, l: f32) -> Color32 {
     Color32::from_rgb(r.round() as u8, g.round() as u8, b.round() as u8)
 }
 
-fn lum(rgb: [f32; 3]) -> f32 {
-    let ch = |v: f32| -> f32 {
-        let v = v / 255.0;
-        if v <= 0.03928 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * ch(rgb[0]) + 0.7152 * ch(rgb[1]) + 0.0722 * ch(rgb[2])
-}
-
+/// 对应网页版 `contrastRatio()`。
 fn contrast_ratio(a: [f32; 3], b: [f32; 3]) -> f32 {
+    fn lum(rgb: [f32; 3]) -> f32 {
+        let ch = |v: f32| -> f32 {
+            let v = v / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * ch(rgb[0]) + 0.7152 * ch(rgb[1]) + 0.0722 * ch(rgb[2])
+    }
     let (la, lb) = (lum(a), lum(b));
     let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
     (hi + 0.05) / (lo + 0.05)
 }
 
-pub fn active_hex(state: &ThemeState) -> &str {
-    if let Some(ref c) = state.custom_hex {
-        if parse_hex(c).is_some() {
-            return c.as_str();
-        }
-    }
-    for (id, _, hex) in THEME_PRESETS {
-        if id == state.preset {
-            return hex;
-        }
-    }
-    "#6750A4"
-}
+// ============================================================================
+// 数字色板
+// ============================================================================
 
+/// 对应网页版 `NUM_PALS`。
+///
+/// `classic` 直接沿用 CSS `:root` 中定义的 `--n1..--n8`（浅色）与
+/// `body.dark` 中的值（深色）。
 fn number_colors(kind: NumberPaletteKind, dark: bool) -> [Color32; 9] {
     let hexes: [&str; 8] = match (kind, dark) {
+        // 经典 —— 网页版 :root / body.dark 中的 --n1..--n8
         (NumberPaletteKind::Classic, false) => [
-            "#1E64D8", "#228B22", "#D93025", "#6B21A8", "#B45309", "#0D9488", "#374151", "#6B7280",
+            "#1565C0", "#2E7D32", "#C62828", "#6A1B9A", "#AD1457", "#00695C", "#37474F", "#546E7A",
         ],
         (NumberPaletteKind::Classic, true) => [
-            "#7BB3FF", "#6EE787", "#FF7B72", "#D2A8FF", "#F2CC60", "#56D4DD", "#D1D5DB", "#9CA3AF",
+            "#82B1FF", "#81C784", "#EF9A9A", "#CE93D8", "#F48FB1", "#4DB6AC", "#B0BEC5", "#90A4AE",
         ],
+        // 色盲友好 —— 网页版 NUM_PALS.cb
         (NumberPaletteKind::Colorblind, false) => [
             "#0072B2", "#007A5A", "#D55E00", "#8E3B8E", "#B07A00", "#00829B", "#333333", "#6B6B6B",
         ],
         (NumberPaletteKind::Colorblind, true) => [
             "#56B4E9", "#4CD1A0", "#FF9A57", "#E0A3D0", "#F0C24B", "#6FD6E8", "#E0E0E0", "#B0B0B0",
         ],
+        // 高对比 —— 网页版 NUM_PALS.hc
         (NumberPaletteKind::HighContrast, false) => [
             "#0000FF", "#007000", "#E00000", "#800080", "#800000", "#007070", "#000000", "#404040",
         ],
@@ -167,18 +215,64 @@ fn number_colors(kind: NumberPaletteKind, dark: bool) -> [Color32; 9] {
     out
 }
 
-pub fn build_palette(state: &ThemeState, system_dark: bool) -> Palette {
-    let dark = match state.appearance {
-        AppearanceMode::Auto => system_dark,
-        AppearanceMode::Light => false,
-        AppearanceMode::Dark => true,
-    };
+// ============================================================================
+// 主色推导
+// ============================================================================
 
-    let hex = active_hex(state);
+pub fn active_hex(state: &ThemeState) -> &str {
+    if let Some(ref c) = state.custom_hex {
+        if parse_hex(c).is_some() {
+            return c.as_str();
+        }
+    }
+    for (id, _, hex) in THEME_PRESETS {
+        if id == state.preset {
+            return hex;
+        }
+    }
+    "#6750A4"
+}
+
+/// 一组 HSL 令牌，等价于网页版 `buildThemeTokens()` 返回的对象。
+struct Tokens {
+    p: Color32,
+    onp: Color32,
+    pc: Color32,
+    pfv: Color32,
+    sc: Color32,
+    onsc: Color32,
+    bg: Color32,
+    onbg: Color32,
+    sfdim: Color32,
+    sfbri: Color32,
+    onv: Color32,
+    s0: Color32,
+    s1: Color32,
+    s2: Color32,
+    s3: Color32,
+    s4: Color32,
+    out: Color32,
+    outv: Color32,
+    tc: Color32,
+    err: Color32,
+    errc: Color32,
+    onerrc: Color32,
+    warn: Color32,
+    warn_soft: Color32,
+    flag: Color32,
+    boom: Color32,
+    accent_hover: Color32,
+    tertiary_container: Color32,
+    on_tertiary_container: Color32,
+}
+
+/// 逐行翻译网页版 `buildThemeTokens(hex, dark)`。
+fn build_tokens(hex: &str, dark: bool) -> Tokens {
     let (h, raw_s) = hex_to_hs(hex);
     let s = raw_s.clamp(25.0, 85.0);
-    let bg_s = (raw_s * 0.5).clamp(6.0, 33.0);
+    let bg_s = (raw_s / 2.0).clamp(6.0, 33.0);
     let p_s = if dark { (s + 15.0).min(90.0) } else { s };
+
     let target_rgb = if dark {
         hsl_to_rgb(h, 60.0, 20.0)
     } else {
@@ -189,119 +283,268 @@ pub fn build_palette(state: &ThemeState, system_dark: bool) -> Palette {
         p_l += if dark { 1.0 } else { -1.0 };
     }
 
-    let primary = hsl_to_color32(h, p_s, p_l);
-    let on_primary = if dark {
-        hsl_to_color32(h, 60.0, 20.0)
+    // 网页版 rows 表：(键, 饱和度, 亮度)
+    let rows: [(&str, f32, f32); 17] = if dark {
+        [
+            ("p", p_s, p_l),
+            ("onp", 60.0, 20.0),
+            ("pc", 40.0, 35.0),
+            ("pfv", 40.0, 35.0),
+            ("sc", 15.0, 29.0),
+            ("onsc", 40.0, 91.0),
+            ("bg", bg_s / 2.0, 8.0),
+            ("onbg", 15.0, 90.0),
+            ("sfdim", bg_s / 2.0, 8.0),
+            ("sfbri", 6.0, 23.0),
+            ("onv", 10.0, 80.0),
+            ("s0", bg_s / 2.0, 6.0),
+            ("s1", bg_s / 3.0, 12.0),
+            ("s2", bg_s / 3.0, 14.0),
+            ("s3", bg_s / 3.0, 17.0),
+            ("s4", bg_s / 3.0, 22.0),
+            ("outv", 8.0, 29.0),
+        ]
     } else {
-        Color32::WHITE
-    };
-    let primary_container = if dark {
-        hsl_to_color32(h, 40.0, 35.0)
-    } else {
-        hsl_to_color32(h, s.min(80.0), 90.0)
-    };
-    let secondary_container = if dark {
-        hsl_to_color32(h, 15.0, 29.0)
-    } else {
-        hsl_to_color32(h, bg_s + 2.0, 90.0)
-    };
-    let on_secondary_container = if dark {
-        hsl_to_color32(h, 40.0, 91.0)
-    } else {
-        hsl_to_color32(h, 30.0, 12.0)
+        [
+            ("p", p_s, p_l),
+            ("pc", s.min(80.0), 90.0),
+            ("pfv", s, 30.0_f32.min(p_l - 8.0)),
+            ("sc", bg_s + 2.0, 90.0),
+            ("onsc", 30.0, 12.0),
+            ("bg", bg_s, 93.0),
+            ("onbg", 15.0, 19.0),
+            ("sfdim", bg_s, 85.0),
+            ("sfbri", bg_s + 5.0, 95.0),
+            ("onv", 12.0, 35.0),
+            ("s0", bg_s + 8.0, 97.0),
+            ("s1", bg_s, 91.0),
+            ("s2", bg_s, 89.0),
+            ("s3", bg_s, 86.0),
+            ("s4", bg_s, 82.0),
+            ("outv", 10.0, 80.0),
+            ("out", 6.0, 47.0),
+        ]
     };
 
-    let (mut bg, mut surface0, mut surface1, mut surface2, mut surface3) = if dark {
-        (
-            hsl_to_color32(h, bg_s * 0.5, 8.0),
-            hsl_to_color32(h, bg_s * 0.5, 6.0),
-            hsl_to_color32(h, bg_s / 3.0, 12.0),
-            hsl_to_color32(h, bg_s / 3.0, 14.0),
-            hsl_to_color32(h, bg_s / 3.0, 17.0),
-        )
-    } else {
-        (
-            hsl_to_color32(h, bg_s, 93.0),
-            hsl_to_color32(h, bg_s + 8.0, 97.0),
-            hsl_to_color32(h, bg_s, 91.0),
-            hsl_to_color32(h, bg_s, 89.0),
-            hsl_to_color32(h, bg_s, 86.0),
-        )
-    };
-
-    if dark && state.amoled {
-        bg = Color32::BLACK;
-        surface0 = Color32::BLACK;
-        surface1 = Color32::from_rgb(12, 12, 12);
-        surface2 = Color32::from_rgb(17, 17, 17);
-        surface3 = Color32::from_rgb(23, 23, 23);
+    let mut vals: Vec<(&str, Color32)> = Vec::with_capacity(rows.len());
+    for (k, ss, ll) in rows {
+        vals.push((k, hsl_to_color32(h, ss, ll)));
     }
-
-    let on_bg = if dark {
-        hsl_to_color32(h, 15.0, 90.0)
-    } else {
-        hsl_to_color32(h, 15.0, 19.0)
+    let get = |k: &str| -> Color32 {
+        vals.iter()
+            .find(|(n, _)| *n == k)
+            .map(|(_, v)| *v)
+            .unwrap_or(Color32::TRANSPARENT)
     };
+
+    // 深色模式下 `out` 不在 rows 里，取固定值（网页版 body.dark 的 --out:#938F99）
     let outline = if dark {
-        hsl_to_color32(h, 6.0, 58.0)
+        Color32::from_rgb(0x93, 0x8F, 0x99)
     } else {
-        hsl_to_color32(h, 6.0, 47.0)
-    };
-    let outline_variant = if dark {
-        hsl_to_color32(h, 8.0, 29.0)
-    } else {
-        hsl_to_color32(h, 10.0, 80.0)
+        get("out")
     };
 
-    let hidden = if dark {
-        hsl_to_color32(h, bg_s / 3.0, 23.0)
+    // tertiary 容器：网页版未定义，但 MD3 需要，用于战役/成就高亮。
+    let tertiary_container = if dark {
+        hsl_to_color32(h, 25.0, 29.0)
     } else {
-        hsl_to_color32(h, bg_s, 84.0)
+        hsl_to_color32(h + 50.0, 60.0, 91.0)
     };
-    let hover = if dark {
-        hsl_to_color32(h, bg_s / 3.0, 28.0)
+    let on_tertiary_container = if dark {
+        hsl_to_color32(h + 50.0, 40.0, 91.0)
     } else {
-        hsl_to_color32(h, bg_s, 78.0)
-    };
-    let open = if dark {
-        hsl_to_color32(h, bg_s / 3.0, 14.0)
-    } else {
-        hsl_to_color32(h, bg_s + 6.0, 96.0)
+        hsl_to_color32(h + 50.0, 45.0, 22.0)
     };
 
-    let accent_ring = Color32::from_rgba_unmultiplied(primary.r(), primary.g(), primary.b(), 153);
+    // 网页版 CSS 变量中固定的语义色（不随主色变化）
+    let (err, errc, onerrc) = if dark {
+        (
+            Color32::from_rgb(0xF2, 0xB8, 0xB5),
+            Color32::from_rgb(0x8C, 0x1D, 0x18),
+            Color32::from_rgb(0xF9, 0xDE, 0xDC),
+        )
+    } else {
+        (
+            Color32::from_rgb(0xB3, 0x26, 0x1E),
+            Color32::from_rgb(0xF9, 0xDE, 0xDC),
+            Color32::from_rgb(0x41, 0x0E, 0x0B),
+        )
+    };
+    let (warn, warn_soft, flag, boom) = if dark {
+        (
+            Color32::from_rgb(0xFD, 0xD6, 0x63),
+            Color32::from_rgb(0x3E, 0x27, 0x23),
+            Color32::from_rgb(0xEF, 0x44, 0x44),
+            Color32::from_rgb(0xB3, 0x26, 0x1E),
+        )
+    } else {
+        (
+            Color32::from_rgb(0xE6, 0x51, 0x00),
+            Color32::from_rgb(0xFF, 0xF3, 0xE0),
+            Color32::from_rgb(0xE5, 0x39, 0x35),
+            Color32::from_rgb(0xB3, 0x26, 0x1E),
+        )
+    };
+
+    let accent_hover = if dark {
+        hsl_to_color32(h, p_s, (p_l - 8.0).max(18.0))
+    } else {
+        hsl_to_color32(h, s, 30.0_f32.min(p_l - 8.0))
+    };
+
+    Tokens {
+        p: get("p"),
+        onp: if dark {
+            get("onp")
+        } else {
+            Color32::WHITE
+        },
+        pc: get("pc"),
+        pfv: get("pfv"),
+        sc: get("sc"),
+        onsc: get("onsc"),
+        bg: get("bg"),
+        onbg: get("onbg"),
+        sfdim: get("sfdim"),
+        sfbri: get("sfbri"),
+        onv: get("onv"),
+        s0: get("s0"),
+        s1: get("s1"),
+        s2: get("s2"),
+        s3: get("s3"),
+        s4: get("s4"),
+        out: outline,
+        outv: get("outv"),
+        tc: if dark {
+            hsl_to_color32(h + 50.0, 25.0, 29.0)
+        } else {
+            hsl_to_color32(h + 50.0, 60.0, 91.0)
+        },
+        err,
+        errc,
+        onerrc,
+        warn,
+        warn_soft,
+        flag,
+        boom,
+        accent_hover,
+        tertiary_container: Color32::TRANSPARENT,
+        on_tertiary_container: Color32::TRANSPARENT,
+    }
+    .with_tertiary(tertiary_container, on_tertiary_container)
+}
+
+impl Tokens {
+    fn with_tertiary(
+        mut self,
+        tertiary_container: Color32,
+        on_tertiary_container: Color32,
+    ) -> Tokens {
+        self.tertiary_container = tertiary_container;
+        self.on_tertiary_container = on_tertiary_container;
+        self
+    }
+}
+
+/// 构建完整调色板。
+pub fn build_palette(state: &ThemeState, system_dark: bool) -> Palette {
+    let dark = match state.appearance {
+        AppearanceMode::Auto => system_dark,
+        AppearanceMode::Light => false,
+        AppearanceMode::Dark => true,
+    };
+
+    let hex = active_hex(state);
+    let t = build_tokens(hex, dark);
+
+    // 网页版 `AMOLED_CSS` 覆盖：body.dark{--bg:#000;--sfdim:#000;--s0:#000;
+    //   --s1:#0c0c0c;--s2:#111;--s3:#171717;--s4:#1e1e1e;--sfbri:#2a2a2a}
+    let (bg, sfdim, s0, s1, s2, s3, s4, sfbri) = if dark && state.amoled {
+        (
+            Color32::BLACK,
+            Color32::BLACK,
+            Color32::BLACK,
+            Color32::from_rgb(0x0c, 0x0c, 0x0c),
+            Color32::from_rgb(0x11, 0x11, 0x11),
+            Color32::from_rgb(0x17, 0x17, 0x17),
+            Color32::from_rgb(0x1e, 0x1e, 0x1e),
+            Color32::from_rgb(0x2a, 0x2a, 0x2a),
+        )
+    } else {
+        (t.bg, t.sfdim, t.s0, t.s1, t.s2, t.s3, t.s4, t.sfbri)
+    };
+
+    // 网页版 `body{--mine-bg:var(--errc);--mine-fg:var(--onerrc)}`
+    // 以及 `--wrong: color-mix(in srgb, var(--err) 22%, var(--s3))`
+    let wrong = mix_color(t.err, t.s3, 0.22);
 
     Palette {
         dark,
         bg,
-        on_bg,
-        surface0,
-        surface1,
-        surface2,
-        surface3,
-        primary,
-        on_primary,
-        primary_container,
-        secondary_container,
-        on_secondary_container,
-        outline,
-        outline_variant,
-        hidden,
-        hover,
-        open,
-        flagged_bg: primary_container,
-        question_bg: secondary_container,
-        mine_bg: if dark { Color32::from_rgb(56, 30, 32) } else { Color32::from_rgb(252, 228, 228) },
-        mine_fg: if dark { Color32::from_rgb(245, 200, 200) } else { Color32::from_rgb(65, 25, 25) },
-        boom: Color32::from_rgb(217, 48, 37),
-        wrong: if dark { Color32::from_rgb(78, 30, 32) } else { Color32::from_rgb(253, 218, 218) },
-        error: Color32::from_rgb(217, 48, 37),
-        warn: Color32::from_rgb(245, 158, 11),
-        warn_soft: if dark { Color32::from_rgb(74, 56, 24) } else { Color32::from_rgb(254, 243, 199) },
-        accent: primary,
-        accent_ring,
-        flag: Color32::from_rgb(245, 158, 11),
-        border: outline_variant,
+        on_bg: t.onbg,
+        surface0: s0,
+        surface1: s1,
+        surface2: s2,
+        surface3: s3,
+        surface4: s4,
+        surface_dim: sfdim,
+        surface_bright: sfbri,
+        on_variant: t.onv,
+        primary: t.p,
+        on_primary: t.onp,
+        primary_container: t.pc,
+        primary_fixed_value: t.pfv,
+        secondary_container: t.sc,
+        on_secondary_container: t.onsc,
+        tertiary_container: t.tertiary_container,
+        on_tertiary_container: t.on_tertiary_container,
+        outline: t.out,
+        outline_variant: t.outv,
+        hidden: t.s3,
+        hover: t.sfbri,
+        open: s0,
+        flagged_bg: t.pc,
+        question_bg: t.sc,
+        mine_bg: t.errc,
+        mine_fg: t.onerrc,
+        boom: t.boom,
+        wrong,
+        error: t.err,
+        error_container: t.errc,
+        on_error_container: t.onerrc,
+        warn: t.warn,
+        warn_soft: t.warn_soft,
+        accent: t.p,
+        accent_hover: t.accent_hover,
+        accent_ring: mix_color(t.p, Color32::TRANSPARENT, 0.60),
+        flag: t.flag,
+        border: if dark {
+            Color32::from_rgba_unmultiplied(230, 224, 233, 23)
+        } else {
+            Color32::from_rgba_unmultiplied(51, 43, 56, 23)
+        },
         numbers: number_colors(state.nums, dark),
     }
+}
+
+/// `color-mix(in srgb, a P%, b)` —— 网页版多处使用。
+///
+/// 语义为：`P%` 来自 `a`，其余来自 `b`，按 sRGB 线性混合。
+/// `p` 为 `a` 的占比（0.0 ~ 1.0）。
+pub fn mix_color(a: Color32, b: Color32, p: f32) -> Color32 {
+    let p = p.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| -> u8 {
+        (x as f32 * p + y as f32 * (1.0 - p)).round() as u8
+    };
+    Color32::from_rgba_unmultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
+}
+
+/// `color-mix(in srgb, var(--err) 45%, var(--fg))` 之类，按比例混合不透明色。
+pub fn mix_opaque(a: Color32, b: Color32, p: f32) -> Color32 {
+    mix_color(a, b, p)
 }

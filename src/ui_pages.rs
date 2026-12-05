@@ -1,0 +1,1030 @@
+//! 页面层 —— 与网页版 `index.html` 的 DOM 结构**逐层对应**。
+//!
+//! 网页版不是"弹窗"结构，而是：
+//!
+//! ```text
+//! body
+//!  ├── #top-bar           顶栏（56px，统计 3 项 + 4 个按钮）
+//!  ├── #warning-bar       警告条（条件显示）
+//!  ├── #game-area         棋盘区（flex:1）
+//!  ├── #modal             结算弹窗（居中，max-width 420px）
+//!  ├── #settings-overlay  设置面板（居中，max-width 560px）
+//!  ├── #home              首页（**全屏**，背景 var(--bg)，向上滚动）
+//!  ├── #sub               子页面（**全屏**，成就/战役/主题/战绩/回放共用）
+//!  └── #status-toast      底部提示条
+//! ```
+//!
+//! 关键点：`#home` 与 `#sub` 是**整屏铺满**的，不是小窗口。
+//! 这正是旧版 Rust 版"丑"的主要原因 —— 旧版用 `egui::Window` 画小窗，
+//! 视觉上和网页版完全不是一个东西。
+
+use crate::md3;
+use crate::models::{fmt_sec, ActiveOverlay, Difficulty};
+use crate::svg::{icons, stroke_icons};
+use crate::theme::Palette;
+use egui::{
+    Align2, Color32, FontFamily, FontId, Pos2, Rect, Rounding, Sense, Stroke, Vec2,
+};
+
+/// 面板最大宽度 —— 对应网页版 `width:min(94vw,560px)`（设置）
+/// 与 `width:min(92vw,420px)`（结算）。
+pub const SHEET_MAX_W: f32 = 560.0;
+pub const MODAL_MAX_W: f32 = 420.0;
+
+// ============================================================================
+// 通用绘制骨架
+// ============================================================================
+
+/// 铺满整个屏幕的一层（对应 `.overlay`）。
+///
+/// 返回该层的 `Ui`，供内部继续铺内容。
+pub fn full_screen_layer(
+    ctx: &egui::Context,
+    id: &str,
+    bg: Color32,
+    dim_backdrop: bool,
+) -> (Rect, egui::Painter) {
+    let screen = ctx.screen_rect();
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new(id),
+    ));
+    if dim_backdrop {
+        // `.overlay{background:#00000080}` / `#settings-overlay{background:#0000008c}`
+        painter.rect_filled(screen, Rounding::ZERO, bg);
+    } else {
+        painter.rect_filled(screen, Rounding::ZERO, bg);
+    }
+    (screen, painter)
+}
+
+/// 在指定层内创建一个可交互的 `Ui`。
+///
+/// 会先铺一个全屏的"吸点击"区域，保证 overlay 不会把点击穿透到下层棋盘
+/// —— 网页版 `.overlay` 是 `position:fixed` 全屏元素，本身就是个拦截层。
+pub fn layer_ui(ctx: &egui::Context, id: &str, rect: Rect) -> egui::Ui {
+    let layer_id = egui::LayerId::new(egui::Order::Foreground, egui::Id::new(id));
+    let mut ui = egui::Ui::new(
+        ctx.clone(),
+        layer_id,
+        egui::Id::new(id),
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    ui.set_clip_rect(rect);
+    let screen = ctx.screen_rect();
+    let _ = ui.interact(
+        screen,
+        ui.id().with("__absorb"),
+        Sense::click_and_drag(),
+    );
+    ui
+}
+
+/// 铺一层半透明遮罩并吸掉点击 —— 对应 `.overlay{background:#00000080}`。
+pub fn backdrop(ctx: &egui::Context, id: &str, color: Color32) {
+    let screen = ctx.screen_rect();
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new(id),
+    ));
+    painter.rect_filled(screen, Rounding::ZERO, color);
+}
+
+/// 抽屉式面板矩形的规格 —— 对应 `.modal-content,.settings-panel`。
+pub struct SheetSpec {
+    /// `width:min(94vw, Xpx)`
+    pub max_w: f32,
+    /// `max-height:Yvh`
+    pub max_h_ratio: f32,
+    /// `border-radius:Zpx`
+    pub radius: f32,
+    /// 阴影扩散（`box-shadow:0 2px 8px #0000002e`）
+    pub shadow: f32,
+}
+
+/// 按规格算出居中面板矩形。
+pub fn sheet_rect(screen: Rect, spec: &SheetSpec) -> Rect {
+    let w = (screen.width() * 0.94).min(spec.max_w);
+    let h = screen.height() * spec.max_h_ratio;
+    Rect::from_center_size(screen.center(), Vec2::new(w, h))
+}
+
+/// 画面板底板（背景 + 圆角 + 阴影 + 可选 1px 描边）。
+pub fn draw_sheet(
+    painter: &egui::Painter,
+    rect: Rect,
+    pal: &Palette,
+    spec: &SheetSpec,
+    fill: Color32,
+) {
+    // `box-shadow:0 2px 8px #0000002e` —— 用多层半透明圆角矩形近似
+    let layers = 6;
+    for i in (1..=layers).rev() {
+        let t = i as f32 / layers as f32;
+        let grow = spec.shadow * t;
+        let alpha = (10.0 * (1.0 - t) + 3.0) as u8;
+        painter.rect_filled(
+            rect.expand(grow),
+            Rounding::same(spec.radius + grow),
+            Color32::from_black_alpha(alpha),
+        );
+    }
+    painter.rect_filled(rect, Rounding::same(spec.radius), fill);
+}
+
+/// 结算弹窗规格 —— `width:min(92vw,420px); max-height:min(86vh,...)`。
+pub const MODAL_SPEC: SheetSpec = SheetSpec {
+    max_w: 420.0,
+    max_h_ratio: 0.86,
+    radius: 16.0,
+    shadow: 8.0,
+};
+
+/// 设置面板规格 —— `width:min(94vw,560px); max-height:88vh`。
+pub const SETTINGS_SPEC: SheetSpec = SheetSpec {
+    max_w: 560.0,
+    max_h_ratio: 0.88,
+    radius: 16.0,
+    shadow: 8.0,
+};
+
+// ============================================================================
+// #modal 结算弹窗
+// ============================================================================
+
+/// 结算弹窗所需数据（对应网页版 `showEndModal`）。
+pub struct EndModalData {
+    pub win: bool,
+    pub cheated: bool,
+    pub new_record: bool,
+    pub ms: u64,
+    pub flag_count: usize,
+    pub useful_clicks: usize,
+    pub bv3: usize,
+    pub hints_used: usize,
+    pub can_undo: bool,
+    pub rows: usize,
+    pub cols: usize,
+    pub mines: usize,
+    pub difficulty_name: &'static str,
+}
+
+/// 结算弹窗交互结果。
+#[derive(Default)]
+pub struct EndModalResult {
+    pub replay_again: bool,
+    pub undo: bool,
+    pub home: bool,
+    pub close: bool,
+}
+
+/// 绘制结算弹窗（对应 `#modal .modal-content`）。
+///
+/// 结构：
+/// ```text
+/// .modal-icon-wrap      padding:24px 24px 8px   → .modal-icon-circle 72×72 r24
+/// .modal-text-section   padding:0 24px 12px     → 标题栏 + 右侧 quick-stats
+/// .modal-stats-section  padding:0 24px 10px     → 2 列统计卡
+/// .modal-actions-section padding:8px 24px 24px  → 4 个按钮，44px 高
+/// ```
+pub fn draw_end_modal(
+    ctx: &egui::Context,
+    pal: &Palette,
+    d: &EndModalData,
+) -> EndModalResult {
+    let screen = ctx.screen_rect();
+    backdrop(ctx, "modal_backdrop", Color32::from_rgba_unmultiplied(0, 0, 0, 128));
+    let rect = sheet_rect(screen, &MODAL_SPEC);
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("modal_panel"),
+    ));
+    draw_sheet(&painter, rect, pal, &MODAL_SPEC, pal.surface1);
+
+    let mut res = EndModalResult::default();
+    let mut ui = layer_ui(ctx, "modal_ui", rect);
+    ui.set_clip_rect(rect);
+
+    let pad = 24.0;
+    let inner_w = rect.width() - pad * 2.0;
+    let mut y = rect.top();
+
+    // --- .modal-icon-wrap{padding:24px 24px 8px} ---
+    let icon_size = 72.0;
+    let icon_rect = Rect::from_min_size(
+        Pos2::new(rect.left() + pad, y + 24.0),
+        Vec2::splat(icon_size),
+    );
+    let icon_bg = if d.win {
+        pal.tertiary_container
+    } else {
+        pal.mine_bg
+    };
+    painter.rect_filled(icon_rect, Rounding::same(24.0), icon_bg);
+    if d.win {
+        // `<svg viewBox="0 0 56 56"><polyline points="13,28 23,38 43,18" stroke-width="5.5"/></svg>`
+        stroke_icons::CHECK.draw(&painter, icon_rect.center(), 48.0, pal.on_bg);
+    } else {
+        // `<use href="#ic-mine"/>` —— 24 视口图标，44px
+        icons::MINE_SMALL.draw(&painter, icon_rect.center(), 44.0, pal.mine_fg);
+    }
+    y += 24.0 + icon_size + 8.0;
+
+    // --- .modal-text-section{padding:0 24px 12px; display:flex; gap:10px} ---
+    let left_x = rect.left() + pad;
+    // quick-stats 宽度（右侧）
+    let quick_w = 72.0;
+    let title_w = inner_w - quick_w - 10.0;
+
+    // .modal-badge-row{margin-bottom:8px}
+    let badge = if d.cheated {
+        Some("本局使用了辅助")
+    } else if d.win && d.new_record {
+        Some("新纪录")
+    } else {
+        None
+    };
+    if let Some(b) = badge {
+        let bw = painter
+            .layout_no_wrap(
+                b.to_string(),
+                FontId::new(11.0, FontFamily::Proportional),
+                Color32::WHITE,
+            )
+            .size()
+            .x
+            + 20.0;
+        let br = Rect::from_min_size(Pos2::new(left_x, y), Vec2::new(bw, 20.0));
+        painter.rect_filled(br, Rounding::same(999.0), pal.tertiary_container);
+        painter.text(
+            br.center(),
+            Align2::CENTER_CENTER,
+            b,
+            FontId::new(11.0, FontFamily::Proportional),
+            pal.on_bg,
+        );
+        y += 20.0 + 8.0;
+    }
+
+    // h2 28px/800，`.modal-text-section h2{margin:0 0 8px; line-height:1.18}`
+    painter.text(
+        Pos2::new(left_x, y + 16.5),
+        Align2::LEFT_CENTER,
+        if d.win { "通关" } else { "踩雷" },
+        FontId::new(28.0, FontFamily::Proportional),
+        pal.on_bg,
+    );
+    y += 33.0 + 8.0;
+
+    // p 16px，辅助提示
+    if d.cheated {
+        painter.text(
+            Pos2::new(left_x, y + 11.0),
+            Align2::LEFT_CENTER,
+            "本局使用了辅助，不计成绩",
+            FontId::new(16.0, FontFamily::Proportional),
+            pal.on_variant,
+        );
+        y += 23.0;
+    }
+
+    // --- .modal-quick-stats（右上角 4 行小字）---
+    {
+        let ms = d.ms;
+        let bv3s = if ms > 0 {
+            format!("{:.2}", d.bv3 as f64 / (ms as f64 / 1000.0))
+        } else {
+            "0.00".to_string()
+        };
+        let ioe = if d.useful_clicks > 0 {
+            format!("{:.2}", d.bv3 as f64 / d.useful_clicks as f64)
+        } else {
+            "0.00".to_string()
+        };
+        let rows = [
+            ("3BV", d.bv3.to_string()),
+            ("3BV/s", bv3s),
+            ("IOE", ioe),
+            ("提示", format!("{}次", d.hints_used)),
+        ];
+        let qx = rect.right() - pad;
+        let mut qy = rect.top() + 24.0 + icon_size + 8.0 + 6.0;
+        for (k, v) in rows {
+            let vw = painter
+                .layout_no_wrap(
+                    v.clone(),
+                    FontId::new(15.0, FontFamily::Proportional),
+                    Color32::WHITE,
+                )
+                .size()
+                .x;
+            let kw = painter
+                .layout_no_wrap(
+                    k.to_string(),
+                    FontId::new(10.0, FontFamily::Proportional),
+                    Color32::WHITE,
+                )
+                .size()
+                .x;
+            // `.quick-stat{justify-content:flex-end; align-items:baseline; gap:7px}`
+            painter.text(
+                Pos2::new(qx, qy + 9.0),
+                Align2::RIGHT_CENTER,
+                v,
+                FontId::new(15.0, FontFamily::Proportional),
+                pal.on_bg,
+            );
+            painter.text(
+                Pos2::new(qx - vw - 7.0, qy + 9.5),
+                Align2::RIGHT_CENTER,
+                k,
+                FontId::new(10.0, FontFamily::Proportional),
+                pal.on_variant,
+            );
+            let _ = kw;
+            qy += 18.0;
+        }
+    }
+
+    y += 12.0;
+
+    // --- .modal-stats-section{padding:0 24px 10px} ---
+    // `.modal-stats{grid-template-columns:repeat(2,1fr); gap:8px}`
+    let card_gap = 8.0;
+    let card_w = (inner_w - card_gap) * 0.5;
+    let card_h = 56.0;
+
+    // 用时卡（跨两列）
+    {
+        let cr = Rect::from_min_size(Pos2::new(rect.left() + pad, y), Vec2::new(inner_w, card_h));
+        painter.rect_filled(cr, Rounding::same(16.0), pal.surface2);
+        painter.text(
+            Pos2::new(cr.center().x, cr.top() + 13.0),
+            Align2::CENTER_CENTER,
+            "用时",
+            FontId::new(11.0, FontFamily::Proportional),
+            pal.on_variant,
+        );
+        let sec = d.ms / 1000;
+        let cs = (d.ms % 1000) / 10;
+        let main = fmt_sec(sec);
+        let frac = format!(".{:02}", cs);
+        // 主数值 18px/800，小数部分 `.cs{font-size:.58em;opacity:.72}`
+        let mw = painter
+            .layout_no_wrap(
+                main.clone(),
+                FontId::new(18.0, FontFamily::Proportional),
+                Color32::WHITE,
+            )
+            .size()
+            .x;
+        let fw = painter
+            .layout_no_wrap(
+                frac.clone(),
+                FontId::new(18.0 * 0.58, FontFamily::Proportional),
+                Color32::WHITE,
+            )
+            .size()
+            .x;
+        let unit = if d.ms < 60_000 { " 秒" } else { "" };
+        let uw = if unit.is_empty() {
+            0.0
+        } else {
+            painter
+                .layout_no_wrap(
+                    unit.to_string(),
+                    FontId::new(11.0, FontFamily::Proportional),
+                    Color32::WHITE,
+                )
+                .size()
+                .x
+        };
+        let total = mw + fw + uw;
+        let sx = cr.center().x - total * 0.5;
+        painter.text(
+            Pos2::new(sx, cr.bottom() - 14.0),
+            Align2::LEFT_CENTER,
+            main,
+            FontId::new(18.0, FontFamily::Proportional),
+            pal.on_bg,
+        );
+        painter.text(
+            Pos2::new(sx + mw, cr.bottom() - 15.0),
+            Align2::LEFT_CENTER,
+            frac,
+            FontId::new(18.0 * 0.58, FontFamily::Proportional),
+            crate::theme::mix_opaque(pal.on_bg, pal.surface2, 0.72),
+        );
+        if !unit.is_empty() {
+            painter.text(
+                Pos2::new(sx + mw + fw, cr.bottom() - 14.0),
+                Align2::LEFT_CENTER,
+                unit,
+                FontId::new(11.0, FontFamily::Proportional),
+                pal.on_variant,
+            );
+        }
+        y += card_h + card_gap;
+    }
+
+    // 插旗 / 有效点击
+    for (i, (label, value, unit)) in [
+        ("插旗", d.flag_count.to_string(), "个"),
+        ("有效点击", d.useful_clicks.to_string(), "次"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let cr = Rect::from_min_size(
+            Pos2::new(rect.left() + pad + i as f32 * (card_w + card_gap), y),
+            Vec2::new(card_w, card_h),
+        );
+        painter.rect_filled(cr, Rounding::same(16.0), pal.surface2);
+        painter.text(
+            Pos2::new(cr.center().x, cr.top() + 13.0),
+            Align2::CENTER_CENTER,
+            *label,
+            FontId::new(11.0, FontFamily::Proportional),
+            pal.on_variant,
+        );
+        let vw = painter
+            .layout_no_wrap(
+                value.clone(),
+                FontId::new(18.0, FontFamily::Proportional),
+                Color32::WHITE,
+            )
+            .size()
+            .x;
+        let uw = painter
+            .layout_no_wrap(
+                format!(" {}", unit),
+                FontId::new(11.0, FontFamily::Proportional),
+                Color32::WHITE,
+            )
+            .size()
+            .x;
+        let sx = cr.center().x - (vw + uw) * 0.5;
+        painter.text(
+            Pos2::new(sx, cr.bottom() - 14.0),
+            Align2::LEFT_CENTER,
+            value.clone(),
+            FontId::new(18.0, FontFamily::Proportional),
+            pal.on_bg,
+        );
+        painter.text(
+            Pos2::new(sx + vw, cr.bottom() - 14.0),
+            Align2::LEFT_CENTER,
+            format!(" {}", unit),
+            FontId::new(11.0, FontFamily::Proportional),
+            pal.on_variant,
+        );
+    }
+    y += card_h + 10.0;
+
+    // --- .modal-actions-section{padding:8px 24px 24px; gap:8px} ---
+    // 按钮 `width:100%; min-height:44px; font-size:15px`
+    y += 8.0;
+    let btn_h = 44.0;
+    let actions = [
+        (true, "再来一局"),
+        (d.can_undo, "撤销最后一步"),
+        (true, "主页"),
+        (true, "关闭"),
+    ];
+    for (i, (enabled, label)) in actions.iter().enumerate() {
+        let br = Rect::from_min_size(Pos2::new(rect.left() + pad, y), Vec2::new(inner_w, btn_h));
+        let resp = ui.interact(br, ui.id().with(("modal_btn", i)), Sense::click());
+        let is_primary = i == 0;
+        if is_primary {
+            let bg = if resp.is_pointer_button_down_on() {
+                pal.accent_hover
+            } else {
+                pal.primary
+            };
+            painter.rect_filled(br, Rounding::same(999.0), bg);
+            painter.text(
+                br.center(),
+                Align2::CENTER_CENTER,
+                *label,
+                FontId::new(15.0, FontFamily::Proportional),
+                pal.on_primary,
+            );
+        } else {
+            let fg = if *enabled {
+                pal.primary
+            } else {
+                crate::theme::mix_opaque(pal.outline, pal.surface1, 0.38)
+            };
+            if resp.hovered() && *enabled {
+                painter.rect_filled(
+                    br,
+                    Rounding::same(999.0),
+                    crate::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
+                );
+            }
+            painter.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0, fg));
+            painter.text(
+                br.center(),
+                Align2::CENTER_CENTER,
+                *label,
+                FontId::new(15.0, FontFamily::Proportional),
+                fg,
+            );
+        }
+        if resp.clicked() && *enabled {
+            match i {
+                0 => res.replay_again = true,
+                1 => res.undo = true,
+                2 => res.home = true,
+                _ => res.close = true,
+            }
+        }
+        y += btn_h + 8.0;
+    }
+
+    res
+}
+
+/// 居中面板矩形 —— 对应 `width:min(94vw,Xpx); max-height:88vh`。
+pub fn centered_panel_rect(screen: Rect, max_w: f32, max_h_ratio: f32) -> Rect {
+    let w = (screen.width() * 0.94).min(max_w);
+    let h = screen.height() * max_h_ratio;
+    Rect::from_center_size(screen.center(), Vec2::new(w, h))
+}
+
+// ============================================================================
+// #home 首页 —— 全屏
+// ============================================================================
+
+/// 首页模式卡定义（对应 `MineHome.register(...)`）。
+pub struct ModeDef {
+    pub icon: fn() -> &'static crate::svg::LazyIcon,
+    pub title: &'static str,
+    /// 点击后要做的事。
+    pub action: ModeAction,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ModeAction {
+    StartTraditional,
+    StartNoGuess,
+    OpenCustom,
+    Daily,
+    Campaign,
+}
+
+/// 首页模式卡列表 —— 顺序与网页版 `[...].forEach((m) => MineHome.register(m))` 一致。
+pub fn mode_defs() -> [ModeDef; 5] {
+    [
+        ModeDef {
+            icon: || &icons::MODE_CLASSIC,
+            title: "经典模式",
+            action: ModeAction::StartTraditional,
+        },
+        ModeDef {
+            icon: || &icons::MODE_NOGUESS,
+            title: "无猜模式",
+            action: ModeAction::StartNoGuess,
+        },
+        ModeDef {
+            icon: || &icons::MODE_CUSTOM,
+            title: "自定义棋盘",
+            action: ModeAction::OpenCustom,
+        },
+        ModeDef {
+            icon: || &icons::MODE_DAILY,
+            title: "每日挑战",
+            action: ModeAction::Daily,
+        },
+        ModeDef {
+            icon: || &icons::MODE_CAMPAIGN,
+            title: "战役闯关",
+            action: ModeAction::Campaign,
+        },
+    ]
+}
+
+/// 首页底部导航（`.home-nav`）。
+pub struct HomeNav {
+    pub icon: fn() -> &'static crate::svg::LazyIcon,
+    pub label: &'static str,
+    pub target: ActiveOverlay,
+}
+
+/// 首页导航列表 —— 顺序：战绩 / 成就 / 主题 / 设置。
+pub fn home_nav() -> [HomeNav; 4] {
+    [
+        HomeNav {
+            icon: || &icons::STATS,
+            label: "战绩",
+            target: ActiveOverlay::Stats,
+        },
+        HomeNav {
+            icon: || &icons::CUP,
+            label: "成就",
+            target: ActiveOverlay::Achievements,
+        },
+        HomeNav {
+            icon: || &icons::PALETTE,
+            label: "主题",
+            target: ActiveOverlay::Theme,
+        },
+        HomeNav {
+            icon: || &icons::TUNE,
+            label: "设置",
+            target: ActiveOverlay::Settings,
+        },
+    ]
+}
+
+/// 首页交互结果。
+#[derive(Default)]
+pub struct HomeResult {
+    pub continue_game: bool,
+    pub difficulty: Option<Difficulty>,
+    pub mode_action: Option<ModeAction>,
+    pub nav: Option<ActiveOverlay>,
+}
+
+/// 绘制首页（对应 `#home`）。
+///
+/// 结构（`.home-panel`，`max-width:560px`，`padding:20px 16px 0`，`gap:12px`）：
+/// 1. `.home-hero` → `h1` 30px/700
+/// 2. `#home-continue`（条件显示）→ 主色大按钮 52px 高
+/// 3. `.home-label` 难度 + `.seg` 三段
+/// 4. `.home-hint` 12px
+/// 5. `.home-label` 玩法 + `.home-grid` 两列模式卡
+/// 6. `.home-nav` 底部导航（sticky）
+pub fn draw_home(
+    ctx: &egui::Context,
+    pal: &Palette,
+    can_continue: bool,
+    difficulty: Difficulty,
+    hint_text: &str,
+    scroll_y: &mut f32,
+) -> HomeResult {
+    let screen = ctx.screen_rect();
+    let (_, painter) = full_screen_layer(ctx, "home_layer", pal.bg, false);
+
+    // 面板宽度：`max-width:560px`，`@media(min-width:640px){max-width:min(760px,92vw)}`
+    let panel_w = if screen.width() >= 640.0 {
+        (screen.width() * 0.92).min(760.0)
+    } else {
+        screen.width().min(SHEET_MAX_W)
+    };
+    let pad_x = if screen.width() >= 640.0 { 24.0 } else { 16.0 };
+    let content_w = panel_w - pad_x * 2.0;
+    let left = screen.center().x - panel_w * 0.5 + pad_x;
+
+    let mut res = HomeResult::default();
+
+    // 底栏高度：`.home-nav{padding:6px 16px 6px}` + 46px 内容
+    let nav_h = 58.0;
+    let body_top = screen.top() + 20.0;
+    let body_bottom = screen.bottom() - nav_h;
+
+    let mut ui2 = layer_ui(
+        ctx,
+        "home_body",
+        Rect::from_min_max(
+            Pos2::new(left, body_top),
+            Pos2::new(left + content_w, body_bottom),
+        ),
+    );
+
+    // --- 内容（可滚动）---
+    egui::ScrollArea::vertical()
+        .id_salt("home_scroll")
+        .auto_shrink([false, false])
+        .vertical_scroll_offset(*scroll_y)
+        .show(&mut ui2, |ui| {
+            let mut y = body_top;
+
+            // 1. `.home-hero{padding:16px 4px 8px}` h1 30px/700
+            painter.text(
+                Pos2::new(left + 4.0, y + 16.0 + 16.5),
+                Align2::LEFT_CENTER,
+                "扫雷",
+                FontId::new(30.0, FontFamily::Proportional),
+                pal.on_bg,
+            );
+            y += 16.0 + 33.0 + 8.0;
+
+            // 2. `#home-continue`：`min-height:52px; border-radius:16px; font-size:15px`
+            if can_continue {
+                let r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(content_w, 52.0));
+                let resp = ui.interact(r, ui.id().with("home_continue"), Sense::click());
+                let bg = if resp.is_pointer_button_down_on() {
+                    pal.accent_hover
+                } else {
+                    pal.primary
+                };
+                painter.rect_filled(r, Rounding::same(16.0), bg);
+                // 图标 24px + 8px 间距 + 文字
+                let icon_sz = 24.0;
+                let txt = "继续当前游戏";
+                let tw = painter
+                    .layout_no_wrap(
+                        txt.to_string(),
+                        FontId::new(15.0, FontFamily::Proportional),
+                        Color32::WHITE,
+                    )
+                    .size()
+                    .x;
+                let total = icon_sz + 8.0 + tw;
+                let sx = r.center().x - total * 0.5;
+                icons::PLAY.draw(
+                    &painter,
+                    Pos2::new(sx + icon_sz * 0.5, r.center().y),
+                    icon_sz,
+                    pal.on_primary,
+                );
+                painter.text(
+                    Pos2::new(sx + icon_sz + 8.0, r.center().y),
+                    Align2::LEFT_CENTER,
+                    txt,
+                    FontId::new(15.0, FontFamily::Proportional),
+                    pal.on_primary,
+                );
+                if resp.clicked() {
+                    res.continue_game = true;
+                }
+                y += 52.0 + 12.0;
+            }
+
+            // 3. `.home-label{margin:10px 4px 0; font-size:13px/600; letter-spacing:.04em}`
+            y += 10.0;
+            painter.text(
+                Pos2::new(left + 4.0, y + 8.0),
+                Align2::LEFT_CENTER,
+                "难度",
+                FontId::new(13.0, FontFamily::Proportional),
+                pal.on_variant,
+            );
+            y += 16.0 + 8.0;
+
+            // `.seg{border:1px solid var(--out); border-radius:999px}` 子项 `min-height:40px`
+            let diff_options = ["简单", "中等", "困难"];
+            let active_idx = match difficulty {
+                Difficulty::Easy => 0,
+                Difficulty::Medium => 1,
+                Difficulty::Hard => 2,
+                _ => 1,
+            };
+            {
+                let r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(content_w, 40.0));
+                painter.rect_stroke(r, Rounding::same(999.0), Stroke::new(1.0, pal.outline));
+                let each = content_w / 3.0;
+                for i in 0..3 {
+                    let cr = Rect::from_min_size(
+                        Pos2::new(r.left() + i as f32 * each, r.top()),
+                        Vec2::new(each, 40.0),
+                    );
+                    let resp = ui.interact(
+                        cr,
+                        ui.id().with(("home_diff", i)),
+                        Sense::click(),
+                    );
+                    if i == active_idx {
+                        painter.rect_filled(
+                            cr.shrink(2.0),
+                            Rounding::same(999.0),
+                            pal.secondary_container,
+                        );
+                    } else if resp.hovered() {
+                        painter.rect_filled(
+                            cr.shrink(2.0),
+                            Rounding::same(999.0),
+                            crate::theme::mix_opaque(
+                                pal.secondary_container,
+                                Color32::TRANSPARENT,
+                                0.45,
+                            ),
+                        );
+                    }
+                    if i > 0 {
+                        // `.seg .btn+.btn{border-left:1px solid var(--out)}`
+                        painter.vline(
+                            cr.left(),
+                            cr.y_range().shrink(6.0),
+                            Stroke::new(1.0, pal.outline),
+                        );
+                    }
+                    let fg = if i == active_idx {
+                        pal.on_secondary_container
+                    } else {
+                        pal.on_bg
+                    };
+                    painter.text(
+                        cr.center(),
+                        Align2::CENTER_CENTER,
+                        diff_options[i],
+                        FontId::new(14.0, FontFamily::Proportional),
+                        fg,
+                    );
+                    if resp.clicked() {
+                        res.difficulty = Some(match i {
+                            0 => Difficulty::Easy,
+                            2 => Difficulty::Hard,
+                            _ => Difficulty::Medium,
+                        });
+                    }
+                }
+            }
+            y += 40.0 + 12.0;
+
+            // 4. `.home-hint{margin:0 4px; font-size:12px; color:var(--muted)}`
+            if !hint_text.is_empty() {
+                painter.text(
+                    Pos2::new(left + 4.0, y + 8.0),
+                    Align2::LEFT_CENTER,
+                    hint_text,
+                    FontId::new(12.0, FontFamily::Proportional),
+                    pal.on_variant,
+                );
+                y += 16.0 + 12.0;
+            }
+
+            // 5. `.home-label` 玩法
+            y += 10.0;
+            painter.text(
+                Pos2::new(left + 4.0, y + 8.0),
+                Align2::LEFT_CENTER,
+                "玩法",
+                FontId::new(13.0, FontFamily::Proportional),
+                pal.on_variant,
+            );
+            y += 16.0 + 8.0;
+
+            // `.home-grid{grid-template-columns:1fr 1fr; gap:10px}`（≥640px 时 3 列）
+            let cols = if screen.width() >= 640.0 { 3 } else { 2 };
+            let gap = 10.0;
+            let card_w = (content_w - gap * (cols as f32 - 1.0)) / cols as f32;
+            let card_h = 68.0;
+            let defs = mode_defs();
+            for (i, m) in defs.iter().enumerate() {
+                let col = i % cols;
+                let row = i / cols;
+                let cr = Rect::from_min_size(
+                    Pos2::new(
+                        left + col as f32 * (card_w + gap),
+                        y + row as f32 * (card_h + gap),
+                    ),
+                    Vec2::new(card_w, card_h),
+                );
+                let resp = ui.interact(cr, ui.id().with(("mode_card", i)), Sense::click());
+                let bg = if resp.hovered() {
+                    pal.surface4
+                } else {
+                    pal.surface3
+                };
+                painter.rect_filled(cr, Rounding::same(16.0), bg);
+                // `.mc-icon{width:40px;height:40px;border-radius:12px;background:var(--sc)}`
+                let icon_box = Rect::from_min_size(
+                    Pos2::new(cr.left() + 14.0, cr.center().y - 20.0),
+                    Vec2::splat(40.0),
+                );
+                painter.rect_filled(icon_box, Rounding::same(12.0), pal.secondary_container);
+                (m.icon)().draw(
+                    &painter,
+                    icon_box.center(),
+                    24.0,
+                    pal.on_secondary_container,
+                );
+                painter.text(
+                    Pos2::new(icon_box.right() + 12.0, cr.center().y),
+                    Align2::LEFT_CENTER,
+                    m.title,
+                    FontId::new(15.0, FontFamily::Proportional),
+                    pal.on_bg,
+                );
+                if resp.clicked() {
+                    res.mode_action = Some(m.action);
+                }
+            }
+            let rows = (defs.len() + cols - 1) / cols;
+            y += rows as f32 * card_h + (rows as f32 - 1.0).max(0.0) * gap + 12.0;
+
+            // `.home-keys`（桌面端才显示）—— 移动端隐藏，这里省略
+
+            *scroll_y = y - body_top;
+        });
+
+    // --- 6. `.home-nav` 底部导航（sticky）---
+    let nav_rect = Rect::from_min_max(
+        Pos2::new(screen.left(), screen.bottom() - nav_h),
+        Pos2::new(screen.right(), screen.bottom()),
+    );
+    painter.rect_filled(nav_rect, Rounding::ZERO, pal.surface2);
+    let mut nav_ui = layer_ui(ctx, "home_nav", nav_rect.translate(Vec2::new(0.0, 6.0)));
+    nav_ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let each = panel_w / 4.0;
+        for item in home_nav().iter() {
+            if md3::nav_button(ui, (item.icon)(), item.label, each, pal).clicked() {
+                res.nav = Some(item.target);
+            }
+        }
+    });
+
+    res
+}
+
+// ============================================================================
+// #sub 子页面外壳 —— 全屏
+// ============================================================================
+
+/// 子页面绘制结果。
+#[derive(Default)]
+pub struct SubResult {
+    pub back: bool,
+}
+
+/// 子页面外壳（对应 `.sub-panel` + `.sub-head`）。
+pub fn draw_sub_shell(
+    ctx: &egui::Context,
+    pal: &Palette,
+    title: &str,
+    body: impl FnOnce(&mut egui::Ui, &egui::Painter, f32, f32),
+) -> SubResult {
+    let screen = ctx.screen_rect();
+    let (_, painter) = full_screen_layer(ctx, "sub_layer", pal.bg, false);
+
+    let panel_w = if screen.width() >= 640.0 {
+        (screen.width() * 0.92).min(760.0)
+    } else {
+        screen.width().min(SHEET_MAX_W)
+    };
+    let pad_x = if screen.width() >= 640.0 { 24.0 } else { 16.0 };
+    let content_w = panel_w - pad_x * 2.0;
+    let left = screen.center().x - panel_w * 0.5 + pad_x;
+
+    let mut res = SubResult::default();
+
+    // `.sub-head{display:flex; align-items:center; gap:8px; padding:4px 0 6px}`
+    let head_top = screen.top() + 12.0;
+    let head_h = 40.0;
+    let mut head_ui = layer_ui(
+        ctx,
+        "sub_head",
+        Rect::from_min_size(Pos2::new(left, head_top), Vec2::new(content_w, head_h)),
+    );
+    head_ui.horizontal(|ui| {
+        // `.btn-close{width:32px;height:32px}` 内含 22px 返回箭头
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(32.0, 32.0), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(
+                r,
+                Rounding::same(999.0),
+                crate::theme::mix_opaque(pal.on_bg, Color32::TRANSPARENT, 0.08),
+            );
+        }
+        icons::BACK.draw(&ui.painter().clone(), r.center(), 22.0, pal.on_variant);
+        if resp.clicked() {
+            res.back = true;
+        }
+        ui.add_space(4.0);
+        // `.sub-head h2{font-size:22px}`
+        ui.painter().text(
+            Pos2::new(r.right() + 8.0, r.center().y),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::new(22.0, FontFamily::Proportional),
+            pal.on_bg,
+        );
+    });
+
+    let body_top = head_top + head_h + 6.0;
+    let mut body_ui2 = layer_ui(
+        ctx,
+        "sub_body",
+        Rect::from_min_max(
+            Pos2::new(left, body_top),
+            Pos2::new(left + content_w, screen.bottom() - 28.0),
+        ),
+    );
+    egui::ScrollArea::vertical()
+        .id_salt(("sub_scroll", title))
+        .auto_shrink([false, false])
+        .show(&mut body_ui2, |ui| {
+            body(ui, &painter, left, body_top);
+        });
+
+    res
+}
+
+// ============================================================================
+// #settings-overlay 设置面板
+// ============================================================================
+
+/// 设置面板交互结果。
+#[derive(Default)]
+pub struct SettingsResult {
+    pub close: bool,
+    pub go_home: bool,
+    pub open_theme: bool,
+    pub apply_custom: bool,
+    pub reset_all: bool,
+}
