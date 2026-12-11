@@ -1,0 +1,60 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 当 keystore/release.keystore 存在时（CI 中由 Secrets 解码而来）启用正式签名；
+// 不存在时保持未签名，回退到 debug 构建。
+def keystoreFile = file('keystore/release.keystore')
+def hasSigning = keystoreFile.exists()
+
+android {
+    namespace 'com.minesweeper.game'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.minesweeper.game"
+        minSdk 24
+        targetSdk 34
+        versionCode 3
+        versionName "2.1.0"
+
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+        }
+    }
+
+    signingConfigs {
+        if (hasSigning) {
+            release {
+                storeFile keystoreFile
+                storePassword System.getenv('KS_PASS')
+                keyAlias System.getenv('KEY_ALIAS')
+                keyPassword System.getenv('KEY_PASS')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
+        debug {
+            debuggable true
+        }
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs = ['src/main/jniLibs']
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+}
