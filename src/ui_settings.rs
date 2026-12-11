@@ -976,7 +976,7 @@ where
             let resp = edit_ui.add(
                 egui::TextEdit::singleline(&mut st.buf)
                     .id(te_id)
-                    .horizontal_align(Align::Center)
+                    .horizontal_align(egui::Align::Center)
                     .font(FontId::new(14.0, crate::md3::wf(700)))
                     .text_color(text_color)
                     .frame(false),
