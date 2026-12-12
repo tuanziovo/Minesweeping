@@ -1,3 +1,4 @@
+pub mod gestures;
 pub mod md3;
 pub mod renderer;
 pub mod svg;

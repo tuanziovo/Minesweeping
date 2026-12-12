@@ -1422,6 +1422,54 @@ pub fn icon_button_stroke_sized(
 // UI 过渡动画辅助（60fps 平滑缓动 + 弹窗弹性入场）
 // ============================================================================
 
+/// Content bounds excluding only the remaining platform occlusion. Insets are
+/// physical pixels; egui rectangles are logical points. Backdrops should continue
+/// using `ctx.screen_rect()` so they cover and intercept the entire window.
+pub fn safe_content_rect(ctx: &egui::Context) -> Rect {
+    let screen = ctx.screen_rect();
+    let insets = crate::platform::android_input::platform_state(ctx).safe_insets_px;
+    let scale = ctx.pixels_per_point().max(0.1);
+    let min = Pos2::new(
+        (screen.left() + insets.left / scale).min(screen.right()),
+        (screen.top() + insets.top / scale).min(screen.bottom()),
+    );
+    let max = Pos2::new(
+        (screen.right() - insets.right / scale).max(min.x),
+        (screen.bottom() - insets.bottom / scale).max(min.y),
+    );
+    Rect::from_min_max(min, max)
+}
+
+/// Effective preference: the caller combines the saved user switch with the
+/// platform accessibility preference before drawing any UI for this frame.
+pub fn set_reduce_motion(ctx: &egui::Context, enabled: bool) {
+    let id = egui::Id::new("md3_reduce_motion");
+    let changed = ctx.data_mut(|data| {
+        let previous = data.get_temp::<bool>(id).unwrap_or(false);
+        data.insert_temp(id, enabled);
+        previous != enabled
+    });
+    if changed {
+        ctx.clear_animations();
+        ctx.request_repaint();
+    }
+}
+
+pub fn reduce_motion(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<bool>(egui::Id::new("md3_reduce_motion")))
+        .unwrap_or(false)
+}
+
+/// Shared switch/toast transition; reduced motion returns its endpoint without
+/// asking egui's animation manager to schedule intermediate frames.
+pub fn animate_bool(ctx: &egui::Context, id: egui::Id, on: bool, dur_secs: f32) -> f32 {
+    if reduce_motion(ctx) {
+        if on { 1.0 } else { 0.0 }
+    } else {
+        ctx.animate_bool_with_time(id, on, dur_secs)
+    }
+}
+
 /// 三次方减速缓动：`0..=1 -> 0..=1`。
 pub fn ease_out_cubic(t: f32) -> f32 {
     let u = 1.0 - t.clamp(0.0, 1.0);
@@ -1443,6 +1491,14 @@ pub fn spring_pop(t: f32) -> f32 {
 /// 记录并推进一次性入场动画进度（返回 `0.0..=1.0` 线性时间，未结束时自动请求重绘）。
 pub fn enter_anim_t(ctx: &egui::Context, key: &str, dur_secs: f32) -> f32 {
     let id = egui::Id::new(("md3_enter_anim", key));
+    if reduce_motion(ctx) {
+        // Keep this entry completed if motion is re-enabled while still visible.
+        let completed = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs_f32(dur_secs.max(0.01)))
+            .unwrap_or_else(std::time::Instant::now);
+        ctx.data_mut(|data| data.insert_temp(id, completed));
+        return 1.0;
+    }
     let now = std::time::Instant::now();
     let start = ctx.data_mut(|d| {
         if let Some(t0) = d.get_temp::<std::time::Instant>(id) {
@@ -1463,4 +1519,24 @@ pub fn enter_anim_t(ctx: &egui::Context, key: &str, dur_secs: f32) -> f32 {
 pub fn reset_enter_anim(ctx: &egui::Context, key: &str) {
     let id = egui::Id::new(("md3_enter_anim", key));
     ctx.data_mut(|d| d.remove::<std::time::Instant>(id));
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    #[test]
+    fn reduced_motion_completes_enter_and_switch_transitions() {
+        let ctx = egui::Context::default();
+        assert!(!reduce_motion(&ctx));
+        assert!(enter_anim_t(&ctx, "test", 0.25) < 1.0);
+        set_reduce_motion(&ctx, true);
+        assert_eq!(enter_anim_t(&ctx, "test", 0.25), 1.0);
+        assert_eq!(animate_bool(&ctx, egui::Id::new("toggle"), true, 0.18), 1.0);
+        assert_eq!(animate_bool(&ctx, egui::Id::new("toggle"), false, 0.18), 0.0);
+        set_reduce_motion(&ctx, false);
+        assert_eq!(enter_anim_t(&ctx, "test", 0.25), 1.0);
+        reset_enter_anim(&ctx, "test");
+        assert!(enter_anim_t(&ctx, "test", 0.25) < 1.0);
+    }
 }

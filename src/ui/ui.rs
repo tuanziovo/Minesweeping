@@ -62,6 +62,61 @@ pub struct MinesweeperApp {
     /// 首页滚动偏移（网页版 `#home{overflow-y:auto}`）。
     pub home_scroll: f32,
     pub prev_overlay: ActiveOverlay,
+    lifecycle: LifecycleState,
+    palette_cache: Option<(String, Palette)>,
+    inactive_total: Duration,
+}
+
+#[derive(Default)]
+struct LifecycleState {
+    suspended: bool,
+    generation: u64,
+    resume_game: bool,
+    resume_replay: bool,
+}
+
+impl LifecycleState {
+    fn apply(&mut self, active: bool, generation: u64, inactive_delta: Duration, overlay: ActiveOverlay, game: &mut GameState, replay: &mut ReplayPlayer, now: Instant) -> bool {
+        if game.timer_running {
+            if let Some(anchor) = game.timer_anchor.as_mut() {
+                *anchor += inactive_delta;
+            }
+        }
+        let (clear, resume_game, resume_replay) = self.transition(active, generation, game.timer_running, replay.playing);
+        if clear {
+            game.stop_timer();
+            replay.playing = false;
+        }
+        if resume_game && overlay == ActiveOverlay::None && !game.game_over && !game.first_click && !game.placing {
+            game.start_timer();
+        }
+        if resume_replay && overlay == ActiveOverlay::Replay && replay.active {
+            replay.playing = true;
+            replay.last_tick = now;
+        }
+        clear
+    }
+
+    fn transition(&mut self, active: bool, generation: u64, game_running: bool, replay_playing: bool) -> (bool, bool, bool) {
+        let interrupted = generation != self.generation;
+        self.generation = generation;
+        if !active || interrupted {
+            if !self.suspended {
+                self.resume_game = game_running;
+                self.resume_replay = replay_playing;
+            }
+            self.suspended = true;
+        }
+        let clear = self.suspended;
+        let mut resume = (false, false);
+        if active && self.suspended {
+            resume = (self.resume_game, self.resume_replay);
+            self.resume_game = false;
+            self.resume_replay = false;
+            self.suspended = false;
+        }
+        (clear, resume.0, resume.1)
+    }
 }
 
 impl MinesweeperApp {
@@ -71,6 +126,8 @@ impl MinesweeperApp {
         let theme_state = storage::load_theme();
         let meta = storage::load_meta();
         let game = GameState::new(&settings);
+        let mut audio = AudioEngine::new();
+        audio.set_haptics_enabled(settings.haptics_enabled);
         let custom_hex_input = theme_state
             .custom_hex
             .clone()
@@ -82,7 +139,7 @@ impl MinesweeperApp {
             game,
             view: BoardViewState::default(),
             replay: ReplayPlayer::new(),
-            audio: AudioEngine::new(),
+            audio,
             overlay: ActiveOverlay::Home,
             settings_from_home: false,
             stats_tab: StatsTab::Summary,
@@ -97,6 +154,9 @@ impl MinesweeperApp {
             fonts_loaded: true,
             home_scroll: 0.0,
             prev_overlay: ActiveOverlay::Home,
+            lifecycle: LifecycleState::default(),
+            palette_cache: None,
+            inactive_total: Duration::ZERO,
         }
     }
 
@@ -563,180 +623,96 @@ impl MinesweeperApp {
         }
     }
 
-    fn handle_board_input(
-        &mut self,
-        ui: &mut egui::Ui,
-        resp: &egui::Response,
-        step: f32,
-        cs: f32,
-        board_rect: Rect,
-        now: Instant,
-    ) {
-        if self.overlay != ActiveOverlay::None || self.game.game_over || self.game.placing {
+    fn handle_board_input(&mut self, ui: &mut egui::Ui, resp: &egui::Response) {
+        if self.overlay != ActiveOverlay::None {
+            self.view.cancel_input();
             return;
         }
-
-        let (g_rows, g_cols) = (self.game.rows, self.game.cols);
-        let hit_cell = |pos: Pos2| -> Option<(usize, usize)> {
-            let lx = pos.x - board_rect.left();
-            let ly = pos.y - board_rect.top();
-            if lx < 0.0 || ly < 0.0 || lx >= board_rect.width() || ly >= board_rect.height() {
-                return None;
-            }
-            let c = (lx / step).floor() as usize;
-            let r = (ly / step).floor() as usize;
-            if r >= g_rows || c >= g_cols {
-                return None;
-            }
-            if lx - (c as f32) * step >= cs || ly - (r as f32) * step >= cs {
-                return None;
-            }
-            Some((r, c))
+        let area = resp.rect;
+        let (events, time, scroll, zoom) = ui.input(|i| (i.events.clone(), i.time, i.raw_scroll_delta.y, i.zoom_delta()));
+        let mut transform = crate::ui::gestures::ViewTransform { scale: self.view.scale, offset: self.view.offset };
+        let (initial_cs, initial_step, initial_board) = compute_board_geometry(area, self.game.rows, self.game.cols, self.view.scale, self.view.offset);
+        let origin = self.view.gestures.press_origin().or_else(|| events.iter().find_map(|event| match event {
+            egui::Event::Touch { phase: egui::TouchPhase::Start, pos, .. }
+            | egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, pos, .. } => Some(*pos),
+            _ => None,
+        }));
+        let long_press_cell = origin.and_then(|pos| crate::ui::renderer::hit_board_cell(pos, area, initial_board, initial_cs, initial_step, self.game.rows, self.game.cols));
+        let long_press_delay = match long_press_cell {
+            Some((r, c)) if !self.game.revealed[r * self.game.cols + c] => self.settings.long_press_delay_ms as f64 / 1000.0,
+            // Holding a revealed number keeps chord hints until release; empty space only pans.
+            _ => f64::MAX,
         };
-
-        // Wheel / pinch zoom
-        let scroll_delta = ui.input(|i| i.raw_scroll_delta.y);
-        let zoom_delta = ui.input(|i| i.zoom_delta());
-        if zoom_delta != 1.0 && resp.hovered() {
-            let ns = (self.view.scale * zoom_delta).clamp(0.5, 4.0);
-            self.view.scale = ns;
-        } else if scroll_delta.abs() > 0.1 && resp.hovered() {
-            let factor = if scroll_delta > 0.0 { 1.12 } else { 0.9 };
-            let ns = (self.view.scale * factor).clamp(0.5, 4.0);
-            if let Some(pointer) = resp.hover_pos() {
-                let ctr = resp.rect.center() + self.view.offset;
-                let k = 1.0 - ns / self.view.scale;
-                self.view.offset += (pointer - ctr) * k;
-            }
-            self.view.scale = ns;
-        }
-
-        if resp.double_clicked() {
-            if let Some(pos) = resp.interact_pointer_pos() {
-                if hit_cell(pos).is_none() {
-                    self.view.reset_view();
-                }
+        let frame = self.view.gestures.update(&events, time, area, &mut transform, long_press_delay);
+        if !frame.touch_frame && resp.hovered() {
+            let factor = if zoom != 1.0 { zoom } else if scroll.abs() > 0.1 { if scroll > 0.0 { 1.12 } else { 0.9 } } else { 1.0 };
+            if let Some(pos) = resp.hover_pos() {
+                transform.anchor(area.center(), pos, pos, factor);
             }
         }
-
-        if resp.secondary_clicked() {
-            if let Some(pos) = resp.interact_pointer_pos() {
-                if let Some((r, c)) = hit_cell(pos) {
-                    let lx = (pos.x - board_rect.left()) / step;
-                    let ly = (pos.y - board_rect.top()) / step;
-                    self.game.push_replay_pos(lx as f64, ly as f64, false);
-                    self.secondary_action(r, c);
-                }
-            }
+        self.view.scale = transform.scale;
+        self.view.offset = transform.offset;
+        crate::ui::renderer::clamp_board_offset(area, self.game.rows, self.game.cols, self.view.scale, &mut self.view.offset);
+        let (cs, step, board) = compute_board_geometry(area, self.game.rows, self.game.cols, self.view.scale, self.view.offset);
+        let (rows, cols) = (self.game.rows, self.game.cols);
+        let hit = |pos| crate::ui::renderer::hit_board_cell(pos, area, board, cs, step, rows, cols);
+        if !frame.touch_frame && resp.double_clicked() && resp.interact_pointer_pos().and_then(hit).is_none() {
+            self.view.reset_view();
         }
-
-        if resp.middle_clicked() {
-            if let Some(pos) = resp.interact_pointer_pos() {
-                if let Some((r, c)) = hit_cell(pos) {
-                    self.game
-                        .chord_reveal(r, c, &self.settings, &mut self.audio, &mut self.meta);
-                }
-            }
+        self.view.press_cell = None;
+        self.view.chord_cell = None;
+        // Inspection remains available after settlement; only game actions are disabled.
+        if self.game.game_over || self.game.placing {
+            return;
         }
-
-        if resp.drag_started_by(egui::PointerButton::Primary) {
-            self.view.press_pos = resp.interact_pointer_pos();
-            self.view.press_started = Some(now);
-            self.view.long_press_fired = false;
-            self.view.dragging = false;
-            if let Some(pos) = self.view.press_pos {
-                if let Some((r, c)) = hit_cell(pos) {
-                    let idx = r * self.game.cols + c;
-                    if self.game.revealed[idx] && self.game.board[idx] > 0 {
-                        self.view.chord_cell = Some((r, c));
-                    } else {
-                        self.view.press_cell = Some(idx);
-                    }
-                }
-            }
-        }
-
-        if resp.dragged_by(egui::PointerButton::Primary) {
-            let delta = resp.drag_delta();
-            if delta.length() > 0.0 {
-                if let (Some(p0), Some(cur)) = (self.view.press_pos, resp.interact_pointer_pos()) {
-                    if (cur - p0).length() > 10.0 {
-                        self.view.dragging = true;
-                        self.view.press_cell = None;
-                        self.view.chord_cell = None;
-                    }
-                }
-                if self.view.dragging || self.view.press_cell.is_none() {
-                    self.view.offset += delta;
-                }
-            }
-        }
-
-        // Long press detection
-        if let (Some(idx), Some(t0)) = (self.view.press_cell, self.view.press_started) {
-            if !self.view.long_press_fired
-                && !self.view.dragging
-                && now.duration_since(t0).as_millis() as u64 >= self.settings.long_press_delay_ms
-            {
-                self.view.long_press_fired = true;
-                self.view.press_cell = None;
-                let r = idx / self.game.cols;
-                let c = idx % self.game.cols;
-                if self.game.first_click {
-                    self.game
-                        .reveal_cell(r, c, &self.settings, &mut self.audio, &mut self.meta);
+        if let Some(pos) = frame.press_pos {
+            if let Some((r, c)) = hit(pos) {
+                let idx = r * cols + c;
+                if self.game.revealed[idx] && self.game.board[idx] > 0 {
+                    self.view.chord_cell = Some((r, c));
                 } else {
+                    self.view.press_cell = Some(idx);
+                }
+            }
+        }
+        if let Some(delay) = frame.next_wake.filter(|delay| *delay < 60.0) {
+            ui.ctx().request_repaint_after(Duration::from_secs_f64(delay));
+        }
+        if !frame.touch_frame && resp.secondary_clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                if let Some((r, c)) = hit(pos) {
+                    self.game.push_replay_pos(((pos.x - board.left()) / step) as f64, ((pos.y - board.top()) / step) as f64, false);
                     self.secondary_action(r, c);
                 }
             }
         }
-
-        if resp.drag_stopped_by(egui::PointerButton::Primary) || resp.clicked_by(egui::PointerButton::Primary) {
-            let was_dragging = self.view.dragging;
-            let long_fired = self.view.long_press_fired;
-            let chord = self.view.chord_cell.take();
-            self.view.press_cell = None;
-            self.view.press_started = None;
-            self.view.dragging = false;
-            self.view.long_press_fired = false;
-
-            if !was_dragging && !long_fired {
-                if let Some(pos) = resp.interact_pointer_pos() {
-                    if let Some((r, c)) = hit_cell(pos) {
-                        let lx = (pos.x - board_rect.left()) / step;
-                        let ly = (pos.y - board_rect.top()) / step;
-                        self.game.push_replay_pos(lx as f64, ly as f64, false);
-                        self.game.kb_row = -1;
-                        self.game.kb_col = -1;
-                        if let Some((cr, cc)) = chord {
-                            if (cr, cc) == (r, c) {
-                                self.game.chord_reveal(
-                                    r,
-                                    c,
-                                    &self.settings,
-                                    &mut self.audio,
-                                    &mut self.meta,
-                                );
-                            }
-                        } else if self.game.first_click {
-                            self.game
-                                .reveal_cell(r, c, &self.settings, &mut self.audio, &mut self.meta);
-                        } else {
-                            let idx = r * self.game.cols + c;
-                            if self.game.revealed[idx] && self.game.board[idx] > 0 {
-                                self.game.chord_reveal(
-                                    r,
-                                    c,
-                                    &self.settings,
-                                    &mut self.audio,
-                                    &mut self.meta,
-                                );
-                            } else {
-                                self.primary_action(r, c);
-                            }
-                        }
-                    }
+        if !frame.touch_frame && resp.middle_clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                if let Some((r, c)) = hit(pos) {
+                    self.game.push_replay_pos(((pos.x - board.left()) / step) as f64, ((pos.y - board.top()) / step) as f64, false);
+                    self.game.chord_reveal(r, c, &self.settings, &mut self.audio, &mut self.meta);
                 }
+            }
+        }
+        use crate::ui::gestures::GestureAction;
+        let (pos, long) = match frame.action {
+            Some(GestureAction::Tap { start, end }) if hit(start).is_some() && hit(start) == hit(end) => (end, false),
+            Some(GestureAction::LongPress { pos }) => (pos, true),
+            _ => return,
+        };
+        if let Some((r, c)) = hit(pos) {
+            let idx = r * cols + c;
+            self.game.push_replay_pos(((pos.x - board.left()) / step) as f64, ((pos.y - board.top()) / step) as f64, false);
+            self.game.kb_row = -1;
+            self.game.kb_col = -1;
+            if self.game.first_click {
+                self.game.reveal_cell(r, c, &self.settings, &mut self.audio, &mut self.meta);
+            } else if self.game.revealed[idx] && self.game.board[idx] > 0 {
+                self.game.chord_reveal(r, c, &self.settings, &mut self.audio, &mut self.meta);
+            } else if long {
+                self.secondary_action(r, c);
+            } else {
+                self.primary_action(r, c);
             }
         }
     }
@@ -1131,7 +1107,7 @@ impl MinesweeperApp {
     //  box-shadow:0 8px 32px #0005; gap:16px`
 
     fn page_back_confirm(&mut self, ctx: &egui::Context, pal: &Palette) {
-        let screen = ctx.screen_rect();
+        let screen = md3::safe_content_rect(ctx);
         crate::ui::ui_pages::backdrop(
             ctx,
             "back_confirm_backdrop",
@@ -1222,6 +1198,23 @@ impl MinesweeperApp {
 impl eframe::App for MinesweeperApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = Instant::now();
+        let platform = crate::platform::android_input::platform_state(ctx);
+        self.audio.set_haptics_enabled(self.settings.haptics_enabled);
+        md3::set_reduce_motion(ctx, self.settings.reduce_motion || platform.reduce_motion);
+        self.view.reduce_motion = md3::reduce_motion(ctx);
+        let active = platform.active && ctx.input(|i| i.raw.focused && !i.viewport().minimized.unwrap_or(false));
+        let inactive_delta = platform.accumulated_inactive.saturating_sub(self.inactive_total);
+        self.inactive_total = platform.accumulated_inactive;
+        // Android may suspend rendering before we receive a frame. Remove the exact
+        // native inactive interval even when pause and resume happened between frames.
+        let clear = self.lifecycle.apply(active, platform.lifecycle_generation, inactive_delta, self.overlay, &mut self.game, &mut self.replay, now);
+        if clear {
+            self.view.cancel_input();
+            crate::ui::ui_settings::cancel_replay_gestures(ctx);
+        }
+        if !active {
+            return;
+        }
         // 系统深浅色必须读 winit 上报的 system_theme。旧代码读的是
         // `ctx.style().visuals.dark_mode`，而那是 apply_egui_visuals 上一帧自己设的，
         // “跟随系统”因此永远停在初始值、不会随系统切换。
@@ -1238,17 +1231,27 @@ impl eframe::App for MinesweeperApp {
                 None => ctx.data(|m| m.get_temp::<bool>(sys_key)).unwrap_or(true),
             }
         };
-        let pal = build_palette(&self.theme_state, system_dark);
-        self.apply_egui_visuals(ctx, &pal);
+        let palette_key = format!("{:?}/{system_dark}", self.theme_state);
+        if self.palette_cache.as_ref().map(|(key, _)| key) != Some(&palette_key) {
+            let pal = build_palette(&self.theme_state, system_dark);
+            self.apply_egui_visuals(ctx, &pal);
+            self.palette_cache = Some((palette_key, pal));
+        }
+        let pal = self.palette_cache.as_ref().unwrap().1.clone();
 
         self.game
             .poll_pending_gen(&self.settings, &mut self.audio, &mut self.meta);
+        if self.overlay != ActiveOverlay::None {
+            // A worker can finish while Settings/Home is open; its first reveal must
+            // not silently resume a paused game behind that page.
+            self.game.stop_timer();
+        }
         if let Some(at) = self.game.pending_modal_at {
             if now >= at {
                 self.game.pending_modal_at = None;
                 self.overlay = ActiveOverlay::EndModal;
             } else {
-                ctx.request_repaint_after(Duration::from_millis(16));
+                ctx.request_repaint_after(at.saturating_duration_since(now));
             }
         }
         if let Some((_, Some(exp))) = self.game.toast_msg {
@@ -1259,9 +1262,20 @@ impl eframe::App for MinesweeperApp {
 
         self.handle_keyboard(ctx);
 
+        let insets = platform.safe_insets_px;
+        let ppp = ctx.pixels_per_point();
         egui::TopBottomPanel::top("top_bar")
-            .frame(egui::Frame::none())
+            .frame(egui::Frame::none().inner_margin(egui::Margin {
+                left: insets.left / ppp,
+                right: insets.right / ppp,
+                top: insets.top / ppp,
+                bottom: 0.0,
+            }))
             .show(ctx, |ui| {
+                // Overlay pages own all input, including their dimmed backdrop.
+                if self.overlay != ActiveOverlay::None {
+                    ui.disable();
+                }
                 self.draw_top_bar(ui, &pal);
                 // 网页版 `#warning-bar`：
                 //   `padding:6px 12px; border-bottom:1px solid color-mix(var(--warn) 45%);
@@ -1310,56 +1324,37 @@ impl eframe::App for MinesweeperApp {
             });
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(pal.bg))
+            .frame(egui::Frame::none().fill(pal.bg).inner_margin(egui::Margin {
+                left: insets.left / ppp,
+                right: insets.right / ppp,
+                top: 0.0,
+                bottom: insets.bottom / ppp,
+            }))
             .show(ctx, |ui| {
                 let area = ui.available_rect_before_wrap();
                 self.last_area_size = area.size();
                 let resp = ui.allocate_rect(area, Sense::click_and_drag());
 
+                crate::ui::renderer::clamp_board_offset(area, self.game.rows, self.game.cols, self.view.scale, &mut self.view.offset);
+                self.handle_board_input(ui, &resp);
                 let hover_idx = if self.overlay == ActiveOverlay::None {
                     resp.hover_pos().and_then(|pos| {
-                        let (cs, step, br) = compute_board_geometry(
-                            area,
-                            self.game.rows,
-                            self.game.cols,
-                            self.view.scale,
-                            self.view.offset,
-                        );
-                        let lx = pos.x - br.left();
-                        let ly = pos.y - br.top();
-                        if lx < 0.0 || ly < 0.0 || lx >= br.width() || ly >= br.height() {
-                            return None;
-                        }
-                        let c = (lx / step).floor() as usize;
-                        let r = (ly / step).floor() as usize;
-                        if r < self.game.rows
-                            && c < self.game.cols
-                            && lx - (c as f32) * step < cs
-                            && ly - (r as f32) * step < cs
-                        {
-                            Some(r * self.game.cols + c)
-                        } else {
-                            None
-                        }
+                        let (cs, step, board) = compute_board_geometry(area, self.game.rows, self.game.cols, self.view.scale, self.view.offset);
+                        crate::ui::renderer::hit_board_cell(pos, area, board, cs, step, self.game.rows, self.game.cols).map(|(r, c)| r * self.game.cols + c)
                     })
-                } else {
-                    None
-                };
-
-                let (cs, step, board_rect, anim_repaint) =
-                    render_game_board(ui, area, &self.game, &self.view, &pal, hover_idx, now);
-
-                self.handle_board_input(ui, &resp, step, cs, board_rect, now);
-
-                let waiting_long_press = self.view.press_cell.is_some()
-                    && !self.view.long_press_fired
-                    && !self.view.dragging;
-                if anim_repaint || self.game.timer_running || self.game.placing || waiting_long_press {
-                    ctx.request_repaint_after(Duration::from_millis(16));
+                } else { None };
+                let (_, _, _, anim_repaint) = render_game_board(ui, area, &self.game, &self.view, &pal, hover_idx, now);
+                let board_visible = matches!(self.overlay, ActiveOverlay::None | ActiveOverlay::EndModal | ActiveOverlay::BackConfirm);
+                if let Some(delay) = board_repaint_delay(board_visible && anim_repaint, self.game.placing, board_visible && self.game.timer_running) {
+                    ctx.request_repaint_after(delay);
                 }
             });
 
         if self.overlay != self.prev_overlay {
+            self.view.cancel_input();
+            if self.prev_overlay == ActiveOverlay::Replay {
+                crate::ui::ui_settings::cancel_replay_gestures(ctx);
+            }
             for key in ["modal_enter", "modal_icon_pop", "settings_enter", "sub_enter"] {
                 crate::ui::md3::reset_enter_anim(ctx, key);
             }
@@ -1369,7 +1364,8 @@ impl eframe::App for MinesweeperApp {
             self.draw_overlay(ctx, &pal);
         }
 
-        let toast_anim = ctx.animate_bool_with_time(
+        let toast_anim = md3::animate_bool(
+            ctx,
             egui::Id::new("toast_vis_anim"),
             self.game.toast_msg.is_some(),
             0.18,
@@ -1378,8 +1374,8 @@ impl eframe::App for MinesweeperApp {
             ctx.request_repaint();
         }
         if let Some((ref msg, exp)) = self.game.toast_msg {
-            if exp.is_some() {
-                ctx.request_repaint_after(Duration::from_millis(50));
+            if let Some(exp) = exp {
+                ctx.request_repaint_after(exp.saturating_duration_since(now));
             }
             let screen = ctx.screen_rect();
             let ease = crate::ui::md3::ease_out_cubic(toast_anim);
@@ -1421,6 +1417,90 @@ impl eframe::App for MinesweeperApp {
                         });
                 });
         }
+    }
+}
+
+fn board_repaint_delay(animating: bool, placing: bool, timer_running: bool) -> Option<Duration> {
+    if animating {
+        Some(Duration::from_millis(16))
+    } else if placing {
+        Some(Duration::from_millis(100))
+    } else if timer_running {
+        Some(Duration::from_millis(500))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn pause_restores_only_previously_running_work() {
+        let mut state = LifecycleState::default();
+        assert_eq!(state.transition(false, 1, true, false), (true, false, false));
+        assert_eq!(state.transition(false, 1, false, false), (true, false, false));
+        assert_eq!(state.transition(true, 2, false, false), (true, true, false));
+        assert_eq!(state.transition(true, 2, true, false), (false, false, false));
+    }
+
+    #[test]
+    fn background_round_trip_between_frames_clears_gestures() {
+        let mut state = LifecycleState::default();
+        assert_eq!(state.transition(true, 2, false, true), (true, false, true));
+        assert_eq!(state.transition(true, 2, false, true), (false, false, false));
+    }
+
+    #[test]
+    fn paused_game_does_not_start_on_focus_return() {
+        let mut state = LifecycleState::default();
+        state.transition(false, 0, false, false);
+        assert_eq!(state.transition(true, 0, false, false), (true, false, false));
+    }
+
+    #[test]
+    fn real_timer_excludes_native_background_and_resumes_without_double_subtraction() {
+        let mut state = LifecycleState::default();
+        let mut game = GameState::new(&Settings::default());
+        let mut replay = ReplayPlayer::new();
+        game.first_click = false;
+        game.timer_running = true;
+        game.timer_anchor = Some(Instant::now() - Duration::from_secs(12));
+        assert!(state.apply(false, 1, Duration::from_secs(7), ActiveOverlay::None, &mut game, &mut replay, Instant::now()));
+        assert!(!game.timer_running);
+        assert!((5_000..5_100).contains(&game.time_ms));
+        let paused = game.time_ms;
+        state.apply(false, 1, Duration::from_secs(3), ActiveOverlay::None, &mut game, &mut replay, Instant::now());
+        assert_eq!(game.current_time_ms(), paused);
+        state.apply(true, 2, Duration::from_secs(2), ActiveOverlay::None, &mut game, &mut replay, Instant::now());
+        assert!(game.timer_running);
+        assert!(game.current_time_ms() >= paused && game.current_time_ms() < paused + 100);
+    }
+
+    #[test]
+    fn real_timer_round_trip_and_settings_pause_remain_correct() {
+        let mut state = LifecycleState::default();
+        let mut game = GameState::new(&Settings::default());
+        let mut replay = ReplayPlayer::new();
+        game.first_click = false;
+        game.timer_running = true;
+        game.timer_anchor = Some(Instant::now() - Duration::from_secs(20));
+        state.apply(true, 2, Duration::from_secs(15), ActiveOverlay::None, &mut game, &mut replay, Instant::now());
+        assert!(game.timer_running);
+        assert!((5_000..5_100).contains(&game.current_time_ms()));
+        state.apply(false, 3, Duration::ZERO, ActiveOverlay::None, &mut game, &mut replay, Instant::now());
+        let paused = game.time_ms;
+        state.apply(true, 4, Duration::from_secs(30), ActiveOverlay::Settings, &mut game, &mut replay, Instant::now());
+        assert!(!game.timer_running);
+        assert_eq!(game.current_time_ms(), paused);
+    }
+
+    #[test]
+    fn stationary_timer_requests_at_most_two_frames_per_second() {
+        assert_eq!(board_repaint_delay(false, false, true), Some(Duration::from_millis(500)));
+        assert_eq!(board_repaint_delay(false, false, false), None);
+        assert_eq!(board_repaint_delay(true, false, true), Some(Duration::from_millis(16)));
     }
 }
 

@@ -139,11 +139,15 @@ impl Default for ThemeState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "SettingsWire")]
 pub struct Settings {
     pub difficulty: Difficulty,
     pub mode: GameMode,
     pub action_mode: ActionMode,
     pub sound_enabled: bool,
+    pub haptics_enabled: bool,
+    /// User override; a system request to reduce motion also takes precedence.
+    pub reduce_motion: bool,
     pub question_mark_enabled: bool,
     pub custom_rows: usize,
     pub custom_cols: usize,
@@ -159,6 +163,8 @@ impl Default for Settings {
             mode: GameMode::Traditional,
             action_mode: ActionMode::Normal,
             sound_enabled: true,
+            haptics_enabled: true,
+            reduce_motion: false,
             question_mark_enabled: false,
             custom_rows: 12,
             custom_cols: 16,
@@ -166,6 +172,122 @@ impl Default for Settings {
             noguess_time_seconds: 6.0,
             long_press_delay_ms: 350,
         }
+    }
+}
+
+// Keep migration in Deserialize so file loads, backups and future imports agree.
+// Option distinguishes an absent legacy haptic preference from an explicit false.
+#[derive(Deserialize)]
+#[serde(default)]
+struct SettingsWire {
+    difficulty: Difficulty,
+    mode: GameMode,
+    action_mode: ActionMode,
+    sound_enabled: bool,
+    haptics_enabled: Option<bool>,
+    reduce_motion: bool,
+    question_mark_enabled: bool,
+    custom_rows: usize,
+    custom_cols: usize,
+    custom_mines: usize,
+    noguess_time_seconds: f32,
+    long_press_delay_ms: u64,
+}
+
+impl Default for SettingsWire {
+    fn default() -> Self {
+        let defaults = Settings::default();
+        Self {
+            difficulty: defaults.difficulty,
+            mode: defaults.mode,
+            action_mode: defaults.action_mode,
+            sound_enabled: defaults.sound_enabled,
+            haptics_enabled: None,
+            reduce_motion: defaults.reduce_motion,
+            question_mark_enabled: defaults.question_mark_enabled,
+            custom_rows: defaults.custom_rows,
+            custom_cols: defaults.custom_cols,
+            custom_mines: defaults.custom_mines,
+            noguess_time_seconds: defaults.noguess_time_seconds,
+            long_press_delay_ms: defaults.long_press_delay_ms,
+        }
+    }
+}
+
+impl From<SettingsWire> for Settings {
+    fn from(wire: SettingsWire) -> Self {
+        Self {
+            difficulty: wire.difficulty,
+            mode: wire.mode,
+            action_mode: wire.action_mode,
+            sound_enabled: wire.sound_enabled,
+            haptics_enabled: wire.haptics_enabled.unwrap_or(wire.sound_enabled),
+            reduce_motion: wire.reduce_motion,
+            question_mark_enabled: wire.question_mark_enabled,
+            custom_rows: wire.custom_rows,
+            custom_cols: wire.custom_cols,
+            custom_mines: wire.custom_mines,
+            noguess_time_seconds: wire.noguess_time_seconds,
+            long_press_delay_ms: wire.long_press_delay_ms,
+        }
+    }
+}
+
+#[cfg(test)]
+mod settings_migration_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_haptics_inherit_sound_without_resetting_settings() {
+        for sound_enabled in [false, true] {
+            let json = serde_json::json!({
+                "difficulty": "custom", "mode": "noguess", "action_mode": "swap",
+                "sound_enabled": sound_enabled, "question_mark_enabled": true,
+                "custom_rows": 23, "custom_cols": 31, "custom_mines": 99,
+                "noguess_time_seconds": 9.5, "long_press_delay_ms": 675
+            });
+            let settings: Settings = serde_json::from_value(json).unwrap();
+            assert_eq!(settings.sound_enabled, sound_enabled);
+            assert_eq!(settings.haptics_enabled, sound_enabled);
+            assert!(!settings.reduce_motion);
+            assert_eq!(settings.difficulty, Difficulty::Custom);
+            assert_eq!(settings.mode, GameMode::NoGuess);
+            assert_eq!(settings.action_mode, ActionMode::Swap);
+            assert!(settings.question_mark_enabled);
+            assert_eq!((settings.custom_rows, settings.custom_cols, settings.custom_mines), (23, 31, 99));
+            assert_eq!(settings.noguess_time_seconds, 9.5);
+            assert_eq!(settings.long_press_delay_ms, 675);
+        }
+    }
+
+    #[test]
+    fn independent_preferences_survive_round_trip() {
+        for sound in [false, true] {
+            for haptics in [false, true] {
+                for reduce_motion in [false, true] {
+                    let json = serde_json::json!({
+                        "sound_enabled": sound, "haptics_enabled": haptics,
+                        "reduce_motion": reduce_motion, "custom_rows": 27
+                    });
+                    let settings: Settings = serde_json::from_value(json).unwrap();
+                    let encoded = serde_json::to_string(&settings).unwrap();
+                    let loaded: Settings = serde_json::from_str(&encoded).unwrap();
+                    assert_eq!(loaded.sound_enabled, sound);
+                    assert_eq!(loaded.haptics_enabled, haptics);
+                    assert_eq!(loaded.reduce_motion, reduce_motion);
+                    assert_eq!(loaded.custom_rows, 27);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_settings_use_defaults_and_invalid_types_are_rejected() {
+        let settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(settings.sound_enabled && settings.haptics_enabled);
+        assert!(!settings.reduce_motion);
+        assert_eq!(settings.custom_rows, Settings::default().custom_rows);
+        assert!(serde_json::from_str::<Settings>(r#"{"haptics_enabled":"false"}"#).is_err());
     }
 }
 

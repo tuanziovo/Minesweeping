@@ -255,6 +255,7 @@ impl Voice {
 pub struct AudioEngine {
     voices: Arc<Mutex<Vec<Voice>>>,
     started: bool,
+    haptics_enabled: bool,
 }
 
 impl AudioEngine {
@@ -262,6 +263,7 @@ impl AudioEngine {
         Self {
             voices: Arc::new(Mutex::new(Vec::new())),
             started: false,
+            haptics_enabled: true,
         }
     }
 
@@ -279,12 +281,23 @@ impl AudioEngine {
         }
     }
 
+    /// Set once after loading settings and whenever the preference changes.
+    /// Sound remains the second argument to `play` for existing game callers.
+    pub fn set_haptics_enabled(&mut self, enabled: bool) {
+        self.haptics_enabled = enabled;
+    }
+
     pub fn play(&mut self, event: SoundEvent, enabled: bool) {
+        if !super::android_input::is_active() {
+            return;
+        }
+        if self.haptics_enabled {
+            trigger_haptic(event);
+        }
         if !enabled {
             return;
         }
         self.ensure_started();
-        trigger_haptic(event);
         let mut new_voices = Vec::new();
         match event {
             SoundEvent::Reveal { count, value } => {
@@ -415,6 +428,31 @@ impl AudioEngine {
     }
 }
 
+#[cfg(all(test, not(target_os = "android")))]
+mod feedback_tests {
+    use super::*;
+
+    #[test]
+    fn silent_feedback_does_not_start_or_queue_audio() {
+        let mut audio = AudioEngine::new();
+        for haptics in [false, true] {
+            audio.set_haptics_enabled(haptics);
+            audio.play(SoundEvent::Flag, false);
+            assert!(!audio.started);
+            assert!(audio.voices.lock().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn disabling_haptics_does_not_disable_sound() {
+        let mut audio = AudioEngine::new();
+        audio.set_haptics_enabled(false);
+        audio.play(SoundEvent::Flag, true);
+        assert!(audio.started);
+        assert!(!audio.voices.lock().unwrap().is_empty());
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 fn trigger_haptic(_event: SoundEvent) {}
 
@@ -438,6 +476,9 @@ fn trigger_haptic(event: SoundEvent) {
         _ => return,
     };
     std::thread::spawn(move || {
+        if !super::android_input::is_active() {
+            return;
+        }
         let ctx = ndk_context::android_context();
         let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
             return;
@@ -550,8 +591,28 @@ fn android_audio_loop(voices: Arc<Mutex<Vec<Voice>>>) {
     let mut rev_r = vec![0.0f32; DELAY_LEN];
     let mut rev_idx: usize = 0;
     let mut tail_frames: usize = 0;
+    let mut paused = false;
 
     loop {
+        if !super::android_input::is_active() {
+            if let Ok(mut guard) = voices.lock() {
+                guard.clear();
+            }
+            if !paused {
+                let _ = env.call_method(&track, "pause", "()V", &[]);
+                let _ = env.call_method(&track, "flush", "()V", &[]);
+                rev_l.fill(0.0);
+                rev_r.fill(0.0);
+                tail_frames = 0;
+                paused = true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            continue;
+        }
+        if paused {
+            let _ = env.call_method(&track, "play", "()V", &[]);
+            paused = false;
+        }
         let has_audio = {
             let mut guard = match voices.lock() {
                 Ok(g) => g,

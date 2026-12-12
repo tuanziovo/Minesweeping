@@ -476,7 +476,8 @@ mod tests {
     #[test]
     fn hct_roundtrip_baseline_purple() {
         let hct = Hct::from_rgb([0x67, 0x50, 0xA4]);
-        assert!((hct.tone - 37.2).abs() < 1.5);
+        // CIE L* of sRGB #6750A4 (D65): Y = 0.1130122219.
+        assert!((hct.tone - 40.083244).abs() < 0.001);
         let back = Hct::to_rgb(hct.hue, hct.chroma, hct.tone);
         assert!((back[0] as i32 - 0x67).abs() <= 2);
         assert!((back[1] as i32 - 0x50).abs() <= 2);

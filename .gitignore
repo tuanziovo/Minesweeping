@@ -13,3 +13,6 @@
 .idea/
 *.iml
 /android/local.properties
+
+# 验证截图中间产物（PPM 未压缩，仅本地生成）
+*.ppm

@@ -829,7 +829,7 @@ pub fn draw_icon(
             painter.add(egui::Shape::mesh(mesh));
         }
         // 轮廓抗锯齿：沿外环/洞环描一圈极细的同色线（egui 会对线条做羽化）。
-        let stroke = egui::Stroke::new(0.7, color);
+        let stroke = egui::Stroke::new(0.7_f32, color);
         for ring in &part.rings {
             let pts: Vec<Pos2> = ring
                 .iter()

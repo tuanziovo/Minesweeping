@@ -589,6 +589,16 @@ pub fn draw_question_icon(painter: &egui::Painter, center: Pos2, size: f32, colo
     painter.circle_filled(to(12.0, 18.0), 1.0 * s, color);
 }
 
+/// Cull outside cells before producing shapes; retain room for expanding animation rings.
+fn visible_cells(clip: Rect, origin: Pos2, geo: &Geo, rows: usize, cols: usize) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+    let clip = clip.expand(geo.cs * 1.2 + 4.0);
+    let first_col = ((clip.left() - origin.x) / geo.step).floor().max(0.0) as usize;
+    let first_row = ((clip.top() - origin.y) / geo.step).floor().max(0.0) as usize;
+    let last_col = (((clip.right() - origin.x) / geo.step).ceil().max(0.0) as usize).min(cols);
+    let last_row = (((clip.bottom() - origin.y) / geo.step).ceil().max(0.0) as usize).min(rows);
+    (first_row.min(last_row)..last_row, first_col.min(last_col)..last_col)
+}
+
 /// 绘制棋盘所有格子。
 #[allow(clippy::too_many_arguments)]
 pub fn draw_board(
@@ -602,8 +612,9 @@ pub fn draw_board(
     pal: &Palette,
     hover: Option<(usize, usize)>,
 ) {
-    for r in 0..rows {
-        for c in 0..cols {
+    let (row_range, col_range) = visible_cells(painter.clip_rect(), board_origin, geo, rows, cols);
+    for r in row_range {
+        for c in col_range.clone() {
             let idx = r * cols + c;
             if idx >= cells.len() {
                 continue;
@@ -778,8 +789,9 @@ pub fn draw_overlays(
     overlays: &[CellOverlay],
     pal: &Palette,
 ) {
-    for r in 0..rows {
-        for c in 0..cols {
+    let (row_range, col_range) = visible_cells(painter.clip_rect(), board_origin, geo, rows, cols);
+    for r in row_range {
+        for c in col_range.clone() {
             let idx = r * cols + c;
             if idx >= overlays.len() {
                 continue;
@@ -808,6 +820,9 @@ pub struct BoardViewState {
     pub long_press_fired: bool,
     pub dragging: bool,
     pub chord_cell: Option<(usize, usize)>,
+    pub gestures: crate::ui::gestures::GestureState,
+    pub reduce_motion: bool,
+    render_cache: std::cell::RefCell<BoardRenderCache>,
     /// chord 提示高亮 —— 对应网页版 showChordHints()（hint=满足可快开 / hint-dim=不满足）。
     pub chord_hints: Vec<usize>,
 }
@@ -823,6 +838,9 @@ impl Default for BoardViewState {
             long_press_fired: false,
             dragging: false,
             chord_cell: None,
+            gestures: crate::ui::gestures::GestureState::default(),
+            reduce_motion: false,
+            render_cache: Default::default(),
             chord_hints: Vec::new(),
         }
     }
@@ -832,7 +850,48 @@ impl BoardViewState {
     pub fn reset_view(&mut self) {
         self.scale = 1.0;
         self.offset = Vec2::ZERO;
+        self.cancel_input();
     }
+
+    pub fn cancel_input(&mut self) {
+        self.gestures.cancel();
+        self.press_cell = None;
+        self.press_started = None;
+        self.press_pos = None;
+        self.long_press_fired = false;
+        self.dragging = false;
+        self.chord_cell = None;
+        self.chord_hints.clear();
+    }
+}
+
+#[derive(Default)]
+struct BoardRenderCache {
+    visuals: Vec<CellVisual>,
+    anims: Vec<CellAnim>,
+    overlays: Vec<CellOverlay>,
+}
+
+/// Keep a fitting board centered and an oversized board covering the viewport.
+/// There is no unreachable empty space beyond either edge, including after rotation.
+pub fn clamp_board_offset(area: Rect, rows: usize, cols: usize, scale: f32, offset: &mut Vec2) {
+    let (_, _, board) = compute_board_geometry(area, rows, cols, scale, Vec2::ZERO);
+    let available = area.shrink(16.0).size();
+    let limit = (board.size() - available).max(Vec2::ZERO) * 0.5;
+    offset.x = offset.x.clamp(-limit.x, limit.x);
+    offset.y = offset.y.clamp(-limit.y, limit.y);
+}
+
+/// Hit testing excludes the cell gutters and the clipped portion of the board.
+pub fn hit_board_cell(pos: Pos2, area: Rect, board: Rect, cs: f32, step: f32, rows: usize, cols: usize) -> Option<(usize, usize)> {
+    if !area.contains(pos) || !board.contains(pos) || step <= 0.0 {
+        return None;
+    }
+    let local = pos - board.min;
+    let c = (local.x / step).floor() as usize;
+    let r = (local.y / step).floor() as usize;
+    (r < rows && c < cols && local.x - c as f32 * step < cs && local.y - r as f32 * step < cs)
+        .then_some((r, c))
 }
 
 /// 棋盘几何计算 —— 与网页版布局参数对齐。
@@ -876,11 +935,16 @@ fn to_visuals(
     game: &GameState,
     now: Instant,
     press_cell: Option<usize>,
-) -> (Vec<CellVisual>, Vec<CellAnim>, Vec<CellOverlay>) {
+    reduce_motion: bool,
+    cache: &mut BoardRenderCache,
+) {
     let total = game.rows * game.cols;
-    let mut vis = vec![CellVisual::default(); total];
-    let mut anims = vec![CellAnim::default(); total];
-    let mut overs = vec![CellOverlay::default(); total];
+    cache.visuals.resize(total, CellVisual::default());
+    cache.anims.resize(total, CellAnim::default());
+    cache.overlays.resize(total, CellOverlay::default());
+    cache.anims.fill(CellAnim::default());
+    cache.overlays.fill(CellOverlay::default());
+    let (vis, anims, overs) = (&mut cache.visuals, &mut cache.anims, &mut cache.overlays);
 
     for i in 0..total {
         let mut v = CellVisual {
@@ -942,11 +1006,15 @@ fn to_visuals(
                 }
                 WaveAnimKind::MineReveal => {
                     let p = (elapsed / MINE_REVEAL_DUR).min(1.0);
-                    anims[i].mine_reveal = Some(p);
+                    if p < 1.0 {
+                        anims[i].mine_reveal = Some(p);
+                    }
                 }
                 WaveAnimKind::FlagReveal => {
                     let p = (elapsed / FLAG_ANIM_DUR).min(1.0);
-                    anims[i].flag = Some(p);
+                    if p < 1.0 {
+                        anims[i].flag = Some(p);
+                    }
                 }
             }
         }
@@ -965,9 +1033,13 @@ fn to_visuals(
             }
         }
 
+        if reduce_motion {
+            anims[i] = CellAnim::default();
+            overs[i].hint_flash = None;
+            overs[i].explode_ring = None;
+        }
         vis[i] = v;
     }
-    (vis, anims, overs)
 }
 
 /// 渲染主棋盘。返回 `(cs, step, board_rect, needs_repaint)`。
@@ -1028,7 +1100,9 @@ pub fn render_game_board(
     );
 
     let geo = Geo::new(game.rows, game.cols, cs, step - cs);
-    let (visuals, anims, mut overlays) = to_visuals(game, now, view.press_cell);
+    let mut cache = view.render_cache.borrow_mut();
+    to_visuals(game, now, view.press_cell, view.reduce_motion, &mut cache);
+    let BoardRenderCache { visuals, anims, overlays } = &mut *cache;
 
     // chord 提示 —— 对应网页版 showChordHints()：按住数字格时高亮未翻开的邻居，
     // 旗数等于数字（可快开）用 hint，否则用 hint-dim。
@@ -1094,6 +1168,65 @@ pub fn render_game_board(
     }) || overlays.iter().any(|o| o.hint_flash.is_some() || o.explode_ring.is_some());
 
     (cs, step, board_rect, animating)
+}
+
+#[cfg(test)]
+mod board_tests {
+    use super::*;
+
+    #[test]
+    fn fitted_board_is_centered_and_large_board_cannot_escape() {
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 540.0));
+        let mut offset = Vec2::new(10_000.0, -10_000.0);
+        clamp_board_offset(area, 5, 5, 1.0, &mut offset);
+        assert_eq!(offset, Vec2::ZERO);
+        clamp_board_offset(area, 100, 100, 4.0, &mut offset);
+        offset = Vec2::new(10_000.0, -10_000.0);
+        clamp_board_offset(area, 100, 100, 4.0, &mut offset);
+        let (_, _, board) = compute_board_geometry(area, 100, 100, 4.0, offset);
+        assert!((board.left() - 16.0).abs() < 0.001);
+        assert!((board.bottom() - (area.bottom() - 16.0)).abs() < 0.001);
+        // A smaller scale/viewport must reclamp stale pan offsets.
+        clamp_board_offset(area, 5, 5, 0.5, &mut offset);
+        assert_eq!(offset, Vec2::ZERO);
+    }
+
+    #[test]
+    fn hit_test_excludes_gutters_clipping_and_far_edge() {
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0));
+        let board = Rect::from_min_size(Pos2::new(-10.0, 10.0), Vec2::splat(42.0));
+        assert_eq!(hit_board_cell(Pos2::new(1.0, 11.0), area, board, 20.0, 22.0, 2, 2), Some((0, 0)));
+        assert_eq!(hit_board_cell(Pos2::new(-1.0, 11.0), area, board, 20.0, 22.0, 2, 2), None);
+        assert_eq!(hit_board_cell(Pos2::new(11.0, 11.0), area, board, 20.0, 22.0, 2, 2), None);
+        assert_eq!(hit_board_cell(Pos2::new(32.0, 11.0), area, board, 20.0, 22.0, 2, 2), None);
+    }
+
+    #[test]
+    fn settled_animations_stop_and_reduce_motion_disables_active_effects() {
+        let mut game = GameState::new(&crate::core::models::Settings::default());
+        let now = Instant::now();
+        let past = now - std::time::Duration::from_secs(2);
+        game.cell_anim_start[0] = Some((past, WaveAnimKind::MineReveal));
+        game.cell_anim_start[1] = Some((past, WaveAnimKind::FlagReveal));
+        let mut cache = BoardRenderCache::default();
+        to_visuals(&game, now, None, false, &mut cache);
+        assert!(cache.anims.iter().all(|a| a.mine_reveal.is_none() && a.flag.is_none()));
+        let allocation = cache.visuals.as_ptr();
+        game.cell_anim_start[0] = Some((now, WaveAnimKind::Reveal));
+        game.hint_flash = Some((0, now));
+        to_visuals(&game, now, None, true, &mut cache);
+        assert!(cache.anims[0].reveal.is_none());
+        assert!(cache.overlays[0].hint_flash.is_none());
+        assert!(cache.visuals[0].hint);
+        assert_eq!(cache.visuals.as_ptr(), allocation);
+    }
+
+    #[test]
+    fn culling_does_not_visit_entire_large_board() {
+        let geo = Geo::new(100, 100, 40.0, 1.5);
+        let (rows, cols) = visible_cells(Rect::from_min_size(Pos2::ZERO, Vec2::splat(300.0)), Pos2::ZERO, &geo, 100, 100);
+        assert!(rows.len() < 12 && cols.len() < 12);
+    }
 }
 
 /// 渲染回放棋盘。

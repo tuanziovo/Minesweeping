@@ -31,6 +31,22 @@ use egui::{
 /// 与 `width:min(92vw,420px)`（结算）。
 pub const SHEET_MAX_W: f32 = 560.0;
 pub const MODAL_MAX_W: f32 = 420.0;
+pub const TOUCH_TARGET: f32 = 48.0;
+
+/// Wrap prose to its available column instead of clipping or shrinking the font.
+pub fn wrapped_text(
+    painter: &egui::Painter,
+    pos: Pos2,
+    text: impl ToString,
+    size: f32,
+    color: Color32,
+    width: f32,
+) -> Rect {
+    let galley = painter.layout(text.to_string(), FontId::proportional(size), color, width.max(1.0));
+    let rect = Rect::from_min_size(pos, galley.size());
+    painter.galley(pos, galley, color);
+    rect
+}
 
 // ============================================================================
 // 通用绘制骨架
@@ -77,18 +93,34 @@ pub fn ordered_painter(ctx: &egui::Context, id: &str) -> egui::Painter {
 /// 其余层（导航栏、子页面正文等）用 [`layer_ui_over`]，
 /// 否则上层的全屏吸附区会盖住下层所有按钮，导致点不到。
 pub fn layer_ui(ctx: &egui::Context, id: &str, rect: Rect) -> egui::Ui {
-    let ui = layer_ui_over(ctx, id, rect);
     let screen = ctx.screen_rect();
-    let _ = ui.interact(
+    // The backdrop needs its own full-screen clip and registered Area bounds.
+    // Putting this interaction in the panel Ui clips it to `rect`, allowing
+    // toolbar buttons outside the panel to receive clicks through the overlay.
+    let absorb = layer_ui_over(ctx, &format!("{id}__backdrop_input"), screen);
+    let _ = absorb.interact(
         screen,
-        ui.id().with("__absorb"),
+        absorb.id().with("__absorb"),
         Sense::click_and_drag(),
     );
-    ui
+    // Register the panel after the backdrop so its controls and later attached
+    // body/navigation layers remain above the full-screen input barrier.
+    layer_ui_over(ctx, id, rect)
 }
 
 /// 不吸点击的 `layer_ui`：用于叠在另一个已吸点击的层之上的附属层。
 pub fn layer_ui_over(ctx: &egui::Context, id: &str, rect: Rect) -> egui::Ui {
+    // Register the actual area bounds as well as its paint order. Ui::new alone
+    // does not populate Areas, so rect_contains_pointer (and wheel scrolling)
+    // otherwise sees the background layer even while buttons can receive clicks.
+    egui::Area::new(egui::Id::new(id))
+        .order(egui::Order::Foreground)
+        .fixed_pos(rect.min)
+        .constrain(false)
+        .movable(false)
+        .fade_in(false)
+        .sense(Sense::hover())
+        .show(ctx, |area_ui| { area_ui.allocate_space(rect.size()); });
     let layer_id = ordered_layer(ctx, id);
     let mut ui = egui::Ui::new(
         ctx.clone(),
@@ -211,7 +243,7 @@ pub fn draw_end_modal(
     pal: &Palette,
     d: &EndModalData,
 ) -> EndModalResult {
-    let screen = ctx.screen_rect();
+    let screen = md3::safe_content_rect(ctx);
     let enter_t = crate::ui::md3::enter_anim_t(ctx, "modal_enter", 0.24);
     let enter_ease = crate::ui::md3::ease_out_cubic(enter_t);
     let icon_t = crate::ui::md3::enter_anim_t(ctx, "modal_icon_pop", 0.36);
@@ -235,7 +267,7 @@ pub fn draw_end_modal(
     let title_h = if mobile_modal { 28.5 } else { 33.0 };
     let card_h = 60.0;
     let card_gap = 8.0;
-    let btn_h = 44.0;
+    let btn_h = TOUCH_TARGET;
     let btn_gap = 8.0;
 
     // 精确计算内容高度（网页版自适应内容高度居中）
@@ -269,7 +301,13 @@ pub fn draw_end_modal(
     ui.set_clip_rect(rect);
 
     let inner_w = rect.width() - pad * 2.0;
-    let mut y = rect.top();
+    egui::ScrollArea::vertical()
+        .id_salt("end_modal_scroll")
+        .auto_shrink([false, false])
+        .show(&mut ui, |ui| {
+    let painter = painter.with_clip_rect(ui.clip_rect().intersect(rect));
+    let origin_y = ui.max_rect().top();
+    let mut y = origin_y;
 
     // --- .modal-icon-wrap ---
     let icon_rect = Rect::from_min_size(
@@ -327,17 +365,14 @@ pub fn draw_end_modal(
     );
     y += title_h + 8.0;
 
-    if d.cheated {
-        painter.text_w(
-            Pos2::new(left_x, y + 11.0),
-            Align2::LEFT_CENTER,
-            "本局使用了辅助，不计成绩",
-            FontId::new(16.0, crate::ui::md3::wf(400)),
-            pal.on_variant,
-        );
-        y += 23.0;
-    }
     y = y.max(text_sec_top + 6.0 + 18.0 * 4.0);
+    if d.cheated {
+        let text_rect = wrapped_text(
+            &painter, Pos2::new(left_x, y + 4.0),
+            "本局使用了辅助，不计成绩", 14.0, pal.on_variant, inner_w,
+        );
+        y = text_rect.bottom() + 4.0;
+    }
 
     // --- .modal-quick-stats（右上角 4 行小字）---
     {
@@ -589,6 +624,8 @@ pub fn draw_end_modal(
         }
         y += btn_h + 8.0;
     }
+    ui.allocate_space(Vec2::new(rect.width(), y - origin_y + pad - 8.0));
+    });
 
     res
 }
@@ -711,7 +748,7 @@ pub fn draw_home(
     hint_text: &str,
     scroll_y: &mut f32,
 ) -> HomeResult {
-    let screen = ctx.screen_rect();
+    let screen = md3::safe_content_rect(ctx);
     let (_, painter) = full_screen_layer(ctx, "home_layer", pal.bg, false);
 
     // 面板宽度：`max-width:560px`，`@media(min-width:640px){max-width:min(760px,92vw)}`
@@ -835,7 +872,7 @@ pub fn draw_home(
                 _ => usize::MAX,
             };
             {
-                let r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(content_w, 42.0));
+                let r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(content_w, 50.0));
                 let inner = r.shrink(1.0);
                 let each = inner.width() / 3.0;
                 for i in 0..3 {
@@ -901,7 +938,7 @@ pub fn draw_home(
                 }
                 painter.rect_stroke(r, Rounding::same(21.0), Stroke::new(1.0_f32, pal.outline));
             }
-            y += 42.0 + 12.0;
+            y += 50.0 + 12.0;
 
             // 4. `.home-hint{margin:0 4px; font-size:12px; color:var(--muted)}`
             if !hint_text.is_empty() {
@@ -930,7 +967,8 @@ pub fn draw_home(
             let cols = if screen.width() >= 640.0 { 3 } else { 2 };
             let gap = 10.0;
             let card_w = (content_w - gap * (cols as f32 - 1.0)) / cols as f32;
-            let card_h = 70.0; // 68 + 1px 透明边框 ×2
+            let stacked = card_w < 190.0;
+            let card_h = if stacked { 100.0 } else { 70.0 };
             let defs = mode_defs();
             for (i, m) in defs.iter().enumerate() {
                 let col = i % cols;
@@ -951,7 +989,8 @@ pub fn draw_home(
                 painter.rect_filled(cr, Rounding::same(16.0), bg);
                 // `.mc-icon{width:40px;height:40px;border-radius:12px;background:var(--sc)}`
                 let icon_box = Rect::from_min_size(
-                    Pos2::new(cr.left() + 15.0, cr.center().y - 20.0),
+                    if stacked { Pos2::new(cr.center().x - 20.0, cr.top() + 10.0) }
+                    else { Pos2::new(cr.left() + 15.0, cr.center().y - 20.0) },
                     Vec2::splat(40.0),
                 );
                 painter.rect_filled(icon_box, Rounding::same(12.0), pal.secondary_container);
@@ -961,30 +1000,17 @@ pub fn draw_home(
                     24.0,
                     pal.on_secondary_container,
                 );
-                // 文字过长（窄屏上的“自定义棋盘”）时按可用宽度等比缩小，
-                // 避免溢出卡片边缘。
-                let text_x = icon_box.right() + 12.0;
-                let avail_w = (cr.right() - 10.0 - text_x).max(20.0);
-                let natural_w = painter
-                    .layout_no_wrap(
-                        m.title.to_string(),
-                        FontId::new(15.0, FontFamily::Proportional),
-                        pal.on_bg,
-                    )
-                    .size()
-                    .x;
-                let font_px = if natural_w > avail_w {
-                    (15.0 * avail_w / natural_w).max(10.0)
+                if stacked {
+                    painter.text_w(
+                        Pos2::new(cr.center().x, cr.bottom() - 24.0), Align2::CENTER_CENTER,
+                        m.title, FontId::new(15.0, md3::wf(600)), pal.on_bg,
+                    );
                 } else {
-                    15.0
-                };
-                painter.text_w(
-                    Pos2::new(text_x, cr.center().y),
-                    Align2::LEFT_CENTER,
-                    m.title,
-                    FontId::new(font_px, crate::ui::md3::wf(600)),
-                    pal.on_bg,
-                );
+                    painter.text_w(
+                        Pos2::new(icon_box.right() + 12.0, cr.center().y), Align2::LEFT_CENTER,
+                        m.title, FontId::new(15.0, md3::wf(600)), pal.on_bg,
+                    );
+                }
                 if resp.clicked() {
                     res.mode_action = Some(m.action);
                 }
@@ -1043,7 +1069,7 @@ pub fn draw_sub_shell(
     title: &str,
     body: impl FnOnce(&mut egui::Ui, &egui::Painter, f32, f32),
 ) -> SubResult {
-    let screen = ctx.screen_rect();
+    let screen = md3::safe_content_rect(ctx);
     let (_, painter) = full_screen_layer(ctx, "sub_layer", pal.bg, false);
 
     let panel_w = if screen.width() >= 640.0 {
@@ -1061,15 +1087,15 @@ pub fn draw_sub_shell(
     let sub_t = crate::ui::md3::ease_out_cubic(crate::ui::md3::enter_anim_t(ctx, "sub_enter", 0.20));
     let sub_slide = 14.0 * (1.0 - sub_t);
     let head_top = screen.top() + 12.0 + sub_slide;
-    let head_h = 42.0;
+    let head_h = 58.0;
     let mut head_ui = layer_ui(
         ctx,
         "sub_head",
-        Rect::from_min_size(Pos2::new(left, head_top + 5.0), Vec2::new(content_w, 32.0)),
+        Rect::from_min_size(Pos2::new(left, head_top + 5.0), Vec2::new(content_w, TOUCH_TARGET)),
     );
     head_ui.horizontal(|ui| {
         // `.btn-close{width:32px;height:32px}` 内含 22px 返回箭头
-        let (r, resp) = ui.allocate_exact_size(Vec2::new(32.0, 32.0), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(Vec2::splat(TOUCH_TARGET), Sense::click());
         if resp.hovered() {
             ui.painter().rect_filled(
                 r,
