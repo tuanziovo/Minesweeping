@@ -1,15 +1,15 @@
-use crate::audio::{AudioEngine, SoundEvent};
-use crate::game::{ActiveRun, GameState};
-use crate::models::{
+use crate::platform::audio::{AudioEngine, SoundEvent};
+use crate::core::game::{ActiveRun, GameState};
+use crate::core::models::{
     fmt_sec, ActionMode, ActiveOverlay, BoardConfig, Difficulty, GameMode, MetaData, Settings,
     ThemeState,
 };
-use crate::renderer::{compute_board_geometry, render_game_board, BoardViewState};
-use crate::md3;
-use crate::md3::PainterW;
-use crate::replay::ReplayPlayer;
-use crate::storage;
-use crate::theme::{active_hex, build_palette, Palette};
+use crate::ui::renderer::{compute_board_geometry, render_game_board, BoardViewState};
+use crate::ui::md3;
+use crate::ui::md3::PainterW;
+use crate::core::replay::ReplayPlayer;
+use crate::platform::storage;
+use crate::ui::theme::{active_hex, build_palette, Palette};
 use egui::{
     Color32, Rounding, FontData, FontDefinitions, FontFamily, Key, Pos2, Rect,
     RichText, Sense, Stroke, Vec2, Visuals,
@@ -227,7 +227,7 @@ impl MinesweeperApp {
     }
 
     fn handle_keyboard(&mut self, ctx: &egui::Context) {
-        if self.overlay == ActiveOverlay::Theme && crate::ui_settings::is_color_picker_open(ctx) {
+        if self.overlay == ActiveOverlay::Theme && crate::ui::ui_settings::is_color_picker_open(ctx) {
             return;
         }
         let mut esc = false;
@@ -441,7 +441,7 @@ impl MinesweeperApp {
         let rem_mines = self.game.mines.saturating_sub(self.game.flag_count);
         md3::stat_item_sized(
             &mut stats_ui,
-            Some(&crate::svg::icons::MINE_SMALL),
+            Some(&crate::ui::svg::icons::MINE_SMALL),
             pal.boom,
             &rem_mines.to_string(),
             "雷",
@@ -474,7 +474,7 @@ impl MinesweeperApp {
 
         md3::stat_item_sized(
             &mut stats_ui,
-            Some(&crate::svg::icons::FLAG),
+            Some(&crate::ui::svg::icons::FLAG),
             Color32::from_rgb(0xf5, 0x9e, 0x0b), // 网页版写死的 #f59e0b
             &self.game.flag_count.to_string(),
             "旗",
@@ -498,7 +498,7 @@ impl MinesweeperApp {
         // 设置（`.btn.icon-btn`，15px 图标）
         if md3::icon_button_sized(
             &mut act_ui,
-            &crate::svg::icons::SETTINGS,
+            &crate::ui::svg::icons::SETTINGS,
             pal,
             true,
             icon_btn_w,
@@ -534,7 +534,7 @@ impl MinesweeperApp {
         let hint_ok = !self.game.placing;
         if md3::icon_button_stroke_sized(
             &mut act_ui,
-            &crate::svg::stroke_icons::HINT,
+            &crate::ui::svg::stroke_icons::HINT,
             pal,
             hint_ok,
             icon_btn_w,
@@ -550,7 +550,7 @@ impl MinesweeperApp {
         let undo_ok = self.game.can_undo();
         if md3::icon_button_stroke_sized(
             &mut act_ui,
-            &crate::svg::stroke_icons::UNDO,
+            &crate::ui::svg::stroke_icons::UNDO,
             pal,
             undo_ok,
             icon_btn_w,
@@ -785,7 +785,7 @@ impl MinesweeperApp {
             }
         };
 
-        let res = crate::ui_pages::draw_home(
+        let res = crate::ui::ui_pages::draw_home(
             ctx,
             pal,
             can_continue,
@@ -812,7 +812,7 @@ impl MinesweeperApp {
             self.overlay = nav;
         }
         if let Some(action) = res.mode_action {
-            use crate::ui_pages::ModeAction;
+            use crate::ui::ui_pages::ModeAction;
             self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
             match action {
                 ModeAction::StartTraditional | ModeAction::StartNoGuess => {
@@ -852,13 +852,13 @@ impl MinesweeperApp {
     fn page_sub(&mut self, ctx: &egui::Context, pal: &Palette) {
         match self.overlay {
             ActiveOverlay::Achievements => {
-                let back = crate::ui_settings::draw_achievements(ctx, pal, &self.meta);
+                let back = crate::ui::ui_settings::draw_achievements(ctx, pal, &self.meta);
                 if back {
                     self.overlay = ActiveOverlay::Home;
                 }
             }
             ActiveOverlay::Campaign => {
-                let r = crate::ui_settings::draw_campaign(ctx, pal, self.meta.camp);
+                let r = crate::ui::ui_settings::draw_campaign(ctx, pal, self.meta.camp);
                 if r.back {
                     self.overlay = ActiveOverlay::Home;
                 }
@@ -873,13 +873,13 @@ impl MinesweeperApp {
             }
             ActiveOverlay::Theme => {
                 let prev_preset = self.theme_state.preset.clone();
-                let r = crate::ui_settings::draw_theme(ctx, pal, &mut self.theme_state);
+                let r = crate::ui::ui_settings::draw_theme(ctx, pal, &mut self.theme_state);
                 if r.changed {
                     storage::save_theme(&self.theme_state);
                     self.custom_hex_input = active_hex(&self.theme_state).to_string();
                     // 网页版点预设卡片：`showToast(\`已切换为「名称」\`, 1200)`
                     if self.theme_state.preset != prev_preset {
-                        if let Some((_, name, _)) = crate::theme::THEME_PRESETS
+                        if let Some((_, name, _)) = crate::ui::theme::THEME_PRESETS
                             .iter()
                             .find(|(id, _, _)| *id == self.theme_state.preset)
                         {
@@ -901,16 +901,16 @@ impl MinesweeperApp {
             }
             ActiveOverlay::Stats => {
                 let tab = match self.stats_tab {
-                    StatsTab::Summary => crate::ui_settings::StatsTab::Summary,
-                    StatsTab::History => crate::ui_settings::StatsTab::History,
+                    StatsTab::Summary => crate::ui::ui_settings::StatsTab::Summary,
+                    StatsTab::History => crate::ui::ui_settings::StatsTab::History,
                 };
                 let mut new_tab = tab;
                 let mut filter = match self.hist_filter {
-                    HistoryFilter::All => crate::ui_settings::HistFilter::All,
-                    HistoryFilter::Traditional => crate::ui_settings::HistFilter::Traditional,
-                    HistoryFilter::NoGuess => crate::ui_settings::HistFilter::NoGuess,
+                    HistoryFilter::All => crate::ui::ui_settings::HistFilter::All,
+                    HistoryFilter::Traditional => crate::ui::ui_settings::HistFilter::Traditional,
+                    HistoryFilter::NoGuess => crate::ui::ui_settings::HistFilter::NoGuess,
                 };
-                let r = crate::ui_settings::draw_stats(
+                let r = crate::ui::ui_settings::draw_stats(
                     ctx,
                     pal,
                     &self.meta,
@@ -918,13 +918,13 @@ impl MinesweeperApp {
                     &mut filter,
                 );
                 self.stats_tab = match new_tab {
-                    crate::ui_settings::StatsTab::Summary => StatsTab::Summary,
-                    crate::ui_settings::StatsTab::History => StatsTab::History,
+                    crate::ui::ui_settings::StatsTab::Summary => StatsTab::Summary,
+                    crate::ui::ui_settings::StatsTab::History => StatsTab::History,
                 };
                 self.hist_filter = match filter {
-                    crate::ui_settings::HistFilter::All => HistoryFilter::All,
-                    crate::ui_settings::HistFilter::Traditional => HistoryFilter::Traditional,
-                    crate::ui_settings::HistFilter::NoGuess => HistoryFilter::NoGuess,
+                    crate::ui::ui_settings::HistFilter::All => HistoryFilter::All,
+                    crate::ui::ui_settings::HistFilter::Traditional => HistoryFilter::Traditional,
+                    crate::ui::ui_settings::HistFilter::NoGuess => HistoryFilter::NoGuess,
                 };
                 if let Some(idx) = r.open_replay {
                     let mut opened = false;
@@ -973,7 +973,7 @@ impl MinesweeperApp {
             let cfg = GameState::config_for(self.settings.difficulty, &self.settings, self.screen_dims());
             format!("{}×{} · {} 雷", cfg.rows, cfg.cols, cfg.mines)
         };
-        let _ = crate::ui_pages::draw_home(
+        let _ = crate::ui::ui_pages::draw_home(
             ctx,
             pal,
             self.game.can_continue(),
@@ -984,7 +984,7 @@ impl MinesweeperApp {
     }
 
     fn page_settings(&mut self, ctx: &egui::Context, pal: &Palette) {
-        let act = crate::ui_settings::draw_settings(
+        let act = crate::ui::ui_settings::draw_settings(
             ctx,
             pal,
             &mut self.settings,
@@ -1051,7 +1051,7 @@ impl MinesweeperApp {
             self.overlay = ActiveOverlay::None;
             return;
         };
-        let data = crate::ui_pages::EndModalData {
+        let data = crate::ui::ui_pages::EndModalData {
             win: s.win,
             cheated: s.cheated,
             new_record: s.new_record,
@@ -1066,7 +1066,7 @@ impl MinesweeperApp {
             mines: self.game.mines,
             difficulty_name: self.game.difficulty.display_name(),
         };
-        let r = crate::ui_pages::draw_end_modal(ctx, pal, &data);
+        let r = crate::ui::ui_pages::draw_end_modal(ctx, pal, &data);
         if r.replay_again {
             self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
             self.overlay = ActiveOverlay::None;
@@ -1091,7 +1091,7 @@ impl MinesweeperApp {
 
     fn page_replay(&mut self, ctx: &egui::Context, pal: &Palette) {
         self.replay.tick();
-        let r = crate::ui_settings::draw_replay(ctx, pal, &mut self.replay);
+        let r = crate::ui::ui_settings::draw_replay(ctx, pal, &mut self.replay);
         if r.back {
             self.replay.close();
             self.stats_tab = StatsTab::History;
@@ -1132,7 +1132,7 @@ impl MinesweeperApp {
 
     fn page_back_confirm(&mut self, ctx: &egui::Context, pal: &Palette) {
         let screen = ctx.screen_rect();
-        crate::ui_pages::backdrop(
+        crate::ui::ui_pages::backdrop(
             ctx,
             "back_confirm_backdrop",
             Color32::from_rgba_unmultiplied(0, 0, 0, 128),
@@ -1141,7 +1141,7 @@ impl MinesweeperApp {
         let w = (screen.width() * 0.86).min(320.0);
         let h = 24.0 + 26.0 + 16.0 + 20.0 + 16.0 + 35.0 + 24.0;
         let rect = Rect::from_center_size(screen.center(), Vec2::new(w, h));
-        let painter = crate::ui_pages::ordered_painter(ctx, "back_confirm_panel");
+        let painter = crate::ui::ui_pages::ordered_painter(ctx, "back_confirm_panel");
         // `box-shadow:0 8px 32px #0005`
         for i in (1..=8).rev() {
             let grow = i as f32 * 2.0;
@@ -1153,7 +1153,7 @@ impl MinesweeperApp {
         }
         painter.rect_filled(rect, Rounding::same(24.0), pal.surface3);
 
-        let ui = crate::ui_pages::layer_ui(ctx, "back_confirm_ui", rect);
+        let ui = crate::ui::ui_pages::layer_ui(ctx, "back_confirm_ui", rect);
 
         let pad = 24.0;
         let mut y = rect.top() + pad;
@@ -1162,7 +1162,7 @@ impl MinesweeperApp {
             Pos2::new(rect.left() + pad, y + 13.0),
             egui::Align2::LEFT_CENTER,
             "返回主页吗？",
-            egui::FontId::new(18.0, crate::md3::wf(600)),
+            egui::FontId::new(18.0, crate::ui::md3::wf(600)),
             pal.on_bg,
         );
         y += 26.0 + 16.0;
@@ -1171,8 +1171,8 @@ impl MinesweeperApp {
             Pos2::new(rect.left() + pad, y + 9.0),
             egui::Align2::LEFT_CENTER,
             "当前对局会保留。",
-            egui::FontId::new(14.0, crate::md3::wf(400)),
-            crate::theme::mix_opaque(pal.on_bg, pal.surface3, 0.75),
+            egui::FontId::new(14.0, crate::ui::md3::wf(400)),
+            crate::ui::theme::mix_opaque(pal.on_bg, pal.surface3, 0.75),
         );
         y += 20.0 + 16.0;
 
@@ -1194,7 +1194,7 @@ impl MinesweeperApp {
             no_r.center(),
             egui::Align2::CENTER_CENTER,
             "否",
-            egui::FontId::new(13.0, crate::md3::wf(600)),
+            egui::FontId::new(13.0, crate::ui::md3::wf(600)),
             pal.primary,
         );
         if no_resp.clicked() {
@@ -1208,7 +1208,7 @@ impl MinesweeperApp {
             yes_r.center(),
             egui::Align2::CENTER_CENTER,
             "是",
-            egui::FontId::new(13.0, crate::md3::wf(600)),
+            egui::FontId::new(13.0, crate::ui::md3::wf(600)),
             pal.on_primary,
         );
         if yes_resp.clicked() {
@@ -1276,14 +1276,14 @@ impl eframe::App for MinesweeperApp {
                     p.hline(
                         r.x_range(),
                         r.bottom() - 0.5,
-                        Stroke::new(1.0_f32, crate::theme::mix_color(pal.warn, Color32::TRANSPARENT, 0.45)),
+                        Stroke::new(1.0_f32, crate::ui::theme::mix_color(pal.warn, Color32::TRANSPARENT, 0.45)),
                     );
                     p.text_w(
                         Pos2::new(r.left() + 12.0, r.center().y),
                         egui::Align2::LEFT_CENTER,
                         warn,
-                        egui::FontId::new(12.0, crate::md3::wf(600)),
-                        crate::theme::mix_color(pal.warn, pal.on_bg, 0.45),
+                        egui::FontId::new(12.0, crate::ui::md3::wf(600)),
+                        crate::ui::theme::mix_color(pal.warn, pal.on_bg, 0.45),
                     );
                     // `#btn-close-warning{border:0;background:none;border-radius:var(--r-f)}`
                     let close_r =
@@ -1293,15 +1293,15 @@ impl eframe::App for MinesweeperApp {
                         p.rect_filled(
                             close_r,
                             Rounding::same(999.0),
-                            crate::theme::mix_opaque(pal.warn, Color32::TRANSPARENT, 0.18),
+                            crate::ui::theme::mix_opaque(pal.warn, Color32::TRANSPARENT, 0.18),
                         );
                     }
-                    crate::md3::draw_x(
+                    crate::ui::md3::draw_x(
                         &p,
                         close_r.center(),
                         4.0,
                         1.5,
-                        crate::theme::mix_color(pal.warn, pal.on_bg, 0.45),
+                        crate::ui::theme::mix_color(pal.warn, pal.on_bg, 0.45),
                     );
                     if resp.clicked() {
                         self.game.warning_msg = None;
@@ -1361,7 +1361,7 @@ impl eframe::App for MinesweeperApp {
 
         if self.overlay != self.prev_overlay {
             for key in ["modal_enter", "modal_icon_pop", "settings_enter", "sub_enter"] {
-                crate::md3::reset_enter_anim(ctx, key);
+                crate::ui::md3::reset_enter_anim(ctx, key);
             }
             self.prev_overlay = self.overlay;
         }
@@ -1382,7 +1382,7 @@ impl eframe::App for MinesweeperApp {
                 ctx.request_repaint_after(Duration::from_millis(50));
             }
             let screen = ctx.screen_rect();
-            let ease = crate::md3::ease_out_cubic(toast_anim);
+            let ease = crate::ui::md3::ease_out_cubic(toast_anim);
             let y_off = -14.0 - 14.0 * ease;
             egui::Area::new(egui::Id::new("toast"))
                 .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, y_off))
@@ -1518,7 +1518,7 @@ fn load_cjk_fonts(ctx: &egui::Context) {
         .cloned()
         .unwrap_or_default();
     for w in [400u16, 500, 600, 650, 700, 800] {
-        fonts.families.insert(crate::md3::wf(w), base.clone());
+        fonts.families.insert(crate::ui::md3::wf(w), base.clone());
     }
     ctx.set_fonts(fonts);
 }

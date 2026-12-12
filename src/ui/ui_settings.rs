@@ -1,14 +1,14 @@
 //! 设置面板 / 子页面（成就、战役、主题、战绩）/ 回放页 —— 与网页版一一对应。
 
-use crate::models::{
+use crate::core::models::{
     achievement_progress, AppearanceMode, Difficulty, GameMode, NumberPaletteKind, Settings,
     ThemeState, ACHIEVEMENTS, CAMPAIGN_LEVELS, fmt_ms,
 };
-use crate::replay::ReplayPlayer;
-use crate::svg::{icons, stroke_icons};
-use crate::md3::PainterW;
-use crate::theme::{self, Palette};
-use crate::ui_pages::{
+use crate::core::replay::ReplayPlayer;
+use crate::ui::svg::{icons, stroke_icons};
+use crate::ui::md3::PainterW;
+use crate::ui::theme::{self, Palette};
+use crate::ui::ui_pages::{
     backdrop, draw_sheet, layer_ui, sheet_rect, SETTINGS_SPEC,
 };
 use egui::{Align2, Color32, FontFamily, FontId, Pos2, Rect, Rounding, Sense, Stroke, Vec2};
@@ -48,7 +48,7 @@ fn draw_section_header(p: &egui::Painter, left: f32, y: f32, title: &str, pal: &
         Pos2::new(left + 38.0, y + 21.5),
         Align2::LEFT_CENTER,
         title,
-        FontId::new(13.0, crate::md3::wf(800)),
+        FontId::new(13.0, crate::ui::md3::wf(800)),
         pal.primary,
     );
 }
@@ -85,7 +85,7 @@ fn backdrop_click_outside(ctx: &egui::Context, prefix: &str, modal_rect: Rect) -
         &format!("{prefix}_backdrop"),
         Color32::from_rgba_unmultiplied(0, 0, 0, 128),
     );
-    let absorb_ui = crate::ui_pages::layer_ui_over(ctx, &format!("{prefix}_absorb"), screen);
+    let absorb_ui = crate::ui::ui_pages::layer_ui_over(ctx, &format!("{prefix}_absorb"), screen);
     let resp = absorb_ui.interact(
         screen,
         absorb_ui.id().with("__absorb"),
@@ -105,12 +105,12 @@ pub fn draw_settings(
     show_home_btn: bool,
 ) -> SettingsAction {
     let screen = ctx.screen_rect();
-    let enter_t = crate::md3::ease_out_cubic(crate::md3::enter_anim_t(ctx, "settings_enter", 0.22));
+    let enter_t = crate::ui::md3::ease_out_cubic(crate::ui::md3::enter_anim_t(ctx, "settings_enter", 0.22));
     let bd_alpha = (140.0 * (0.45 + 0.55 * enter_t)) as u8;
     // `#settings-overlay{background:#0000008c}`
     backdrop(ctx, "settings_backdrop", Color32::from_rgba_unmultiplied(0, 0, 0, bd_alpha));
     let rect = sheet_rect(screen, &SETTINGS_SPEC).translate(Vec2::new(0.0, 16.0 * (1.0 - enter_t)));
-    let painter = crate::ui_pages::ordered_painter(ctx, "settings_panel");
+    let painter = crate::ui::ui_pages::ordered_painter(ctx, "settings_panel");
     draw_sheet(&painter, rect, pal, &SETTINGS_SPEC, pal.surface1);
 
     let mut act = SettingsAction::default();
@@ -136,7 +136,7 @@ pub fn draw_settings(
             Pos2::new(rect.left() + 20.0, rect.top() + 16.0 + 13.0),
             Align2::LEFT_CENTER,
             "设置",
-            FontId::new(22.0, crate::md3::wf(700)),
+            FontId::new(22.0, crate::ui::md3::wf(700)),
             pal.on_bg,
         );
         // `.btn-close{width:32px;height:32px;border-radius:999px;font-size:16px}`
@@ -152,7 +152,7 @@ pub fn draw_settings(
                 theme::mix_opaque(pal.on_bg, Color32::TRANSPARENT, 0.08),
             );
         }
-        crate::md3::draw_x(&painter, close_r.center(), 5.5, 1.8, pal.on_variant);
+        crate::ui::md3::draw_x(&painter, close_r.center(), 5.5, 1.8, pal.on_variant);
         if close_resp.clicked() {
             act.close = true;
         }
@@ -165,7 +165,7 @@ pub fn draw_settings(
         Pos2::new(rect.right() - 16.0, rect.bottom() - 16.0),
     );
     let inner_w = content_rect.width();
-    let mut body = crate::ui_pages::layer_ui_over(ctx, "settings_content", content_rect);
+    let mut body = crate::ui::ui_pages::layer_ui_over(ctx, "settings_content", content_rect);
     body.set_clip_rect(content_rect);
 
     // ---- 滚动：设置面板内容比面板高，网页版 `.settings-content{overflow:auto}` ----
@@ -216,7 +216,7 @@ pub fn draw_settings(
             Pos2::new(sx + 18.0 + 8.0, br.center().y),
             Align2::LEFT_CENTER,
             "返回主页",
-            FontId::new(13.0, crate::md3::wf(600)),
+            FontId::new(13.0, crate::ui::md3::wf(600)),
             pal.primary,
         );
         if resp.clicked() {
@@ -331,14 +331,14 @@ pub fn draw_settings(
             Pos2::new(ir.left() + 12.0, ir.center().y),
             Align2::LEFT_CENTER,
             *title,
-            FontId::new(13.0, crate::md3::wf(700)),
+            FontId::new(13.0, crate::ui::md3::wf(700)),
             fg,
         );
         p.text_w(
             Pos2::new(ir.right() - 12.0, ir.center().y),
             Align2::RIGHT_CENTER,
             *sub,
-            FontId::new(10.0, crate::md3::wf(500)),
+            FontId::new(10.0, crate::ui::md3::wf(500)),
             sub_fg,
         );
         if resp.clicked() {
@@ -377,7 +377,7 @@ pub fn draw_settings(
                 Pos2::new(fx, cf_rect.top() + 10.0 + 8.0),
                 Align2::LEFT_CENTER,
                 labels[i],
-                FontId::new(12.0, crate::md3::wf(600)),
+                FontId::new(12.0, crate::ui::md3::wf(600)),
                 pal.on_variant,
             );
             let input_r = Rect::from_min_size(
@@ -385,9 +385,9 @@ pub fn draw_settings(
                 Vec2::new(field_w, 37.0),
             );
             let field = match i {
-                0 => crate::android_input::NumberField::CustomRows,
-                1 => crate::android_input::NumberField::CustomCols,
-                _ => crate::android_input::NumberField::CustomMines,
+                0 => crate::platform::android_input::NumberField::CustomRows,
+                1 => crate::platform::android_input::NumberField::CustomCols,
+                _ => crate::platform::android_input::NumberField::CustomMines,
             };
             let dialog_title = match i {
                 0 => "自定义行数（5 ~ 100）".to_string(),
@@ -460,7 +460,7 @@ pub fn draw_settings(
                 Pos2::new(hr.left() + 10.0, hr.center().y),
                 Align2::LEFT_CENTER,
                 msg,
-                FontId::new(12.0, crate::md3::wf(400)),
+                FontId::new(12.0, crate::ui::md3::wf(400)),
                 fg,
             );
         }
@@ -477,7 +477,7 @@ pub fn draw_settings(
             ar.center(),
             Align2::CENTER_CENTER,
             "应用并重开",
-            FontId::new(14.0, crate::md3::wf(700)),
+            FontId::new(14.0, crate::ui::md3::wf(700)),
             pal.on_primary,
         );
         if resp.clicked() {
@@ -533,7 +533,7 @@ pub fn draw_settings(
                 br.center(),
                 Align2::CENTER_CENTER,
                 *label,
-                FontId::new(13.0, crate::md3::wf(600)),
+                FontId::new(13.0, crate::ui::md3::wf(600)),
                 fg,
             );
             if resp.clicked() {
@@ -559,7 +559,7 @@ pub fn draw_settings(
             Pos2::new(rr.left() + 10.0, rr.top() + 20.5),
             Align2::LEFT_CENTER,
             "长按触发时间",
-            FontId::new(13.0, crate::md3::wf(700)),
+            FontId::new(13.0, crate::ui::md3::wf(700)),
             pal.on_bg,
         );
         let txt = format!("{} ms", settings.long_press_delay_ms);
@@ -585,7 +585,7 @@ pub fn draw_settings(
             pill.center(),
             Align2::CENTER_CENTER,
             txt,
-            FontId::new(12.0, crate::md3::wf(800)),
+            FontId::new(12.0, crate::ui::md3::wf(800)),
             pal.primary,
         );
 
@@ -632,7 +632,7 @@ pub fn draw_settings(
             Pos2::new(nr.left() + 10.0, nr.center().y),
             Align2::LEFT_CENTER,
             "生成时限",
-            FontId::new(13.0, crate::md3::wf(700)),
+            FontId::new(13.0, crate::ui::md3::wf(700)),
             pal.on_bg,
         );
         let box_r = Rect::from_min_size(
@@ -647,7 +647,7 @@ pub fn draw_settings(
             p,
             pal,
             box_r,
-            crate::android_input::NumberField::NoGuessTime,
+            crate::platform::android_input::NumberField::NoGuessTime,
             "无猜生成时限（0.1 ~ 30.0 秒）",
             &disp_str,
             &init_str,
@@ -693,7 +693,7 @@ pub fn draw_settings(
             Pos2::new(tr.left() + 16.0, tr.center().y),
             Align2::LEFT_CENTER,
             "主题与配色",
-            FontId::new(14.0, crate::md3::wf(600)),
+            FontId::new(14.0, crate::ui::md3::wf(600)),
             pal.on_bg,
         );
         let br = Rect::from_min_size(
@@ -713,7 +713,7 @@ pub fn draw_settings(
             br.center(),
             Align2::CENTER_CENTER,
             "打开",
-            FontId::new(13.0, crate::md3::wf(600)),
+            FontId::new(13.0, crate::ui::md3::wf(600)),
             pal.primary,
         );
         if resp.clicked() {
@@ -746,7 +746,7 @@ pub fn draw_settings(
             Pos2::new(tr.left() + 16.0, tr.top() + 26.0),
             Align2::LEFT_CENTER,
             label,
-            FontId::new(14.0, crate::md3::wf(600)),
+            FontId::new(14.0, crate::ui::md3::wf(600)),
             pal.on_bg,
         );
         // `.toggle-switch{width:52px; height:32px}` 轨道 + 20px 滑块
@@ -805,8 +805,8 @@ pub fn draw_settings(
                 Vec2::new(each, inner.height()),
             );
             let resp = body.interact(br, body.id().with(("action_seg", i)), Sense::click());
-            let active = (i == 0 && settings.action_mode == crate::models::ActionMode::Normal)
-                || (i == 1 && settings.action_mode == crate::models::ActionMode::Swap);
+            let active = (i == 0 && settings.action_mode == crate::core::models::ActionMode::Normal)
+                || (i == 1 && settings.action_mode == crate::core::models::ActionMode::Swap);
             if active {
                 p.rect_filled(br, Rounding::same(999.0), pal.secondary_container);
             }
@@ -814,7 +814,7 @@ pub fn draw_settings(
                 br.center(),
                 Align2::CENTER_CENTER,
                 *label,
-                FontId::new(13.0, crate::md3::wf(600)),
+                FontId::new(13.0, crate::ui::md3::wf(600)),
                 if active {
                     pal.on_secondary_container
                 } else {
@@ -823,9 +823,9 @@ pub fn draw_settings(
             );
             if resp.clicked() {
                 settings.action_mode = if i == 0 {
-                    crate::models::ActionMode::Normal
+                    crate::core::models::ActionMode::Normal
                 } else {
-                    crate::models::ActionMode::Swap
+                    crate::core::models::ActionMode::Swap
                 };
                 act.changed = true;
             }
@@ -857,7 +857,7 @@ pub fn draw_settings(
             br.center(),
             Align2::CENTER_CENTER,
             "重置所有设置",
-            FontId::new(13.0, crate::md3::wf(600)),
+            FontId::new(13.0, crate::ui::md3::wf(600)),
             pal.error,
         );
         if resp.clicked() {
@@ -876,7 +876,7 @@ pub fn draw_settings(
 #[cfg(not(target_os = "android"))]
 #[derive(Clone, Debug)]
 struct DesktopNumberEdit {
-    field: crate::android_input::NumberField,
+    field: crate::platform::android_input::NumberField,
     buf: String,
     just_opened: bool,
 }
@@ -885,12 +885,12 @@ struct DesktopNumberEdit {
 const DESKTOP_EDIT_KEY: &str = "settings_desktop_number_edit";
 
 fn apply_pending_android_input(settings: &mut Settings) -> bool {
-    let Some((field, raw)) = crate::android_input::take_pending_input() else {
+    let Some((field, raw)) = crate::platform::android_input::take_pending_input() else {
         return false;
     };
     let trimmed = raw.trim();
     match field {
-        crate::android_input::NumberField::CustomRows => {
+        crate::platform::android_input::NumberField::CustomRows => {
             if let Ok(v) = trimmed.parse::<usize>() {
                 let nv = v.clamp(5, 100);
                 let max_m = (nv * settings.custom_cols).saturating_sub(9).max(1);
@@ -901,7 +901,7 @@ fn apply_pending_android_input(settings: &mut Settings) -> bool {
                 return changed;
             }
         }
-        crate::android_input::NumberField::CustomCols => {
+        crate::platform::android_input::NumberField::CustomCols => {
             if let Ok(v) = trimmed.parse::<usize>() {
                 let nv = v.clamp(5, 100);
                 let max_m = (settings.custom_rows * nv).saturating_sub(9).max(1);
@@ -912,7 +912,7 @@ fn apply_pending_android_input(settings: &mut Settings) -> bool {
                 return changed;
             }
         }
-        crate::android_input::NumberField::CustomMines => {
+        crate::platform::android_input::NumberField::CustomMines => {
             if let Ok(v) = trimmed.parse::<usize>() {
                 let max_m = (settings.custom_rows * settings.custom_cols)
                     .saturating_sub(9)
@@ -924,7 +924,7 @@ fn apply_pending_android_input(settings: &mut Settings) -> bool {
                 }
             }
         }
-        crate::android_input::NumberField::NoGuessTime => {
+        crate::platform::android_input::NumberField::NoGuessTime => {
             if let Ok(v) = trimmed.parse::<f32>() {
                 if v.is_finite() {
                     let nv = ((v.clamp(0.1, 30.0)) * 10.0).round() / 10.0;
@@ -946,7 +946,7 @@ fn draw_number_input_box<F>(
     p: &egui::Painter,
     pal: &Palette,
     rect: Rect,
-    field: crate::android_input::NumberField,
+    field: crate::platform::android_input::NumberField,
     dialog_title: &str,
     display_text: &str,
     initial_text: &str,
@@ -977,7 +977,7 @@ where
                 egui::TextEdit::singleline(&mut st.buf)
                     .id(te_id)
                     .horizontal_align(egui::Align::Center)
-                    .font(FontId::new(14.0, crate::md3::wf(700)))
+                    .font(FontId::new(14.0, crate::ui::md3::wf(700)))
                     .text_color(text_color)
                     .frame(false),
             );
@@ -1007,7 +1007,7 @@ where
         rect.center(),
         Align2::CENTER_CENTER,
         display_text,
-        FontId::new(14.0, crate::md3::wf(700)),
+        FontId::new(14.0, crate::ui::md3::wf(700)),
         text_color,
     );
     let resp = body.interact(rect, body.id().with(("num_input", field as i32)), Sense::click());
@@ -1015,7 +1015,7 @@ where
         #[cfg(target_os = "android")]
         {
             let _ = &mut on_commit;
-            crate::android_input::open_number_input(
+            crate::platform::android_input::open_number_input(
                 ctx,
                 field,
                 dialog_title,
@@ -1049,10 +1049,10 @@ where
 pub fn draw_achievements(
     ctx: &egui::Context,
     pal: &Palette,
-    meta: &crate::models::MetaData,
+    meta: &crate::core::models::MetaData,
 ) -> bool {
     let back = false;
-    crate::ui_pages::draw_sub_shell(ctx, pal, "成就", |ui, p, left, top| {
+    crate::ui::ui_pages::draw_sub_shell(ctx, pal, "成就", |ui, p, left, top| {
         let content_w = ui.max_rect().width();
         let mut y = top;
 
@@ -1071,7 +1071,7 @@ pub fn draw_achievements(
                 meta.played,
                 meta.wins
             ),
-            FontId::new(13.0, crate::md3::wf(400)),
+            FontId::new(13.0, crate::ui::md3::wf(400)),
             pal.on_variant,
         );
         y += 19.0 + 14.0;
@@ -1108,14 +1108,14 @@ pub fn draw_achievements(
                 Pos2::new(tx, r.top() + ty),
                 Align2::LEFT_CENTER,
                 def.name,
-                FontId::new(15.0, crate::md3::wf(600)),
+                FontId::new(15.0, crate::ui::md3::wf(600)),
                 dim(pal.on_bg),
             );
             p.text_w(
                 Pos2::new(tx, r.top() + dy),
                 Align2::LEFT_CENTER,
                 def.desc,
-                FontId::new(12.5, crate::md3::wf(400)),
+                FontId::new(12.5, crate::ui::md3::wf(400)),
                 dim(pal.on_variant),
             );
             if let (true, Some(target)) = (has_bar, def.target) {
@@ -1135,7 +1135,7 @@ pub fn draw_achievements(
                     Pos2::new(tx, r.top() + 74.5),
                     Align2::LEFT_CENTER,
                     format!("{}/{}", cur.min(target), target),
-                    FontId::new(11.0, crate::md3::wf(400)),
+                    FontId::new(11.0, crate::ui::md3::wf(400)),
                     dim(pal.on_variant),
                 );
             }
@@ -1163,7 +1163,7 @@ pub fn draw_campaign(
     camp_done: usize,
 ) -> CampaignResult {
     let mut out = CampaignResult::default();
-    let res = crate::ui_pages::draw_sub_shell(
+    let res = crate::ui::ui_pages::draw_sub_shell(
         ctx,
         pal,
         "战役闯关",
@@ -1178,7 +1178,7 @@ pub fn draw_campaign(
                     camp_done,
                     CAMPAIGN_LEVELS.len()
                 ),
-                FontId::new(13.0, crate::md3::wf(400)),
+                FontId::new(13.0, crate::ui::md3::wf(400)),
                 pal.on_variant,
             );
             y += 19.0 + 14.0;
@@ -1225,14 +1225,14 @@ pub fn draw_campaign(
                     Pos2::new(cr.center().x, cr.top() + 25.0),
                     Align2::CENTER_CENTER,
                     (i + 1).to_string(),
-                    FontId::new(20.0, crate::md3::wf(700)),
+                    FontId::new(20.0, crate::ui::md3::wf(700)),
                     fg,
                 );
                 p.text_w(
                     Pos2::new(cr.center().x, cr.bottom() - 20.0),
                     Align2::CENTER_CENTER,
                     format!("{}×{}{}", r, c, if ng { " 无猜" } else { "" }),
-                    FontId::new(11.0, crate::md3::wf(500)),
+                    FontId::new(11.0, crate::ui::md3::wf(500)),
                     if enabled { pal.on_variant } else { fg },
                 );
                 if resp.clicked() && enabled {
@@ -1276,12 +1276,12 @@ pub struct StatsResult {
 pub fn draw_stats(
     ctx: &egui::Context,
     pal: &Palette,
-    meta: &crate::models::MetaData,
+    meta: &crate::core::models::MetaData,
     tab: &mut StatsTab,
     filter: &mut HistFilter,
 ) -> StatsResult {
     let mut out = StatsResult::default();
-    let res = crate::ui_pages::draw_sub_shell(
+    let res = crate::ui::ui_pages::draw_sub_shell(
         ctx,
         pal,
         "战绩",
@@ -1293,7 +1293,7 @@ pub fn draw_stats(
             {
                 let sr = Rect::from_min_size(Pos2::new(left, y), Vec2::new(content_w, 42.0));
                 let act = if matches!(*tab, StatsTab::Summary) { 0 } else { 1 };
-                if let Some(i) = crate::ui_pages::outline_seg(ui, p, pal, sr, &["统计", "历史"], act, false, "stats_tab") {
+                if let Some(i) = crate::ui::ui_pages::outline_seg(ui, p, pal, sr, &["统计", "历史"], act, false, "stats_tab") {
                     *tab = if i == 0 { StatsTab::Summary } else { StatsTab::History };
                 }
             }
@@ -1313,7 +1313,7 @@ pub fn draw_stats(
                             Pos2::new(cr.left() + 16.0, cr.top() + 24.5),
                             Align2::LEFT_CENTER,
                             title,
-                            FontId::new(15.0, crate::md3::wf(700)),
+                            FontId::new(15.0, crate::ui::md3::wf(700)),
                             pal.on_bg,
                         );
                         let rate = if pair.played > 0 {
@@ -1325,7 +1325,7 @@ pub fn draw_stats(
                             Pos2::new(cr.left() + 16.0, cr.top() + 54.5),
                             Align2::LEFT_CENTER,
                             format!("{} 局 · 赢 {} 局 · 胜率 {}%", pair.played, pair.wins, rate),
-                            FontId::new(12.5, crate::md3::wf(400)),
+                            FontId::new(12.5, crate::ui::md3::wf(400)),
                             pal.on_variant,
                         );
                         // `.st-best{grid-template-columns:repeat(3,1fr); gap:8px}`
@@ -1345,7 +1345,7 @@ pub fn draw_stats(
                                 Pos2::new(br.center().x, br.top() + 16.0),
                                 Align2::CENTER_CENTER,
                                 *label,
-                                FontId::new(11.5, crate::md3::wf(400)),
+                                FontId::new(11.5, crate::ui::md3::wf(400)),
                                 pal.on_variant,
                             );
                             let val = best.get(*key).map_or("—".to_string(), |&v| fmt_ms(v));
@@ -1353,7 +1353,7 @@ pub fn draw_stats(
                                 Pos2::new(br.center().x, br.top() + 34.5),
                                 Align2::CENTER_CENTER,
                                 val,
-                                FontId::new(14.0, crate::md3::wf(700)),
+                                FontId::new(14.0, crate::ui::md3::wf(700)),
                                 pal.on_bg,
                             );
                         }
@@ -1366,7 +1366,7 @@ pub fn draw_stats(
                         let sr = Rect::from_min_size(Pos2::new(left, y), Vec2::new(content_w, 42.0));
                         let opts = [HistFilter::All, HistFilter::Traditional, HistFilter::NoGuess];
                         let act = opts.iter().position(|f| *f == *filter).unwrap_or(0);
-                        if let Some(i) = crate::ui_pages::outline_seg(ui, p, pal, sr, &["全部", "传统", "无猜"], act, false, "hist_filter") {
+                        if let Some(i) = crate::ui::ui_pages::outline_seg(ui, p, pal, sr, &["全部", "传统", "无猜"], act, false, "hist_filter") {
                             *filter = opts[i];
                         }
                     }
@@ -1409,7 +1409,7 @@ pub fn draw_stats(
                             badge.center(),
                             Align2::CENTER_CENTER,
                             if e.w { "胜" } else { "负" },
-                            FontId::new(13.0, crate::md3::wf(700)),
+                            FontId::new(13.0, crate::ui::md3::wf(700)),
                             bf,
                         );
                         let tx = badge.right() + 12.0;
@@ -1423,7 +1423,7 @@ pub fn draw_stats(
                             Pos2::new(tx, r.top() + 21.0),
                             Align2::LEFT_CENTER,
                             format!("{}{} · {}", e.d.display_name(), size_tag, mode_tag),
-                            FontId::new(14.0, crate::md3::wf(600)),
+                            FontId::new(14.0, crate::ui::md3::wf(600)),
                             pal.on_bg,
                         );
                         let mut sub = date_label(e.t);
@@ -1437,7 +1437,7 @@ pub fn draw_stats(
                             Pos2::new(tx, r.top() + 43.0),
                             Align2::LEFT_CENTER,
                             sub,
-                            FontId::new(12.0, crate::md3::wf(400)),
+                            FontId::new(12.0, crate::ui::md3::wf(400)),
                             pal.on_variant,
                         );
                         // 回放按钮在最右 36×36，时间在其左侧（gap 12px）
@@ -1473,7 +1473,7 @@ pub fn draw_stats(
                             Pos2::new(time_right - tw, r.center().y),
                             Align2::LEFT_CENTER,
                             fmt_ms(e.ms),
-                            FontId::new(14.0, crate::md3::wf(700)),
+                            FontId::new(14.0, crate::ui::md3::wf(700)),
                             pal.on_bg,
                         );
                         y += 64.0 + 10.0;
@@ -1483,7 +1483,7 @@ pub fn draw_stats(
                             Pos2::new(left + 4.0, y + 8.0),
                             Align2::LEFT_CENTER,
                             "还没有记录",
-                            FontId::new(13.0, crate::md3::wf(400)),
+                            FontId::new(13.0, crate::ui::md3::wf(400)),
                             pal.on_variant,
                         );
                         y += 24.0;
@@ -1500,7 +1500,7 @@ pub fn draw_stats(
                             br.center(),
                             Align2::CENTER_CENTER,
                             "清空历史",
-                            FontId::new(13.0, crate::md3::wf(600)),
+                            FontId::new(13.0, crate::ui::md3::wf(600)),
                             pal.primary,
                         );
                         if resp.clicked() {
@@ -1549,7 +1549,7 @@ pub fn draw_theme(
     state: &mut ThemeState,
 ) -> ThemeResult {
     let mut out = ThemeResult::default();
-    let res = crate::ui_pages::draw_sub_shell(
+    let res = crate::ui::ui_pages::draw_sub_shell(
         ctx,
         pal,
         "主题",
@@ -1595,7 +1595,7 @@ pub fn draw_theme(
                                 cell.center(),
                                 Align2::CENTER_CENTER,
                                 n,
-                                FontId::new(16.0, crate::md3::wf(700)),
+                                FontId::new(16.0, crate::ui::md3::wf(700)),
                                 pal.numbers[num.min(8)],
                             );
                         }
@@ -1612,7 +1612,7 @@ pub fn draw_theme(
                     Pos2::new(left + 4.0, *y + 9.5),
                     Align2::LEFT_CENTER,
                     text,
-                    FontId::new(13.0, crate::md3::wf(600)),
+                    FontId::new(13.0, crate::ui::md3::wf(600)),
                     pal.on_variant,
                 );
                 *y += 19.0 + 8.0 + 10.0;
@@ -1624,7 +1624,7 @@ pub fn draw_theme(
                 let sr = Rect::from_min_size(Pos2::new(left, y), Vec2::new(content_w, 42.0));
                 let opts = [AppearanceMode::Auto, AppearanceMode::Light, AppearanceMode::Dark];
                 let act = opts.iter().position(|m| *m == state.appearance).unwrap_or(0);
-                if let Some(i) = crate::ui_pages::outline_seg(ui, p, pal, sr, &["跟随系统", "浅色", "深色"], act, false, "appear") {
+                if let Some(i) = crate::ui::ui_pages::outline_seg(ui, p, pal, sr, &["跟随系统", "浅色", "深色"], act, false, "appear") {
                     state.appearance = opts[i];
                     out.changed = true;
                 }
@@ -1639,7 +1639,7 @@ pub fn draw_theme(
                 let gap = 10.0;
                 let cw = (content_w - gap * (cols as f32 - 1.0)) / cols as f32;
                 let ch = 97.0; // 12+44+8+19+10 + 2×2 边框
-                for (i, &(id, name, hex)) in crate::theme::THEME_PRESETS.iter().enumerate() {
+                for (i, &(id, name, hex)) in crate::ui::theme::THEME_PRESETS.iter().enumerate() {
                     let col = i % cols;
                     let row = i / cols;
                     let cr = Rect::from_min_size(
@@ -1670,7 +1670,7 @@ pub fn draw_theme(
                     // `.th-sw{44×44 圆; linear-gradient(135deg, sw1 50%, sw2 50%)}`：
                     // 以左上—右下为渐变方向、50% 处硬切 → 一条反对角线把圆分成两个半圆
                     let sw_c = Pos2::new(cr.center().x, cr.top() + 2.0 + 12.0 + 22.0);
-                    let (sw1, sw2) = crate::theme::swatch_colors(hex, pal.dark);
+                    let (sw1, sw2) = crate::ui::theme::swatch_colors(hex, pal.dark);
                     let rr = 22.0;
                     let half = |from_deg: f32, col: Color32| {
                         let pts: Vec<Pos2> = (0..=24)
@@ -1689,7 +1689,7 @@ pub fn draw_theme(
                         Pos2::new(cr.center().x, cr.bottom() - 2.0 - 10.0 - 9.5),
                         Align2::CENTER_CENTER,
                         name,
-                        FontId::new(13.0, crate::md3::wf(400)),
+                        FontId::new(13.0, crate::ui::md3::wf(400)),
                         pal.on_bg,
                     );
                     if resp.clicked() {
@@ -1698,7 +1698,7 @@ pub fn draw_theme(
                         out.changed = true;
                     }
                 }
-                let rows = (crate::theme::THEME_PRESETS.len() + cols - 1) / cols;
+                let rows = (crate::ui::theme::THEME_PRESETS.len() + cols - 1) / cols;
                 y += rows as f32 * ch + (rows as f32 - 1.0).max(0.0) * gap;
             }
 
@@ -1713,8 +1713,8 @@ pub fn draw_theme(
                 let cur_hex = state
                     .custom_hex
                     .clone()
-                    .unwrap_or_else(|| crate::theme::active_hex(state).to_string());
-                let rgb = crate::theme::parse_hex(&cur_hex).unwrap_or([103, 80, 164]);
+                    .unwrap_or_else(|| crate::ui::theme::active_hex(state).to_string());
+                let rgb = crate::ui::theme::parse_hex(&cur_hex).unwrap_or([103, 80, 164]);
                 p.rect_filled(
                     sw_rect,
                     Rounding::same(12.0),
@@ -1743,7 +1743,7 @@ pub fn draw_theme(
                     rand_r.center(),
                     Align2::CENTER_CENTER,
                     "随机一个",
-                    FontId::new(13.0, crate::md3::wf(600)),
+                    FontId::new(13.0, crate::ui::md3::wf(600)),
                     pal.primary,
                 );
                 if resp.clicked() {
@@ -1766,7 +1766,7 @@ pub fn draw_theme(
                     Pos2::new(rand_r.right() + 12.0, y + 22.0),
                     Align2::LEFT_CENTER,
                     hint,
-                    FontId::new(12.0, crate::md3::wf(400)),
+                    FontId::new(12.0, crate::ui::md3::wf(400)),
                     pal.on_variant,
                 );
             }
@@ -1785,7 +1785,7 @@ pub fn draw_theme(
                     Pos2::new(tr.left() + 16.0, tr.center().y),
                     Align2::LEFT_CENTER,
                     "纯黑背景（OLED 更省电）",
-                    FontId::new(14.0, crate::md3::wf(600)),
+                    FontId::new(14.0, crate::ui::md3::wf(600)),
                     pal.on_bg,
                 );
                 let sw = Rect::from_min_size(
@@ -1809,7 +1809,7 @@ pub fn draw_theme(
                 ];
                 let active_idx = opts.iter().position(|(k, _)| *k == state.nums).unwrap_or(0);
                 let sr = Rect::from_min_size(Pos2::new(left, y), Vec2::new(content_w, 42.0));
-                if let Some(hit) = crate::ui_pages::outline_seg(
+                if let Some(hit) = crate::ui::ui_pages::outline_seg(
                     ui,
                     p,
                     pal,
@@ -1842,7 +1842,7 @@ pub fn draw_theme(
                     br.center(),
                     Align2::CENTER_CENTER,
                     "恢复默认主题",
-                    FontId::new(13.0, crate::md3::wf(600)),
+                    FontId::new(13.0, crate::ui::md3::wf(600)),
                     pal.primary,
                 );
                 if resp.clicked() {
@@ -1882,7 +1882,7 @@ pub fn draw_replay(
 ) -> ReplayResult {
     let screen = ctx.screen_rect();
     let mut out = ReplayResult::default();
-    let painter = crate::ui_pages::ordered_painter(ctx, "rp_layer");
+    let painter = crate::ui::ui_pages::ordered_painter(ctx, "rp_layer");
     painter.rect_filled(screen, Rounding::ZERO, pal.bg);
 
     let mut ui = layer_ui(ctx, "rp_ui", screen);
@@ -1922,7 +1922,7 @@ pub fn draw_replay(
         let widths = [base, base * timer_flex, base];
         let flag_count = replay.flag_count();
         let rem = replay.mine_total.saturating_sub(flag_count);
-        let items: [(Option<&crate::svg::LazyIcon>, Color32, String, &str); 3] = [
+        let items: [(Option<&crate::ui::svg::LazyIcon>, Color32, String, &str); 3] = [
             (
                 Some(&icons::MINE_SMALL),
                 pal.boom,
@@ -1962,7 +1962,7 @@ pub fn draw_replay(
             if let Some(ic) = icon {
                 let icon_center = Pos2::new(rx + 6.5, ry);
                 if std::ptr::eq(ic, &icons::MINE_SMALL) {
-                    crate::renderer::draw_mine_icon(&painter, icon_center, 13.0, icon_color);
+                    crate::ui::renderer::draw_mine_icon(&painter, icon_center, 13.0, icon_color);
                 } else {
                     ic.draw(&painter, icon_center, 13.0, icon_color);
                 }
@@ -1971,14 +1971,14 @@ pub fn draw_replay(
                 Pos2::new(rx + iw + tw * 0.5, ry),
                 Align2::CENTER_CENTER,
                 value,
-                FontId::new(vs, crate::md3::wf(800)),
+                FontId::new(vs, crate::ui::md3::wf(800)),
                 pal.on_bg,
             );
             painter.text_w(
                 Pos2::new(r.center().x, r.bottom() - 9.0),
                 Align2::CENTER_CENTER,
                 label,
-                FontId::new(10.0, crate::md3::wf(400)),
+                FontId::new(10.0, crate::ui::md3::wf(400)),
                 pal.on_variant,
             );
             x += w + gap;
@@ -2020,7 +2020,7 @@ pub fn draw_replay(
     if board_resp.double_clicked() {
         out.reset_view = true;
     }
-    let (_, repaint) = crate::renderer::render_replay_board(
+    let (_, repaint) = crate::ui::renderer::render_replay_board(
         &mut ui,
         board_area,
         replay,
@@ -2056,7 +2056,7 @@ pub fn draw_replay(
                 .get(cur_step)
                 .map_or("操作", |s| s.as_str())
         ),
-        FontId::new(13.0, crate::md3::wf(600)),
+        FontId::new(13.0, crate::ui::md3::wf(600)),
         pal.on_variant,
     );
 
@@ -2139,7 +2139,7 @@ pub fn draw_replay(
             Pos2::new(sx + 18.0 + 6.0, play.center().y),
             Align2::LEFT_CENTER,
             label,
-            FontId::new(13.0, crate::md3::wf(600)),
+            FontId::new(13.0, crate::ui::md3::wf(600)),
             pal.on_primary,
         );
         if r2.clicked() {
@@ -2169,7 +2169,7 @@ pub fn draw_replay(
             sp.center(),
             Align2::CENTER_CENTER,
             format!("{}×", replay.speed),
-            FontId::new(13.0, crate::md3::wf(700)),
+            FontId::new(13.0, crate::ui::md3::wf(700)),
             pal.primary,
         );
         if r4.clicked() {
@@ -2237,11 +2237,11 @@ fn draw_color_picker_modal(
         cancel = true;
     }
 
-    let p = crate::ui_pages::ordered_painter(ctx, "cp_panel");
+    let p = crate::ui::ui_pages::ordered_painter(ctx, "cp_panel");
     p.rect_filled(pr, Rounding::same(24.0), pal.surface1);
     p.rect_stroke(pr, Rounding::same(24.0), Stroke::new(1.0_f32, pal.border));
 
-    let ui = crate::ui_pages::layer_ui_over(ctx, "cp_ui", pr);
+    let ui = crate::ui::ui_pages::layer_ui_over(ctx, "cp_ui", pr);
     let left = pr.left() + 18.0;
     let inner_w = pr.width() - 36.0;
     let mut y = pr.top() + 18.0;
@@ -2253,14 +2253,14 @@ fn draw_color_picker_modal(
         Pos2::new(left, y + 12.0),
         Align2::LEFT_CENTER,
         "选择主色",
-        FontId::new(16.0, crate::md3::wf(700)),
+        FontId::new(16.0, crate::ui::md3::wf(700)),
         pal.on_bg,
     );
     p.text_w(
         Pos2::new(pr.right() - 18.0, y + 12.0),
         Align2::RIGHT_CENTER,
         hex_str.as_str(),
-        FontId::new(13.0, crate::md3::wf(700)),
+        FontId::new(13.0, crate::ui::md3::wf(700)),
         pal.primary,
     );
     y += 32.0;
@@ -2282,14 +2282,14 @@ fn draw_color_picker_modal(
             Pos2::new(left, y + 9.0),
             Align2::LEFT_CENTER,
             label,
-            FontId::new(12.0, crate::md3::wf(600)),
+            FontId::new(12.0, crate::ui::md3::wf(600)),
             pal.on_variant,
         );
         p.text_w(
             Pos2::new(pr.right() - 18.0, y + 9.0),
             Align2::RIGHT_CENTER,
             format!("{:.0}", val),
-            FontId::new(12.0, crate::md3::wf(600)),
+            FontId::new(12.0, crate::ui::md3::wf(600)),
             pal.on_bg,
         );
         let track = Rect::from_min_size(Pos2::new(left, y + 22.0), Vec2::new(inner_w, 10.0));
@@ -2345,9 +2345,9 @@ fn draw_color_picker_modal(
     let cr = ui.interact(cancel_r, ui.id().with("cp_cancel"), Sense::click());
     let okr = ui.interact(ok_r, ui.id().with("cp_ok"), Sense::click());
     p.rect_stroke(cancel_r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
-    p.text_w(cancel_r.center(), Align2::CENTER_CENTER, "取消", FontId::new(14.0, crate::md3::wf(600)), pal.primary);
+    p.text_w(cancel_r.center(), Align2::CENTER_CENTER, "取消", FontId::new(14.0, crate::ui::md3::wf(600)), pal.primary);
     p.rect_filled(ok_r, Rounding::same(999.0), pal.primary);
-    p.text_w(ok_r.center(), Align2::CENTER_CENTER, "确定", FontId::new(14.0, crate::md3::wf(700)), pal.on_primary);
+    p.text_w(ok_r.center(), Align2::CENTER_CENTER, "确定", FontId::new(14.0, crate::ui::md3::wf(700)), pal.on_primary);
     if cr.clicked() { cancel = true; }
     if okr.clicked() { confirm = true; }
 

@@ -1,6 +1,7 @@
 //! 版面回归测试：无头运行 egui，检查绘制顺序与图标网格。
 use egui::epaint::{ClippedShape, Shape};
-use minesweeper_apk::{models::Difficulty, svg, theme, ui_pages};
+use minesweeper_apk::core::models::Difficulty;
+use minesweeper_apk::ui::{svg, theme, ui_pages};
 
 fn run<F: FnMut(&egui::Context)>(w: f32, h: f32, mut f: F) -> Vec<ClippedShape> {
     let ctx = egui::Context::default();
@@ -70,9 +71,9 @@ fn every_icon_mesh_indices_are_valid_and_complete() {
 #[test]
 fn sub_page_content_is_scrollable() {
     let pal = theme::build_palette(&Default::default(), true);
-    let meta = minesweeper_apk::models::MetaData::default();
+    let meta = minesweeper_apk::core::models::MetaData::default();
     let shapes = run(320.0, 640.0, |ctx| {
-        minesweeper_apk::ui_settings::draw_achievements(ctx, &pal, &meta);
+        minesweeper_apk::ui::ui_settings::draw_achievements(ctx, &pal, &meta);
     });
     assert!(shapes.len() > 20);
 }
@@ -83,7 +84,8 @@ fn sizes() -> [(f32, f32); 4] {
 
 #[test]
 fn all_pages_render_without_panic_at_many_sizes() {
-    use minesweeper_apk::{models::*, replay::ReplayPlayer, ui_settings as us};
+    use minesweeper_apk::core::{models::*, replay::ReplayPlayer};
+    use minesweeper_apk::ui::ui_settings as us;
     for dark in [true, false] {
         let pal = theme::build_palette(&Default::default(), dark);
         for (w, h) in sizes() {
@@ -114,7 +116,8 @@ fn all_pages_render_without_panic_at_many_sizes() {
 
 #[test]
 fn settings_custom_density_hint_and_noguess_render_cleanly() {
-    use minesweeper_apk::{models::*, ui_settings as us};
+    use minesweeper_apk::core::models::*;
+    use minesweeper_apk::ui::ui_settings as us;
     let pal = theme::build_palette(&Default::default(), false);
     let mut settings = Settings::default();
     settings.difficulty = Difficulty::Custom;

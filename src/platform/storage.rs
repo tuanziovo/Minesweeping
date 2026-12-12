@@ -7,7 +7,7 @@
 //!   避免一次写坏就丢掉全部统计/成就；
 //! - **保存前轮换备份**：每次成功写入前，把旧主文件挪到 `.bak`。
 
-use crate::models::{MetaData, Settings, ThemeState};
+use crate::core::models::{MetaData, Settings, ThemeState};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -152,14 +152,14 @@ pub fn export_theme(state: &ThemeState) -> String {
     }
     let _ = NumsWire { kind: "" };
     let nums = match state.nums {
-        crate::models::NumberPaletteKind::Classic => "classic",
-        crate::models::NumberPaletteKind::Colorblind => "cb",
-        crate::models::NumberPaletteKind::HighContrast => "hc",
+        crate::core::models::NumberPaletteKind::Classic => "classic",
+        crate::core::models::NumberPaletteKind::Colorblind => "cb",
+        crate::core::models::NumberPaletteKind::HighContrast => "hc",
     };
     let appearance = match state.appearance {
-        crate::models::AppearanceMode::Auto => "auto",
-        crate::models::AppearanceMode::Light => "light",
-        crate::models::AppearanceMode::Dark => "dark",
+        crate::core::models::AppearanceMode::Auto => "auto",
+        crate::core::models::AppearanceMode::Light => "light",
+        crate::core::models::AppearanceMode::Dark => "dark",
     };
     format!(
         r#"{{"v":1,"app":"minesweeper","preset":{},"custom":{},"amoled":{},"nums":"{}","appearance":"{}"}}"#,
@@ -195,14 +195,14 @@ pub fn import_theme(json: &str) -> Result<ThemeState, String> {
     let mut s = ThemeState::default();
     // 网页版：typeof preset !== "string" → "default"
     if let Some(p) = w.preset {
-        if crate::theme::THEME_PRESETS.iter().any(|(id, _, _)| *id == p) {
+        if crate::ui::theme::THEME_PRESETS.iter().any(|(id, _, _)| *id == p) {
             s.preset = p;
         }
     }
     // 网页版：/^#[0-9a-fA-F]{6}$/ 之外一律置 null
     if let Some(c) = w.custom {
         match c {
-            Some(h) if crate::theme::parse_hex(&h).is_some() => s.custom_hex = Some(h),
+            Some(h) if crate::ui::theme::parse_hex(&h).is_some() => s.custom_hex = Some(h),
             _ => s.custom_hex = None,
         }
     }
@@ -211,17 +211,17 @@ pub fn import_theme(json: &str) -> Result<ThemeState, String> {
     }
     if let Some(n) = w.nums {
         s.nums = match n.as_str() {
-            "cb" => crate::models::NumberPaletteKind::Colorblind,
-            "hc" => crate::models::NumberPaletteKind::HighContrast,
-            "classic" => crate::models::NumberPaletteKind::Classic,
+            "cb" => crate::core::models::NumberPaletteKind::Colorblind,
+            "hc" => crate::core::models::NumberPaletteKind::HighContrast,
+            "classic" => crate::core::models::NumberPaletteKind::Classic,
             _ => s.nums,
         };
     }
     if let Some(a) = w.appearance {
         s.appearance = match a.as_str() {
-            "light" => crate::models::AppearanceMode::Light,
-            "dark" => crate::models::AppearanceMode::Dark,
-            "auto" => crate::models::AppearanceMode::Auto,
+            "light" => crate::core::models::AppearanceMode::Light,
+            "dark" => crate::core::models::AppearanceMode::Dark,
+            "auto" => crate::core::models::AppearanceMode::Auto,
             _ => s.appearance,
         };
     }

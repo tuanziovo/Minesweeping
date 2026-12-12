@@ -19,7 +19,7 @@
 //! | `.hs-row` | `history_row()` —— 圆角 18px 历史记录行 |
 //! | `.st-card` | `stat_card()` —— 圆角 20px 统计卡 |
 
-use crate::theme::Palette;
+use crate::ui::theme::Palette;
 use egui::{
     Color32, FontId, FontFamily, Layout, Pos2, Rect, Response, RichText, Rounding, Sense,
     Stroke, Ui, Vec2,
@@ -226,7 +226,7 @@ fn draw_outline_button(
     let bg = if active {
         pal.secondary_container
     } else if resp.hovered() {
-        crate::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08)
+        crate::ui::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08)
     } else {
         Color32::TRANSPARENT
     };
@@ -243,7 +243,7 @@ fn draw_outline_button(
         rect.center(),
         ALIGN2_CENTER,
         label,
-        FontId::new(font_size::BUTTON, crate::md3::wf(600)),
+        FontId::new(font_size::BUTTON, crate::ui::md3::wf(600)),
         fg,
     );
 }
@@ -272,7 +272,7 @@ fn draw_filled_button(
         rect.center(),
         ALIGN2_CENTER,
         label,
-        FontId::new(font_size::BUTTON, crate::md3::wf(600)),
+        FontId::new(font_size::BUTTON, crate::ui::md3::wf(600)),
         fg,
     );
 }
@@ -287,7 +287,7 @@ const ALIGN2_CENTER: egui::Align2 = egui::Align2::CENTER_CENTER;
 /// 36×36 图标按钮 —— 对应网页版 `.btn.icon-btn`。
 pub fn icon_button(
     ui: &mut Ui,
-    icon: &crate::svg::LazyIcon,
+    icon: &crate::ui::svg::LazyIcon,
     pal: &Palette,
     enabled: bool,
 ) -> Response {
@@ -295,7 +295,7 @@ pub fn icon_button(
     if enabled {
         let painter = ui.painter();
         let bg = if resp.hovered() {
-            crate::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08)
+            crate::ui::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08)
         } else {
             Color32::TRANSPARENT
         };
@@ -307,7 +307,7 @@ pub fn icon_button(
         ui.painter().rect_stroke(
             rect,
             Rounding::same(999.0),
-            Stroke::new(1.0_f32, crate::theme::mix_opaque(pal.outline, pal.bg, 0.38)),
+            Stroke::new(1.0_f32, crate::ui::theme::mix_opaque(pal.outline, pal.bg, 0.38)),
         );
     }
     resp
@@ -321,7 +321,7 @@ pub fn close_button(ui: &mut Ui, pal: &Palette) -> Response {
         painter.rect_filled(
             rect,
             Rounding::same(999.0),
-            crate::theme::mix_opaque(pal.on_bg, Color32::TRANSPARENT, 0.08),
+            crate::ui::theme::mix_opaque(pal.on_bg, Color32::TRANSPARENT, 0.08),
         );
     }
     draw_x(painter, rect.center(), 5.5, 1.8, pal.on_variant);
@@ -339,7 +339,7 @@ pub fn draw_x(painter: &egui::Painter, c: Pos2, half: f32, width: f32, color: Co
 /// 圆形图标按钮（主页导航用）—— 对应网页版 `.home-nav button i`。
 pub fn nav_icon_button(
     ui: &mut Ui,
-    icon: &crate::svg::LazyIcon,
+    icon: &crate::ui::svg::LazyIcon,
     label: &str,
     pal: &Palette,
 ) -> Response {
@@ -356,7 +356,7 @@ pub fn nav_icon_button(
         Pos2::new(rect.center().x, rect.bottom() - 8.0),
         ALIGN2_CENTER,
         label,
-        FontId::new(12.0, crate::md3::wf(600)),
+        FontId::new(12.0, crate::ui::md3::wf(600)),
         pal.on_variant,
     );
     resp
@@ -373,7 +373,7 @@ pub fn nav_icon_button(
 /// `.stat-value` → 16px/800，`.stat-label` → 10px
 pub fn stat_item(
     ui: &mut Ui,
-    icon: Option<&crate::svg::LazyIcon>,
+    icon: Option<&crate::ui::svg::LazyIcon>,
     icon_color: Color32,
     value: &str,
     label: &str,
@@ -407,7 +407,7 @@ pub fn stat_item(
         Pos2::new(row_x + icon_w + text_width * 0.5, row_y),
         ALIGN2_CENTER,
         value,
-        FontId::new(value_size, crate::md3::wf(800)),
+        FontId::new(value_size, crate::ui::md3::wf(800)),
         pal.on_bg,
     );
 
@@ -416,7 +416,7 @@ pub fn stat_item(
         Pos2::new(rect.center().x, rect.bottom() - 9.0),
         ALIGN2_CENTER,
         label,
-        FontId::new(font_size::STAT_LABEL, crate::md3::wf(400)),
+        FontId::new(font_size::STAT_LABEL, crate::ui::md3::wf(400)),
         pal.on_variant,
     );
 
@@ -450,7 +450,7 @@ pub fn setting_option(
         painter.rect_filled(
             rect,
             Rounding::ZERO,
-            crate::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.07),
+            crate::ui::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.07),
         );
     }
 
@@ -460,7 +460,7 @@ pub fn setting_option(
         pal.on_bg
     };
     let sub_fg = if selected {
-        crate::theme::mix_opaque(pal.on_secondary_container, Color32::TRANSPARENT, 0.72)
+        crate::ui::theme::mix_opaque(pal.on_secondary_container, Color32::TRANSPARENT, 0.72)
     } else {
         pal.on_variant
     };
@@ -469,7 +469,7 @@ pub fn setting_option(
         Pos2::new(rect.left() + 12.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         title,
-        FontId::new(font_size::OPTION, crate::md3::wf(700)),
+        FontId::new(font_size::OPTION, crate::ui::md3::wf(700)),
         fg,
     );
     // 副标题右对齐
@@ -478,7 +478,7 @@ pub fn setting_option(
         Pos2::new(rect.right() - 12.0 - w * 0.5, rect.center().y),
         ALIGN2_CENTER,
         subtitle,
-        FontId::new(font_size::OPTION_SMALL, crate::md3::wf(500)),
+        FontId::new(font_size::OPTION_SMALL, crate::ui::md3::wf(500)),
         sub_fg,
     );
 
@@ -510,7 +510,7 @@ pub fn segmented(
                 painter.rect_filled(
                     rect,
                     Rounding::same(999.0),
-                    crate::theme::mix_opaque(pal.secondary_container, Color32::TRANSPARENT, 0.45),
+                    crate::ui::theme::mix_opaque(pal.secondary_container, Color32::TRANSPARENT, 0.45),
                 );
             }
             let fg = if *selected {
@@ -522,7 +522,7 @@ pub fn segmented(
                 rect.center(),
                 ALIGN2_CENTER,
                 *label,
-                FontId::new(14.0, crate::md3::wf(600)),
+                FontId::new(14.0, crate::ui::md3::wf(600)),
                 fg,
             );
             out.push(resp);
@@ -572,7 +572,7 @@ pub fn toggle_row(ui: &mut Ui, label: &str, on: &mut bool, pal: &Palette) {
             Pos2::new(rect.left(), rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
-            FontId::new(font_size::TOGGLE, crate::md3::wf(600)),
+            FontId::new(font_size::TOGGLE, crate::ui::md3::wf(600)),
             pal.on_bg,
         );
         let resp = toggle_switch(ui, *on, pal);
@@ -593,7 +593,7 @@ pub fn toggle_row(ui: &mut Ui, label: &str, on: &mut bool, pal: &Palette) {
 /// `.mc-icon` → 40×40, border-radius:12px, background:var(--sc), color:var(--onsc)
 pub fn mode_card(
     ui: &mut Ui,
-    icon: &crate::svg::LazyIcon,
+    icon: &crate::ui::svg::LazyIcon,
     title: &str,
     pal: &Palette,
 ) -> Response {
@@ -622,7 +622,7 @@ pub fn mode_card(
         Pos2::new(icon_box.right() + 12.0, rect.center().y - 8.0),
         egui::Align2::LEFT_CENTER,
         title,
-        FontId::new(font_size::CARD_TITLE, crate::md3::wf(600)),
+        FontId::new(font_size::CARD_TITLE, crate::ui::md3::wf(600)),
         pal.on_bg,
     );
 
@@ -636,7 +636,7 @@ pub fn mode_card(
 /// `.ach-ic` → 44×44, border-radius:14px
 pub fn achievement_row(
     ui: &mut Ui,
-    icon: &crate::svg::LazyIcon,
+    icon: &crate::ui::svg::LazyIcon,
     title: &str,
     desc: &str,
     unlocked: bool,
@@ -650,7 +650,7 @@ pub fn achievement_row(
     let painter = ui.painter();
 
     // 未解锁整体 opacity:.6 —— 背景和文字、图标都向页面底色混合
-    let dim = |c: Color32| if unlocked { c } else { crate::theme::mix_opaque(c, pal.bg, 0.6) };
+    let dim = |c: Color32| if unlocked { c } else { crate::ui::theme::mix_opaque(c, pal.bg, 0.6) };
     painter.rect_filled(rect, Rounding::same(20.0), dim(pal.surface3));
 
     let icon_box = Rect::from_min_size(
@@ -671,14 +671,14 @@ pub fn achievement_row(
         Pos2::new(tx, rect.top() + ty),
         egui::Align2::LEFT_CENTER,
         title,
-        FontId::new(font_size::ACH_TITLE, crate::md3::wf(600)),
+        FontId::new(font_size::ACH_TITLE, crate::ui::md3::wf(600)),
         dim(pal.on_bg),
     );
     painter.text_w(
         Pos2::new(tx, rect.top() + dy),
         egui::Align2::LEFT_CENTER,
         desc,
-        FontId::new(font_size::ACH_DESC, crate::md3::wf(400)),
+        FontId::new(font_size::ACH_DESC, crate::ui::md3::wf(400)),
         dim(pal.on_variant),
     );
 
@@ -695,7 +695,7 @@ pub fn achievement_row(
             Pos2::new(tx, rect.top() + 74.5),
             egui::Align2::LEFT_CENTER,
             format!("{}/{}", cur.min(total), total),
-            FontId::new(11.0, crate::md3::wf(400)),
+            FontId::new(11.0, crate::ui::md3::wf(400)),
             dim(pal.on_variant),
         );
     }
@@ -728,7 +728,7 @@ pub fn campaign_level(
     painter.rect_filled(
         rect,
         Rounding::same(16.0),
-        crate::theme::mix_opaque(bg, pal.bg, alpha),
+        crate::ui::theme::mix_opaque(bg, pal.bg, alpha),
     );
     if current {
         painter.rect_stroke(rect, Rounding::same(16.0), Stroke::new(1.0_f32, pal.primary));
@@ -738,14 +738,14 @@ pub fn campaign_level(
         Pos2::new(rect.center().x, rect.top() + 22.0),
         ALIGN2_CENTER,
         (index + 1).to_string(),
-        FontId::new(font_size::LEVEL, crate::md3::wf(700)),
+        FontId::new(font_size::LEVEL, crate::ui::md3::wf(700)),
         pal.on_bg,
     );
     painter.text_w(
         Pos2::new(rect.center().x, rect.bottom() - 14.0),
         ALIGN2_CENTER,
         size_text,
-        FontId::new(font_size::LEVEL_SMALL, crate::md3::wf(500)),
+        FontId::new(font_size::LEVEL_SMALL, crate::ui::md3::wf(500)),
         pal.on_variant,
     );
 
@@ -783,7 +783,7 @@ pub fn history_row(
         badge_box.center(),
         ALIGN2_CENTER,
         badge,
-        FontId::new(13.0, crate::md3::wf(700)),
+        FontId::new(13.0, crate::ui::md3::wf(700)),
         bfg,
     );
 
@@ -793,14 +793,14 @@ pub fn history_row(
         Pos2::new(tx, rect.top() + 20.0),
         egui::Align2::LEFT_CENTER,
         title,
-        FontId::new(font_size::HISTORY, crate::md3::wf(600)),
+        FontId::new(font_size::HISTORY, crate::ui::md3::wf(600)),
         pal.on_bg,
     );
     painter.text_w(
         Pos2::new(tx, rect.top() + 38.0),
         egui::Align2::LEFT_CENTER,
         subtitle,
-        FontId::new(12.0, crate::md3::wf(400)),
+        FontId::new(12.0, crate::ui::md3::wf(400)),
         pal.on_variant,
     );
 
@@ -810,7 +810,7 @@ pub fn history_row(
         Pos2::new(rect.right() - 14.0 - tw * 0.5, rect.center().y),
         ALIGN2_CENTER,
         time,
-        FontId::new(font_size::HISTORY_TIME, crate::md3::wf(700)),
+        FontId::new(font_size::HISTORY_TIME, crate::ui::md3::wf(700)),
         pal.on_bg,
     );
 }
@@ -825,7 +825,7 @@ pub fn stat_card(ui: &mut Ui, title: &str, pal: &Palette) -> Response {
         Pos2::new(rect.left() + 16.0, rect.top() + 16.0),
         egui::Align2::LEFT_CENTER,
         title,
-        FontId::new(font_size::CARD_H4, crate::md3::wf(700)),
+        FontId::new(font_size::CARD_H4, crate::ui::md3::wf(700)),
         pal.on_bg,
     );
     resp
@@ -888,7 +888,7 @@ pub fn theme_card(
         Pos2::new(rect.center().x, rect.bottom() - 16.0),
         ALIGN2_CENTER,
         name,
-        FontId::new(font_size::THEME_CARD, crate::md3::wf(400)),
+        FontId::new(font_size::THEME_CARD, crate::ui::md3::wf(400)),
         pal.on_bg,
     );
 
@@ -919,7 +919,7 @@ pub fn modal_panel(ui: &mut Ui, width: f32, pal: &Palette) -> egui::Response {
 /// 规格：`72×72; border-radius:24px; background:var(--s3)`，胜利时 `var(--tc)`
 pub fn modal_icon_circle(
     ui: &mut Ui,
-    icon: &crate::svg::LazyIcon,
+    icon: &crate::ui::svg::LazyIcon,
     win: bool,
     pal: &Palette,
 ) {
@@ -944,14 +944,14 @@ pub fn modal_stat_card(ui: &mut Ui, label: &str, value: &str, pal: &Palette) {
         Pos2::new(rect.center().x, rect.top() + 13.0),
         ALIGN2_CENTER,
         label,
-        FontId::new(font_size::STAT_LABEL_IN_MODAL, crate::md3::wf(600)),
+        FontId::new(font_size::STAT_LABEL_IN_MODAL, crate::ui::md3::wf(600)),
         pal.on_variant,
     );
     painter.text_w(
         Pos2::new(rect.center().x, rect.bottom() - 14.0),
         ALIGN2_CENTER,
         value,
-        FontId::new(font_size::STAT_VALUE_IN_MODAL, crate::md3::wf(800)),
+        FontId::new(font_size::STAT_VALUE_IN_MODAL, crate::ui::md3::wf(800)),
         pal.on_bg,
     );
 }
@@ -1007,7 +1007,7 @@ pub fn seg_box(
             painter.rect_filled(
                 r.shrink(3.0),
                 Rounding::same(999.0),
-                crate::theme::mix_opaque(pal.secondary_container, Color32::TRANSPARENT, 0.45),
+                crate::ui::theme::mix_opaque(pal.secondary_container, Color32::TRANSPARENT, 0.45),
             );
         }
         if dividers && i > 0 {
@@ -1026,7 +1026,7 @@ pub fn seg_box(
             r.center(),
             ALIGN2_CENTER,
             *label,
-            FontId::new(font_size, crate::md3::wf(600)),
+            FontId::new(font_size, crate::ui::md3::wf(600)),
             fg,
         );
         if resp.clicked() {
@@ -1043,7 +1043,7 @@ pub fn seg_box(
 /// 图标容器 `i`：`width:56px; height:26px; border-radius:13px`，默认透明。
 pub fn nav_button(
     ui: &mut Ui,
-    icon: &crate::svg::LazyIcon,
+    icon: &crate::ui::svg::LazyIcon,
     label: &str,
     width: f32,
     pal: &Palette,
@@ -1065,7 +1065,7 @@ pub fn nav_button(
         Pos2::new(rect.center().x, rect.top() + 2.0 + 26.0 + 2.0 + 8.5),
         ALIGN2_CENTER,
         label,
-        FontId::new(12.0, crate::md3::wf(600)),
+        FontId::new(12.0, crate::ui::md3::wf(600)),
         pal.on_variant,
     );
     resp
@@ -1095,7 +1095,7 @@ pub fn range_row(
         Pos2::new(rect.left() + 10.0, rect.top() + 10.0 + 8.0),
         egui::Align2::LEFT_CENTER,
         label,
-        FontId::new(13.0, crate::md3::wf(700)),
+        FontId::new(13.0, crate::ui::md3::wf(700)),
         pal.on_bg,
     );
     let pill_w = painter
@@ -1114,13 +1114,13 @@ pub fn range_row(
     painter.rect_filled(
         pill,
         Rounding::same(999.0),
-        crate::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.12),
+        crate::ui::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.12),
     );
     painter.text_w(
         pill.center(),
         ALIGN2_CENTER,
         value_text,
-        FontId::new(12.0, crate::md3::wf(800)),
+        FontId::new(12.0, crate::ui::md3::wf(800)),
         pal.primary,
     );
 
@@ -1210,7 +1210,7 @@ pub fn num_field(
 /// `.stat-label{font-size:10px; margin-top:1px}`
 pub fn stat_item_sized(
     ui: &mut Ui,
-    icon: Option<&crate::svg::LazyIcon>,
+    icon: Option<&crate::ui::svg::LazyIcon>,
     icon_color: Color32,
     value: &str,
     label: &str,
@@ -1241,8 +1241,8 @@ pub fn stat_item_sized(
 
     if let Some(ic) = icon {
         let icon_center = Pos2::new(row_x + icon_size * 0.5, row_cy);
-        if std::ptr::eq(ic, &crate::svg::icons::MINE_SMALL) {
-            crate::renderer::draw_mine_icon(&painter, icon_center, icon_size, icon_color);
+        if std::ptr::eq(ic, &crate::ui::svg::icons::MINE_SMALL) {
+            crate::ui::renderer::draw_mine_icon(&painter, icon_center, icon_size, icon_color);
         } else {
             ic.draw(&painter, icon_center, icon_size, icon_color);
         }
@@ -1251,7 +1251,7 @@ pub fn stat_item_sized(
         Pos2::new(row_x + icon_w + text_w * 0.5, row_cy),
         egui::Align2::CENTER_CENTER,
         value,
-        FontId::new(value_size, crate::md3::wf(800)),
+        FontId::new(value_size, crate::ui::md3::wf(800)),
         pal.on_bg,
     );
     // `.stat-label{margin-top:1px}`
@@ -1262,7 +1262,7 @@ pub fn stat_item_sized(
         ),
         egui::Align2::CENTER_CENTER,
         label,
-        FontId::new(font_size::STAT_LABEL, crate::md3::wf(400)),
+        FontId::new(font_size::STAT_LABEL, crate::ui::md3::wf(400)),
         pal.on_variant,
     );
     resp
@@ -1317,7 +1317,7 @@ pub fn stat_item_timer(
     let row_cy = rect.top() + 4.0 + value_size * 1.1 * 0.5;
 
     if show_icon {
-        crate::svg::stroke_icons::CLOCK.draw(
+        crate::ui::svg::stroke_icons::CLOCK.draw(
             &painter,
             Pos2::new(row_x + icon_size * 0.5, row_cy),
             icon_size,
@@ -1328,7 +1328,7 @@ pub fn stat_item_timer(
         Pos2::new(row_x + icon_w, row_cy),
         egui::Align2::LEFT_CENTER,
         main,
-        FontId::new(value_size, crate::md3::wf(800)),
+        FontId::new(value_size, crate::ui::md3::wf(800)),
         pal.on_bg,
     );
     if !frac.is_empty() {
@@ -1337,8 +1337,8 @@ pub fn stat_item_timer(
             Pos2::new(row_x + icon_w + main_w + 1.0, row_cy + value_size * 0.05),
             egui::Align2::LEFT_CENTER,
             frac,
-            FontId::new(value_size * 0.58, crate::md3::wf(700)),
-            crate::theme::mix_opaque(pal.on_bg, pal.surface2, 0.72),
+            FontId::new(value_size * 0.58, crate::ui::md3::wf(700)),
+            crate::ui::theme::mix_opaque(pal.on_bg, pal.surface2, 0.72),
         );
     }
     painter.text_w(
@@ -1348,7 +1348,7 @@ pub fn stat_item_timer(
         ),
         egui::Align2::CENTER_CENTER,
         label,
-        FontId::new(font_size::STAT_LABEL, crate::md3::wf(400)),
+        FontId::new(font_size::STAT_LABEL, crate::ui::md3::wf(400)),
         pal.on_variant,
     );
     resp
@@ -1361,7 +1361,7 @@ pub fn stat_item_timer(
 /// 禁用：`.icon-btn:disabled{opacity:.38}`（图标与边框都变淡）
 pub fn icon_button_sized(
     ui: &mut Ui,
-    icon: &crate::svg::LazyIcon,
+    icon: &crate::ui::svg::LazyIcon,
     pal: &Palette,
     enabled: bool,
     width: f32,
@@ -1372,15 +1372,15 @@ pub fn icon_button_sized(
         (pal.primary, pal.outline)
     } else {
         (
-            crate::theme::mix_opaque(pal.primary, pal.surface1, 0.38),
-            crate::theme::mix_opaque(pal.outline, pal.surface1, 0.38),
+            crate::ui::theme::mix_opaque(pal.primary, pal.surface1, 0.38),
+            crate::ui::theme::mix_opaque(pal.outline, pal.surface1, 0.38),
         )
     };
     if resp.hovered() && enabled {
         painter.rect_filled(
             rect,
             Rounding::same(999.0),
-            crate::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
+            crate::ui::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
         );
     }
     painter.rect_stroke(rect, Rounding::same(999.0), Stroke::new(1.0_f32, border));
@@ -1391,7 +1391,7 @@ pub fn icon_button_sized(
 /// 描边图标按钮 —— 同 `icon_button_sized`，但图标是描边型。
 pub fn icon_button_stroke_sized(
     ui: &mut Ui,
-    icon: &crate::svg::StrokeIcon,
+    icon: &crate::ui::svg::StrokeIcon,
     pal: &Palette,
     enabled: bool,
     width: f32,
@@ -1402,15 +1402,15 @@ pub fn icon_button_stroke_sized(
         (pal.primary, pal.outline)
     } else {
         (
-            crate::theme::mix_opaque(pal.primary, pal.surface1, 0.38),
-            crate::theme::mix_opaque(pal.outline, pal.surface1, 0.38),
+            crate::ui::theme::mix_opaque(pal.primary, pal.surface1, 0.38),
+            crate::ui::theme::mix_opaque(pal.outline, pal.surface1, 0.38),
         )
     };
     if resp.hovered() && enabled {
         painter.rect_filled(
             rect,
             Rounding::same(999.0),
-            crate::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
+            crate::ui::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
         );
     }
     painter.rect_stroke(rect, Rounding::same(999.0), Stroke::new(1.0_f32, border));

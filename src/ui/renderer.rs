@@ -26,7 +26,7 @@
 //! | 爆炸 | 0.35s | 1 → 1.25 → 0.96 → 1 | – |
 //! | 地雷显现 | 0.12s | – | 0.45 → 1 |
 
-use crate::theme::Palette;
+use crate::ui::theme::Palette;
 use egui::{Color32, Pos2, Rect, Rounding, Stroke, Vec2};
 
 // ============================================================================
@@ -455,9 +455,9 @@ pub fn draw_cell(
         // 数字：不随格子缩放（抵消缩放）
         let num = vis.num.min(8) as usize;
         let color = pal.numbers[num];
-        let font = egui::FontId::new(geo.font_px, crate::md3::wf(800)); // 网页版 `800 ${fontPx}px`
+        let font = egui::FontId::new(geo.font_px, crate::ui::md3::wf(800)); // 网页版 `800 ${fontPx}px`
         let pos = Pos2::new(mid.x, mid.y + 0.05 * geo.font_px);
-        crate::md3::PainterW::text_w(
+        crate::ui::md3::PainterW::text_w(
             painter,
             pos,
             egui::Align2::CENTER_CENTER,
@@ -627,7 +627,7 @@ pub fn draw_board(
 /// 图标绘制辅助。
 pub mod icons_support {
     /// 图标引用包装。
-    pub struct IconRef(pub &'static crate::svg::LazyIcon);
+    pub struct IconRef(pub &'static crate::ui::svg::LazyIcon);
 }
 
 // ============================================================================
@@ -794,8 +794,8 @@ pub fn draw_overlays(
 // 与 UI 层对接的接口
 // ============================================================================
 
-use crate::game::{GameState, WaveAnimKind};
-use crate::replay::ReplayPlayer;
+use crate::core::game::{GameState, WaveAnimKind};
+use crate::core::replay::ReplayPlayer;
 use std::time::Instant;
 
 /// 棋盘的视图状态（缩放、平移、手势）。
@@ -1038,7 +1038,7 @@ pub fn render_game_board(
             if game.revealed[ci] && game.board[ci] > 0 {
                 let mut flag_cnt = 0usize;
                 let mut hint_cells = Vec::new();
-                crate::solver::neighbors(cr, cc, game.rows, game.cols, |nr, nc| {
+                crate::core::solver::neighbors(cr, cc, game.rows, game.cols, |nr, nc| {
                     let ni = nr * game.cols + nc;
                     if game.flagged[ni] {
                         flag_cnt += 1;

@@ -1,14 +1,14 @@
-use crate::solver::calc_3bv;
-use crate::audio::{AudioEngine, SoundEvent};
-use crate::models::{
+use crate::core::solver::calc_3bv;
+use crate::platform::audio::{AudioEngine, SoundEvent};
+use crate::core::models::{
     achievement_progress, BoardConfig, Difficulty, GameMode, HistoryEntry, MetaData, ReplayData,
     ReplayStep, Settings, ACHIEVEMENTS, CAMPAIGN_LEVELS,
 };
-use crate::solver::{
+use crate::core::solver::{
     analyze, daily_seed_legacy, gen_board, neighbors, pick_lowest_prob, spawn_noguess_generator,
     GeneratedBoard, Mulberry32, SOLVER_MAX_SOLUTIONS,
 };
-use crate::storage;
+use crate::platform::storage;
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};

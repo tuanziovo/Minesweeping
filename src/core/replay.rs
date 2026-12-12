@@ -1,4 +1,4 @@
-use crate::models::ReplayData;
+use crate::core::models::ReplayData;
 use std::time::Instant;
 
 pub struct ReplayPlayer {

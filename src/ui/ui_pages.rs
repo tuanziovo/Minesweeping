@@ -18,11 +18,11 @@
 //! 这正是旧版 Rust 版"丑"的主要原因 —— 旧版用 `egui::Window` 画小窗，
 //! 视觉上和网页版完全不是一个东西。
 
-use crate::md3;
-use crate::md3::PainterW;
-use crate::models::{fmt_sec, ActiveOverlay, Difficulty};
-use crate::svg::{icons, stroke_icons};
-use crate::theme::Palette;
+use crate::ui::md3;
+use crate::ui::md3::PainterW;
+use crate::core::models::{fmt_sec, ActiveOverlay, Difficulty};
+use crate::ui::svg::{icons, stroke_icons};
+use crate::ui::theme::Palette;
 use egui::{
     Align2, Color32, FontFamily, FontId, Pos2, Rect, Rounding, Sense, Stroke, Vec2,
 };
@@ -212,10 +212,10 @@ pub fn draw_end_modal(
     d: &EndModalData,
 ) -> EndModalResult {
     let screen = ctx.screen_rect();
-    let enter_t = crate::md3::enter_anim_t(ctx, "modal_enter", 0.24);
-    let enter_ease = crate::md3::ease_out_cubic(enter_t);
-    let icon_t = crate::md3::enter_anim_t(ctx, "modal_icon_pop", 0.36);
-    let icon_scale = crate::md3::spring_pop(icon_t);
+    let enter_t = crate::ui::md3::enter_anim_t(ctx, "modal_enter", 0.24);
+    let enter_ease = crate::ui::md3::ease_out_cubic(enter_t);
+    let icon_t = crate::ui::md3::enter_anim_t(ctx, "modal_icon_pop", 0.36);
+    let icon_scale = crate::ui::md3::spring_pop(icon_t);
     let bd_alpha = (128.0 * (0.45 + 0.55 * enter_ease)) as u8;
     backdrop(ctx, "modal_backdrop", Color32::from_rgba_unmultiplied(0, 0, 0, bd_alpha));
     // `@media (max-width:420px)`: pad=20, title=24px, width=min(94vw, 380px)
@@ -286,7 +286,7 @@ pub fn draw_end_modal(
     if d.win {
         stroke_icons::CHECK.draw(&painter, pop_rect.center(), 48.0 * icon_scale, pal.on_bg);
     } else {
-        crate::renderer::draw_mine_icon(&painter, pop_rect.center(), 44.0 * icon_scale, pal.mine_fg);
+        crate::ui::renderer::draw_mine_icon(&painter, pop_rect.center(), 44.0 * icon_scale, pal.mine_fg);
     }
     y += icon_top + icon_size + icon_bot;
 
@@ -312,7 +312,7 @@ pub fn draw_end_modal(
             br.center(),
             Align2::CENTER_CENTER,
             b,
-            FontId::new(11.0, crate::md3::wf(800)),
+            FontId::new(11.0, crate::ui::md3::wf(800)),
             pal.on_bg,
         );
         y += 22.0 + 8.0;
@@ -322,7 +322,7 @@ pub fn draw_end_modal(
         Pos2::new(left_x, y + title_h * 0.5),
         Align2::LEFT_CENTER,
         if d.win { "通关" } else { "踩雷" },
-        FontId::new(title_fs, crate::md3::wf(800)),
+        FontId::new(title_fs, crate::ui::md3::wf(800)),
         pal.on_bg,
     );
     y += title_h + 8.0;
@@ -332,7 +332,7 @@ pub fn draw_end_modal(
             Pos2::new(left_x, y + 11.0),
             Align2::LEFT_CENTER,
             "本局使用了辅助，不计成绩",
-            FontId::new(16.0, crate::md3::wf(400)),
+            FontId::new(16.0, crate::ui::md3::wf(400)),
             pal.on_variant,
         );
         y += 23.0;
@@ -382,14 +382,14 @@ pub fn draw_end_modal(
                 Pos2::new(qx, qy + 9.0),
                 Align2::RIGHT_CENTER,
                 v,
-                FontId::new(15.0, crate::md3::wf(800)),
+                FontId::new(15.0, crate::ui::md3::wf(800)),
                 pal.on_bg,
             );
             painter.text_w(
                 Pos2::new(qx - vw - 7.0, qy + 9.5),
                 Align2::RIGHT_CENTER,
                 k,
-                FontId::new(10.0, crate::md3::wf(600)),
+                FontId::new(10.0, crate::ui::md3::wf(600)),
                 pal.on_variant,
             );
             let _ = kw;
@@ -411,7 +411,7 @@ pub fn draw_end_modal(
             Pos2::new(cr.center().x, cr.top() + 13.0),
             Align2::CENTER_CENTER,
             "用时",
-            FontId::new(11.0, crate::md3::wf(600)),
+            FontId::new(11.0, crate::ui::md3::wf(600)),
             pal.on_variant,
         );
         let sec = d.ms / 1000;
@@ -454,22 +454,22 @@ pub fn draw_end_modal(
             Pos2::new(sx, cr.bottom() - 14.0),
             Align2::LEFT_CENTER,
             main,
-            FontId::new(18.0, crate::md3::wf(800)),
+            FontId::new(18.0, crate::ui::md3::wf(800)),
             pal.on_bg,
         );
         painter.text_w(
             Pos2::new(sx + mw, cr.bottom() - 15.0),
             Align2::LEFT_CENTER,
             frac,
-            FontId::new(18.0 * 0.58, crate::md3::wf(700)),
-            crate::theme::mix_opaque(pal.on_bg, pal.surface2, 0.72),
+            FontId::new(18.0 * 0.58, crate::ui::md3::wf(700)),
+            crate::ui::theme::mix_opaque(pal.on_bg, pal.surface2, 0.72),
         );
         if !unit.is_empty() {
             painter.text_w(
                 Pos2::new(sx + mw + fw, cr.bottom() - 14.0),
                 Align2::LEFT_CENTER,
                 unit,
-                FontId::new(11.0, crate::md3::wf(600)),
+                FontId::new(11.0, crate::ui::md3::wf(600)),
                 pal.on_variant,
             );
         }
@@ -493,7 +493,7 @@ pub fn draw_end_modal(
             Pos2::new(cr.center().x, cr.top() + 13.0),
             Align2::CENTER_CENTER,
             *label,
-            FontId::new(11.0, crate::md3::wf(600)),
+            FontId::new(11.0, crate::ui::md3::wf(600)),
             pal.on_variant,
         );
         let vw = painter
@@ -517,14 +517,14 @@ pub fn draw_end_modal(
             Pos2::new(sx, cr.bottom() - 14.0),
             Align2::LEFT_CENTER,
             value.clone(),
-            FontId::new(18.0, crate::md3::wf(800)),
+            FontId::new(18.0, crate::ui::md3::wf(800)),
             pal.on_bg,
         );
         painter.text_w(
             Pos2::new(sx + vw, cr.bottom() - 14.0),
             Align2::LEFT_CENTER,
             format!(" {}", unit),
-            FontId::new(11.0, crate::md3::wf(600)),
+            FontId::new(11.0, crate::ui::md3::wf(600)),
             pal.on_variant,
         );
     }
@@ -554,20 +554,20 @@ pub fn draw_end_modal(
                 br.center(),
                 Align2::CENTER_CENTER,
                 *label,
-                FontId::new(15.0, crate::md3::wf(600)),
+                FontId::new(15.0, crate::ui::md3::wf(600)),
                 pal.on_primary,
             );
         } else {
             let fg = if *enabled {
                 pal.primary
             } else {
-                crate::theme::mix_opaque(pal.outline, pal.surface1, 0.38)
+                crate::ui::theme::mix_opaque(pal.outline, pal.surface1, 0.38)
             };
             if resp.hovered() && *enabled {
                 painter.rect_filled(
                     br,
                     Rounding::same(999.0),
-                    crate::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
+                    crate::ui::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08),
                 );
             }
             painter.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0_f32, fg));
@@ -575,7 +575,7 @@ pub fn draw_end_modal(
                 br.center(),
                 Align2::CENTER_CENTER,
                 *label,
-                FontId::new(15.0, crate::md3::wf(600)),
+                FontId::new(15.0, crate::ui::md3::wf(600)),
                 fg,
             );
         }
@@ -606,7 +606,7 @@ pub fn centered_panel_rect(screen: Rect, max_w: f32, max_h_ratio: f32) -> Rect {
 
 /// 首页模式卡定义（对应 `MineHome.register(...)`）。
 pub struct ModeDef {
-    pub icon: fn() -> &'static crate::svg::LazyIcon,
+    pub icon: fn() -> &'static crate::ui::svg::LazyIcon,
     pub title: &'static str,
     /// 点击后要做的事。
     pub action: ModeAction,
@@ -654,7 +654,7 @@ pub fn mode_defs() -> [ModeDef; 5] {
 
 /// 首页底部导航（`.home-nav`）。
 pub struct HomeNav {
-    pub icon: fn() -> &'static crate::svg::LazyIcon,
+    pub icon: fn() -> &'static crate::ui::svg::LazyIcon,
     pub label: &'static str,
     pub target: ActiveOverlay,
 }
@@ -764,7 +764,7 @@ pub fn draw_home(
                 Pos2::new(left + 4.0, y + 16.0 + 16.5),
                 Align2::LEFT_CENTER,
                 "扫雷",
-                FontId::new(30.0, crate::md3::wf(700)),
+                FontId::new(30.0, crate::ui::md3::wf(700)),
                 pal.on_bg,
             );
             y += 16.0 + 33.0 + 8.0 + 12.0; // hero 末尾 + `.home-panel{gap:12px}`
@@ -802,7 +802,7 @@ pub fn draw_home(
                     Pos2::new(sx + icon_sz + 8.0, r.center().y),
                     Align2::LEFT_CENTER,
                     txt,
-                    FontId::new(15.0, crate::md3::wf(600)),
+                    FontId::new(15.0, crate::ui::md3::wf(600)),
                     pal.on_primary,
                 );
                 if resp.clicked() {
@@ -818,7 +818,7 @@ pub fn draw_home(
                 Pos2::new(left + 4.0, y + 9.5),
                 Align2::LEFT_CENTER,
                 "难度",
-                FontId::new(13.0, crate::md3::wf(600)),
+                FontId::new(13.0, crate::ui::md3::wf(600)),
                 pal.on_variant,
             );
             y += 19.0 + 12.0;
@@ -857,7 +857,7 @@ pub fn draw_home(
                         painter.rect_filled(
                             cr,
                             rnd,
-                            crate::theme::mix_opaque(pal.secondary_container, Color32::TRANSPARENT, 0.45),
+                            crate::ui::theme::mix_opaque(pal.secondary_container, Color32::TRANSPARENT, 0.45),
                         );
                     }
                     let fg = if i == active_idx { pal.on_secondary_container } else { pal.on_bg };
@@ -884,7 +884,7 @@ pub fn draw_home(
                         Pos2::new(sx + icon_w, cr.center().y),
                         Align2::LEFT_CENTER,
                         diff_options[i],
-                        FontId::new(14.0, crate::md3::wf(600)),
+                        FontId::new(14.0, crate::ui::md3::wf(600)),
                         fg,
                     );
                     if resp.clicked() {
@@ -909,7 +909,7 @@ pub fn draw_home(
                     Pos2::new(left + 4.0, y + 8.5),
                     Align2::LEFT_CENTER,
                     hint_text,
-                    FontId::new(12.0, crate::md3::wf(400)),
+                    FontId::new(12.0, crate::ui::md3::wf(400)),
                     pal.on_variant,
                 );
                 y += 17.0 + 12.0;
@@ -921,7 +921,7 @@ pub fn draw_home(
                 Pos2::new(left + 4.0, y + 9.5),
                 Align2::LEFT_CENTER,
                 "玩法",
-                FontId::new(13.0, crate::md3::wf(600)),
+                FontId::new(13.0, crate::ui::md3::wf(600)),
                 pal.on_variant,
             );
             y += 19.0 + 12.0;
@@ -982,7 +982,7 @@ pub fn draw_home(
                     Pos2::new(text_x, cr.center().y),
                     Align2::LEFT_CENTER,
                     m.title,
-                    FontId::new(font_px, crate::md3::wf(600)),
+                    FontId::new(font_px, crate::ui::md3::wf(600)),
                     pal.on_bg,
                 );
                 if resp.clicked() {
@@ -1058,7 +1058,7 @@ pub fn draw_sub_shell(
     let mut res = SubResult::default();
 
     // `.sub-head{display:flex; align-items:center; gap:8px; padding:4px 0 6px}`
-    let sub_t = crate::md3::ease_out_cubic(crate::md3::enter_anim_t(ctx, "sub_enter", 0.20));
+    let sub_t = crate::ui::md3::ease_out_cubic(crate::ui::md3::enter_anim_t(ctx, "sub_enter", 0.20));
     let sub_slide = 14.0 * (1.0 - sub_t);
     let head_top = screen.top() + 12.0 + sub_slide;
     let head_h = 42.0;
@@ -1074,7 +1074,7 @@ pub fn draw_sub_shell(
             ui.painter().rect_filled(
                 r,
                 Rounding::same(999.0),
-                crate::theme::mix_opaque(pal.on_bg, Color32::TRANSPARENT, 0.08),
+                crate::ui::theme::mix_opaque(pal.on_bg, Color32::TRANSPARENT, 0.08),
             );
         }
         icons::BACK.draw(&ui.painter().clone(), r.center(), 22.0, pal.on_variant);
@@ -1087,7 +1087,7 @@ pub fn draw_sub_shell(
             Pos2::new(r.right() + 8.0, r.center().y),
             Align2::LEFT_CENTER,
             title,
-            FontId::new(22.0, crate::md3::wf(700)),
+            FontId::new(22.0, crate::ui::md3::wf(700)),
             pal.on_bg,
         );
     });
@@ -1174,7 +1174,7 @@ pub fn outline_seg(
         if i == active {
             painter.rect_filled(cr, rnd, pal.secondary_container);
         } else if resp.is_pointer_button_down_on() {
-            painter.rect_filled(cr, rnd, crate::theme::mix_opaque(pal.secondary_container, Color32::TRANSPARENT, 0.45));
+            painter.rect_filled(cr, rnd, crate::ui::theme::mix_opaque(pal.secondary_container, Color32::TRANSPARENT, 0.45));
         }
         let fg = if i == active { pal.on_secondary_container } else { pal.on_bg };
         let tw = painter
@@ -1190,7 +1190,7 @@ pub fn outline_seg(
             Pos2::new(sx + iw, cr.center().y),
             Align2::LEFT_CENTER,
             labels[i],
-            FontId::new(14.0, crate::md3::wf(600)),
+            FontId::new(14.0, crate::ui::md3::wf(600)),
             fg,
         );
         if resp.clicked() {

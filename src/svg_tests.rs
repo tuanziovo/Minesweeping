@@ -3,7 +3,7 @@
 //! 验证 Rust 端的解析/三角化结果与网页版 `index.html` 中的
 //! `<path d="..."/>` 语义一致。
 
-use crate::svg::*;
+use crate::ui::svg::*;
 use egui::Pos2;
 
 /// 所有三角形总数。

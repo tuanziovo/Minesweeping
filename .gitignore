@@ -8,3 +8,8 @@
 
 # Android signing material
 /android/app/keystore/
+
+# IDE / 本地配置
+.idea/
+*.iml
+/android/local.properties

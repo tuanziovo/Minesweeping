@@ -17,7 +17,7 @@
 //!
 //! 本模块逐行翻译该逻辑，保证任意主色下生成的色板完全一致。
 
-use crate::models::{AppearanceMode, NumberPaletteKind, ThemeState};
+use crate::core::models::{AppearanceMode, NumberPaletteKind, ThemeState};
 use egui::Color32;
 
 /// 主题预设 —— 与网页版 `PRESETS` 数组一致。
@@ -263,9 +263,9 @@ struct Tokens {
 /// 使用 Google 开源 Material Color Utilities (`SchemeTonalSpot` / HCT) 生成 MD3 动态配色令牌。
 fn build_tokens(hex: &str, dark: bool) -> Tokens {
     let seed_rgb = parse_hex(hex).unwrap_or([0x67, 0x50, 0xA4]);
-    let s = crate::mcu::SchemeTonalSpot::from_rgb(seed_rgb, dark);
-    let seed_hct = crate::mcu::Hct::from_rgb(seed_rgb);
-    let p_pal = crate::mcu::TonalPalette::of(seed_hct.hue, seed_hct.chroma.max(36.0));
+    let s = crate::core::mcu::SchemeTonalSpot::from_rgb(seed_rgb, dark);
+    let seed_hct = crate::core::mcu::Hct::from_rgb(seed_rgb);
+    let p_pal = crate::core::mcu::TonalPalette::of(seed_hct.hue, seed_hct.chroma.max(36.0));
 
     let pfv = p_pal.tone(30);
     let accent_hover = if dark { p_pal.tone(72) } else { p_pal.tone(32) };

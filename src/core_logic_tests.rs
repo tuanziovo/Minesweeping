@@ -4,24 +4,24 @@
 //! 对齐基线：网页版 index.html 的同名逻辑（newGame / revealCell / openCells /
 //! toggleFlag / performUndo / genBoard / bv3 / daily）。
 
-use crate::game::GameState;
-use crate::models::{BoardConfig, Difficulty, GameMode, Settings};
-use crate::solver::{daily_seed, daily_seed_legacy, gen_board, is_solvable, calc_3bv, Mulberry32};
+use crate::core::game::GameState;
+use crate::core::models::{BoardConfig, Difficulty, GameMode, Settings};
+use crate::core::solver::{daily_seed, daily_seed_legacy, gen_board, is_solvable, calc_3bv, Mulberry32};
 use std::time::{Duration, Instant};
 
 // ---------------------------------------------------------------- 测试替身
 
 /// 不出声的 AudioEngine 替身：AudioEngine::new() 是纯软件合成，无副作用。
-fn audio() -> crate::audio::AudioEngine {
-    crate::audio::AudioEngine::new()
+fn audio() -> crate::platform::audio::AudioEngine {
+    crate::platform::audio::AudioEngine::new()
 }
 
 fn settings() -> Settings {
     Settings::default()
 }
 
-fn meta() -> crate::models::MetaData {
-    crate::models::MetaData::default()
+fn meta() -> crate::core::models::MetaData {
+    crate::core::models::MetaData::default()
 }
 
 fn game_traditional(rows: usize, cols: usize, mines: usize) -> GameState {
@@ -52,7 +52,7 @@ fn first_click_never_hits_mine() {
         assert!(!g.game_over, "seed {seed}: 首触即踩雷，违反首触安全");
         let center = g.board[r * g.cols + c];
         assert_eq!(center, 0, "seed {seed}: 首触格必须是 0（安全区中心）");
-        crate::solver::neighbors(r, c, g.rows, g.cols, |nr, nc| {
+        crate::core::solver::neighbors(r, c, g.rows, g.cols, |nr, nc| {
             assert_ne!(g.board[nr * g.cols + nc], -1, "seed {seed}: 首触邻域有雷");
         });
     }
@@ -107,7 +107,7 @@ fn flood_fill_reveals_connected_zeros() {
                 let i = r * g.cols + c;
                 if g.revealed[i] && g.board[i] == 0 {
                     // 空格的所有未插旗邻居也必须已翻开（BFS 完整性）
-                    crate::solver::neighbors(r, c, g.rows, g.cols, |nr, nc| {
+                    crate::core::solver::neighbors(r, c, g.rows, g.cols, |nr, nc| {
                         let ni = nr * g.cols + nc;
                         if !g.flagged[ni] {
                             assert!(g.revealed[ni], "空格 ({r},{c}) 的邻居 ({nr},{nc}) 未连锁翻开");
@@ -132,7 +132,7 @@ fn reveal_flagged_neighbor_skipped_in_flood() {
         for c in 0..g.cols {
             let i = r * g.cols + c;
             if g.board[i] == 0 && g.revealed[i] {
-                crate::solver::neighbors(r, c, g.rows, g.cols, |nr, nc| {
+                crate::core::solver::neighbors(r, c, g.rows, g.cols, |nr, nc| {
                     let ni = nr * g.cols + nc;
                     if !g.revealed[ni] {
                         g.flagged[ni] = true;
@@ -360,7 +360,7 @@ fn gen_board_respects_safe_zone_and_mine_count() {
         assert_eq!(mine_count, 40.min(256 - 9), "seed {seed}: 雷数不对");
         // 首触安全区（8,8）及八邻域无雷
         assert_ne!(b[8 * 16 + 8], -1);
-        crate::solver::neighbors(8, 8, 16, 16, |r, c| {
+        crate::core::solver::neighbors(8, 8, 16, 16, |r, c| {
             assert_ne!(b[r * 16 + c], -1, "seed {seed}: 安全区有雷");
         });
         // 数字格计数正确
@@ -369,7 +369,7 @@ fn gen_board_respects_safe_zone_and_mine_count() {
                 let i = r * 16 + c;
                 if b[i] != -1 {
                     let mut n = 0;
-                    crate::solver::neighbors(r, c, 16, 16, |nr, nc| {
+                    crate::core::solver::neighbors(r, c, 16, 16, |nr, nc| {
                         if b[nr * 16 + nc] == -1 {
                             n += 1;
                         }
