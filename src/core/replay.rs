@@ -81,6 +81,27 @@ impl ReplayPlayer {
             positions.push(st.p);
         }
 
+        let mut track = rp.track.clone();
+        // Older replay entries can lack a cursor track; reconstruct the visible
+        // action-to-action path from recorded step positions as a fallback.
+        if track.is_empty() {
+            for (idx, &stored_cell) in positions.iter().enumerate() {
+                let cell = if stored_cell >= 0 && (stored_cell as usize) < n {
+                    Some(stored_cell as usize)
+                } else {
+                    changes[idx]
+                        .split(',')
+                        .next()
+                        .and_then(|change| change.split_once(':'))
+                        .and_then(|(index, _)| usize::from_str_radix(index, 36).ok())
+                        .filter(|&cell| cell < n)
+                };
+                if let Some(cell) = cell {
+                    track.push([tl[idx] as f64, (cell % cols) as f64 + 0.5, (cell / cols) as f64 + 0.5]);
+                }
+            }
+        }
+
         self.active = true;
         self.rows = rows;
         self.cols = cols;
@@ -91,7 +112,7 @@ impl ReplayPlayer {
         self.mine_total = rp.b.bytes().filter(|&b| b == b'm').count();
         self.final_t = *tl.last().unwrap_or(&0);
         self.timeline = tl;
-        self.track = rp.track.clone();
+        self.track = track;
         self.steps_actions = actions;
         self.steps_changes = changes;
         self.steps_pos = positions;
@@ -249,5 +270,38 @@ impl ReplayPlayer {
 
     pub fn flag_count(&self) -> usize {
         self.state.iter().filter(|&&s| s == 2).count()
+    }
+}
+
+#[cfg(test)]
+mod replay_cursor_tests {
+    use super::*;
+    use crate::core::models::{ReplayData, ReplayStep};
+
+    #[test]
+    fn cursor_interpolates_recorded_free_pointer_path() {
+        let mut replay = ReplayPlayer::new();
+        replay.track = vec![[0.0, 0.5, 0.5], [100.0, 2.5, 0.5]];
+        replay.playhead_ms = 50.0;
+        let (x, y) = replay.cursor_pos().unwrap();
+        assert!((x - 1.5).abs() < 0.001);
+        assert!((y - 0.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn legacy_replay_reconstructs_cursor_from_action_positions() {
+        let mut replay = ReplayPlayer::new();
+        let data = ReplayData {
+            v: 1,
+            b: "0000".into(),
+            track: Vec::new(),
+            steps: vec![
+                ReplayStep { t: 0, a: "开始".into(), c: String::new(), p: -1 },
+                ReplayStep { t: 100, a: "翻开".into(), c: "2:1".into(), p: -1 },
+            ],
+        };
+        assert!(replay.open(2, 2, &data));
+        replay.seek(1);
+        assert_eq!(replay.cursor_pos(), Some((0.5, 1.5)));
     }
 }

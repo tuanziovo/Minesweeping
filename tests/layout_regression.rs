@@ -391,6 +391,26 @@ fn theme_and_campaign_prose_stays_within_columns() {
 
 
 #[test]
+fn replay_board_keeps_unbounded_free_pan_offset() {
+    use minesweeper_apk::core::replay::ReplayPlayer;
+    use minesweeper_apk::ui::ui_settings as us;
+    let pal = theme::build_palette(&Default::default(), true);
+    let mut harness = Harness::new(360.0, 780.0);
+    let mut replay = ReplayPlayer::new();
+    replay.active = true;
+    replay.rows = 30;
+    replay.cols = 30;
+    replay.board = "0".repeat(900);
+    replay.state = vec![0; 900];
+    replay.wrong_flags = vec![false; 900];
+    replay.offset = egui::vec2(5_000.0, -5_000.0);
+    let expected = replay.offset;
+    harness.settle(|ctx| { us::draw_replay(ctx, &pal, &mut replay); });
+    assert_eq!(replay.offset, expected, "the replay canvas must retain free user panning");
+    us::cancel_replay_gestures(&harness.ctx);
+}
+
+#[test]
 fn replay_pinch_changes_view_without_seeking_or_playing() {
     use minesweeper_apk::ui::ui_settings as us;
     let pal = theme::build_palette(&Default::default(), false);

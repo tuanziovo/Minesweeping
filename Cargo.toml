@@ -1,6 +1,6 @@
 [package]
 name = "minesweeper_apk"
-version = "2.2.0"
+version = "2.2.1"
 edition = "2021"
 description = "扫雷：Rust + egui 原生 Android 版"
 

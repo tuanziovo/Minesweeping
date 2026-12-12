@@ -652,10 +652,14 @@ impl MinesweeperApp {
         }
         self.view.scale = transform.scale;
         self.view.offset = transform.offset;
-        crate::ui::renderer::clamp_board_offset(area, self.game.rows, self.game.cols, self.view.scale, &mut self.view.offset);
         let (cs, step, board) = compute_board_geometry(area, self.game.rows, self.game.cols, self.view.scale, self.view.offset);
         let (rows, cols) = (self.game.rows, self.game.cols);
         let hit = |pos| crate::ui::renderer::hit_board_cell(pos, area, board, cs, step, rows, cols);
+        for pos in replay_pointer_positions(&events, frame.touch_frame) {
+            if let Some((r, c)) = hit(pos) {
+                self.game.push_replay_pos(c as f64 + 0.5, r as f64 + 0.5, false);
+            }
+        }
         if !frame.touch_frame && resp.double_clicked() && resp.interact_pointer_pos().and_then(hit).is_none() {
             self.view.reset_view();
         }
@@ -1335,7 +1339,6 @@ impl eframe::App for MinesweeperApp {
                 self.last_area_size = area.size();
                 let resp = ui.allocate_rect(area, Sense::click_and_drag());
 
-                crate::ui::renderer::clamp_board_offset(area, self.game.rows, self.game.cols, self.view.scale, &mut self.view.offset);
                 self.handle_board_input(ui, &resp);
                 let hover_idx = if self.overlay == ActiveOverlay::None {
                     resp.hover_pos().and_then(|pos| {
@@ -1420,6 +1423,15 @@ impl eframe::App for MinesweeperApp {
     }
 }
 
+fn replay_pointer_positions(events: &[egui::Event], touch_frame: bool) -> Vec<Pos2> {
+    events.iter().filter_map(|event| match event {
+        egui::Event::Touch { phase: egui::TouchPhase::Start | egui::TouchPhase::Move, pos, .. } => Some(*pos),
+        egui::Event::PointerMoved(pos) if !touch_frame => Some(*pos),
+        egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, pos, .. } if !touch_frame => Some(*pos),
+        _ => None,
+    }).collect()
+}
+
 fn board_repaint_delay(animating: bool, placing: bool, timer_running: bool) -> Option<Duration> {
     if animating {
         Some(Duration::from_millis(16))
@@ -1494,6 +1506,20 @@ mod lifecycle_tests {
         state.apply(true, 4, Duration::from_secs(30), ActiveOverlay::Settings, &mut game, &mut replay, Instant::now());
         assert!(!game.timer_running);
         assert_eq!(game.current_time_ms(), paused);
+    }
+
+    #[test]
+    fn free_pointer_path_is_recorded_for_mouse_and_touch_only() {
+        let a = Pos2::new(10.0, 20.0);
+        let b = Pos2::new(30.0, 40.0);
+        let touch = egui::Event::Touch {
+            device_id: egui::TouchDeviceId(0), id: egui::TouchId(1),
+            phase: egui::TouchPhase::Move, pos: b, force: None,
+        };
+        let synthetic_mouse = egui::Event::PointerMoved(a);
+        assert_eq!(replay_pointer_positions(&[touch.clone(), synthetic_mouse.clone()], true), vec![b]);
+        assert_eq!(replay_pointer_positions(&[synthetic_mouse], false), vec![a]);
+        assert!(replay_pointer_positions(&[touch], false).len() == 1);
     }
 
     #[test]

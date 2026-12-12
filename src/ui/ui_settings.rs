@@ -1944,7 +1944,6 @@ pub fn draw_replay(
     }
     replay.scale = transform.scale;
     replay.offset = transform.offset;
-    crate::ui::renderer::clamp_board_offset(board_area, replay.rows, replay.cols, replay.scale, &mut replay.offset);
     if out.back || !replay.active { gestures.cancel(); }
     ctx.data_mut(|d| d.insert_temp(gesture_id, gestures));
     let (_, repaint) = crate::ui::renderer::render_replay_board(

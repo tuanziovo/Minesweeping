@@ -282,6 +282,18 @@ mod tests {
         assert_eq!(update(&mut g, &[touch(1, TouchPhase::End, 302.0, 40.0)], 0.4, &mut t).action, None);
     }
     #[test]
+    fn free_drag_can_pan_board_beyond_viewport_edges() {
+        let (mut g, mut t) = (GestureState::default(), transform());
+        let press = Event::PointerButton { pos: Pos2::new(40.0, 40.0), button: PointerButton::Primary, pressed: true, modifiers: Default::default() };
+        let move_far = Event::PointerMoved(Pos2::new(5_040.0, -4_960.0));
+        let release = Event::PointerButton { pos: Pos2::new(5_040.0, -4_960.0), button: PointerButton::Primary, pressed: false, modifiers: Default::default() };
+        update(&mut g, &[press], 0.0, &mut t);
+        update(&mut g, &[move_far], 0.1, &mut t);
+        assert_eq!(t.offset, Vec2::new(5_000.0, -5_000.0));
+        assert_eq!(update(&mut g, &[release], 0.2, &mut t).action, None);
+    }
+
+    #[test]
     fn ordinary_mouse_click_is_preserved() {
         let (mut g, mut t) = (GestureState::default(), transform());
         let pos = Pos2::new(40.0, 40.0);

@@ -872,16 +872,6 @@ struct BoardRenderCache {
     overlays: Vec<CellOverlay>,
 }
 
-/// Keep a fitting board centered and an oversized board covering the viewport.
-/// There is no unreachable empty space beyond either edge, including after rotation.
-pub fn clamp_board_offset(area: Rect, rows: usize, cols: usize, scale: f32, offset: &mut Vec2) {
-    let (_, _, board) = compute_board_geometry(area, rows, cols, scale, Vec2::ZERO);
-    let available = area.shrink(16.0).size();
-    let limit = (board.size() - available).max(Vec2::ZERO) * 0.5;
-    offset.x = offset.x.clamp(-limit.x, limit.x);
-    offset.y = offset.y.clamp(-limit.y, limit.y);
-}
-
 /// Hit testing excludes the cell gutters and the clipped portion of the board.
 pub fn hit_board_cell(pos: Pos2, area: Rect, board: Rect, cs: f32, step: f32, rows: usize, cols: usize) -> Option<(usize, usize)> {
     if !area.contains(pos) || !board.contains(pos) || step <= 0.0 {
@@ -1175,20 +1165,11 @@ mod board_tests {
     use super::*;
 
     #[test]
-    fn fitted_board_is_centered_and_large_board_cannot_escape() {
+    fn free_pan_offset_moves_board_without_implicit_clamping() {
         let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 540.0));
-        let mut offset = Vec2::new(10_000.0, -10_000.0);
-        clamp_board_offset(area, 5, 5, 1.0, &mut offset);
-        assert_eq!(offset, Vec2::ZERO);
-        clamp_board_offset(area, 100, 100, 4.0, &mut offset);
-        offset = Vec2::new(10_000.0, -10_000.0);
-        clamp_board_offset(area, 100, 100, 4.0, &mut offset);
-        let (_, _, board) = compute_board_geometry(area, 100, 100, 4.0, offset);
-        assert!((board.left() - 16.0).abs() < 0.001);
-        assert!((board.bottom() - (area.bottom() - 16.0)).abs() < 0.001);
-        // A smaller scale/viewport must reclamp stale pan offsets.
-        clamp_board_offset(area, 5, 5, 0.5, &mut offset);
-        assert_eq!(offset, Vec2::ZERO);
+        let offset = Vec2::new(10_000.0, -10_000.0);
+        let (_, _, board) = compute_board_geometry(area, 5, 5, 1.0, offset);
+        assert_eq!(board.center(), area.center() + offset);
     }
 
     #[test]
@@ -1290,5 +1271,66 @@ pub fn render_replay_board(
         None,
     );
 
+    // Replay cursor (the white ball from the web version) follows the recorded
+    // pointer track independently of the step-highlight overlay.
+    if let Some((x, y)) = rp.cursor_pos() {
+        let gap = step - cs;
+        let center = Pos2::new(
+            board_rect.left() + x * step - gap * 0.5,
+            board_rect.top() + y * step - gap * 0.5,
+        );
+        let scale_root = rp.scale.sqrt().max(0.1);
+        let radius = (0.28 * cs).max(4.5) / scale_root;
+        painter.circle_filled(center, radius + 2.0, Color32::from_black_alpha(46));
+        painter.circle_filled(center, radius, Color32::WHITE);
+        painter.circle_stroke(
+            center,
+            radius,
+            Stroke::new(2.0 / scale_root, Color32::from_rgba_unmultiplied(40, 35, 48, 140)),
+        );
+    }
+
     (board_rect, rp.playing)
+}
+
+#[cfg(test)]
+mod replay_render_tests {
+    use super::*;
+
+    fn has_white_cursor(shape: &egui::epaint::Shape, center: Pos2) -> bool {
+        match shape {
+            egui::epaint::Shape::Circle(circle) => {
+                circle.fill == Color32::WHITE && circle.radius >= 4.5 && circle.center.distance(center) < 0.01
+            }
+            egui::epaint::Shape::Vec(shapes) => shapes.iter().any(|shape| has_white_cursor(shape, center)),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn replay_renderer_draws_white_ball_at_cursor_track_position() {
+        let ctx = egui::Context::default();
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::splat(360.0));
+        let mut replay = ReplayPlayer::new();
+        replay.active = true;
+        replay.rows = 5;
+        replay.cols = 5;
+        replay.board = "0".repeat(25);
+        replay.state = vec![0; 25];
+        replay.wrong_flags = vec![false; 25];
+        replay.track = vec![[0.0, 0.5, 0.5]];
+        replay.playhead_ms = 0.0;
+        let pal = crate::ui::theme::build_palette(&Default::default(), true);
+        let mut expected = Pos2::ZERO;
+        let output = ctx.run(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let board_area = ui.available_rect_before_wrap();
+                let (board, _) = render_replay_board(ui, board_area, &replay, &pal, Instant::now());
+                let (cs, step, _) = compute_board_geometry(board_area, replay.rows, replay.cols, replay.scale, replay.offset);
+                let gap = step - cs;
+                expected = Pos2::new(board.left() + 0.5 * step - gap * 0.5, board.top() + 0.5 * step - gap * 0.5);
+            });
+        });
+        assert!(output.shapes.iter().any(|clipped| has_white_cursor(&clipped.shape, expected)));
+    }
 }
