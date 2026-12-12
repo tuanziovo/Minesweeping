@@ -195,6 +195,7 @@ impl ReplayPlayer {
         let max_idx = self.steps_actions.len().saturating_sub(1);
         let idx = idx.min(max_idx);
         if (idx as isize) < self.shown {
+            self.pulse = None;
             self.state.fill(0);
             self.wrong_flags.fill(false);
             self.exploded_idx = None;

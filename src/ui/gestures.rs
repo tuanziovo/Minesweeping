@@ -13,7 +13,7 @@ impl ViewTransform {
     /// Keep the board point under `from` under `to`, also when the scale hits its limits.
     pub fn anchor(&mut self, center: Pos2, from: Pos2, to: Pos2, factor: f32) {
         let old_scale = self.scale;
-        self.scale = (old_scale * factor).clamp(0.5, 4.0);
+        self.scale = (old_scale * factor).clamp(0.5, 5.0);
         self.offset = to - center - (from - center - self.offset) * (self.scale / old_scale);
     }
 }
@@ -91,8 +91,9 @@ impl GestureState {
 
     fn move_one(&mut self, pos: Pos2, transform: &mut ViewTransform) {
         if let Some(p) = &mut self.press {
-            if pos.distance(p.start) > DRAG_SLOP {
+            if !p.dragging && pos.distance(p.start) > DRAG_SLOP {
                 p.dragging = true;
+                p.last = p.start;
             }
             if p.dragging {
                 transform.offset += pos - p.last;
@@ -254,7 +255,9 @@ mod tests {
         assert_eq!(t.scale, 2.0);
         assert_eq!(t.offset, Vec2::new(100.0, 50.0));
         update(&mut g, &[touch(2, TouchPhase::End, 250.0, 100.0)], 0.2, &mut t);
-        assert_eq!(update(&mut g, &[touch(1, TouchPhase::End, 50.0, 100.0)], 0.3, &mut t).action, None);
+        update(&mut g, &[touch(1, TouchPhase::Move, 70.0, 130.0)], 0.25, &mut t);
+        assert_eq!(t.offset, Vec2::new(120.0, 80.0));
+        assert_eq!(update(&mut g, &[touch(1, TouchPhase::End, 70.0, 130.0)], 0.3, &mut t).action, None);
         assert_eq!(update(&mut g, &[], 2.0, &mut t).action, None);
     }
     #[test]
@@ -376,7 +379,7 @@ mod tests {
         let mut t = ViewTransform { scale: 3.0, offset: Vec2::ZERO };
         let pos = Pos2::new(90.0, 150.0);
         t.anchor(area().center(), pos, pos, 2.0);
-        assert_eq!(t.scale, 4.0);
-        assert!((t.offset.x - 20.0).abs() < 0.001);
+        assert_eq!(t.scale, 5.0);
+        assert!((t.offset.x - 40.0).abs() < 0.001);
     }
 }

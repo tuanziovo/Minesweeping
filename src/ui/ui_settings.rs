@@ -1954,7 +1954,7 @@ pub fn draw_replay(
         std::time::Instant::now(),
     );
     if repaint {
-        ctx.request_repaint();
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
 
     // --- `.rp-dock{padding:10px 14px; gap:8px; background:var(--s1);

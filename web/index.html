@@ -427,7 +427,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     cells: null, dirty: new Set(), animating: new Set(),
     canvas: null, ctx: null, geo: null, palette: null,
     paintFrame: 0, fullRepaint: false, repaintProgress: null, hoverCell: null,
-    scale: 1, minScale: 0.5, maxScale: 4, offset: { x: 0, y: 0 }, cellSize: 30,
+    scale: 1, minScale: 0.5, maxScale: 5, offset: { x: 0, y: 0 }, cellSize: 30,
     pan: null, panArm: null, pinch: null, moved: false, longPress: false, dragging: false,
     pressCancelled: false, ignoreMouse: false, wasPinching: false,
     touch: null, currentCell: null, mouseCell: null, chord: null, snap: null,
@@ -834,10 +834,6 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
   }
   function boardCenter() { const d = getDims(); return { x: d.cx + R.offset.x, y: d.cy + R.offset.y }; }
   function applyTransform() {
-    const d = getDims(), sw = d.ww * R.scale, sh = d.wh * R.scale;
-    const mx = Math.max(0, (d.aw + sw) / 2 - Math.min(64, sw / 2, d.aw / 2));
-    const my = Math.max(0, (d.ah + sh) / 2 - Math.min(64, sh / 2, d.ah / 2));
-    R.offset = { x: clamp(R.offset.x, -mx, mx), y: clamp(R.offset.y, -my, my) };
     dom.wrapper.style.transform = `translate3d(${R.offset.x}px,${R.offset.y}px,0) scale(${R.scale})`;
     ovApply();
     ovSchedule();
@@ -1488,9 +1484,9 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     if (!R.touch || G.gameOver || G.placing || R.longPress || R.pan || R.moved) { clearTimer("longPress"); return R.currentCell?.remove("pressing"); }
     const t = e.touches[0];
     if (t) recordReplayPointer(t.clientX, t.clientY);
-    if (t && (Math.abs(t.clientX - R.touch.x) > 15 || Math.abs(t.clientY - R.touch.y) > 15)) {
+    if (t && Math.hypot(t.clientX - R.touch.x, t.clientY - R.touch.y) > 10) {
       R.dragging = true; R.currentCell?.remove("pressing"); R.currentCell = null; clearTimer("longPress");
-      startPan(t.clientX, t.clientY); R.moved = true;
+      startPan(R.touch.x, R.touch.y); R.moved = true;
     }
   }, { passive: true });
   dom.board.addEventListener("touchend", () => {
@@ -2193,7 +2189,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
       if (e.touches.length === 2) {
         const [a, b] = e.touches;
         R.pinch = { distance: Math.max(1, Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY)), scale: R.scale, centerX: (a.clientX + b.clientX) / 2, centerY: (a.clientY + b.clientY) / 2 };
-        R.wasPinching = true; resetPan(); e.preventDefault();
+        clearTouchState(); R.wasPinching = true; resetPan(); e.preventDefault();
       } else if (e.touches.length === 1 && (!hitCell(e.touches[0].clientX, e.touches[0].clientY) || G.gameOver || G.placing)) {
         startPan(e.touches[0].clientX, e.touches[0].clientY);
       }
@@ -2213,7 +2209,13 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
       R.offset = { x: R.pan.startOffsetX + dx, y: R.pan.startOffsetY + dy };
       applyTransform();
     }, { passive: true });
-    document.addEventListener("touchend", (e) => { if (R.pinch && e.touches.length < 2) R.pinch = null; if (!e.touches.length) resetPan(); }, { passive: true });
+    document.addEventListener("touchend", (e) => {
+      if (R.pinch && e.touches.length === 1) {
+        R.pinch = null;
+        startPan(e.touches[0].clientX, e.touches[0].clientY);
+      }
+      if (!e.touches.length) { R.pinch = null; resetPan(); }
+    }, { passive: true });
     document.addEventListener("touchcancel", () => { R.pinch = null; resetPan(); }, { passive: true });
   }
 
@@ -2308,9 +2310,24 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     bindAreaGestures();
   }
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => { if (!R.darkManual) setDark(e.matches); });
+  function cancelBoardGestures() {
+    clearTouchState(); resetPan(); R.pinch = null;
+    RP.pan = RP.pinch = null;
+    RP.els?.scroll?.classList.remove("grabbing");
+  }
+  addEventListener("blur", cancelBoardGestures);
+  addEventListener("resize", cancelBoardGestures);
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { if (G.timer && !G.gameOver) { setElapsed(performance.now() - G.timerStart); stopTimer(); R.hiddenPaused = true; } }
-    else if (R.hiddenPaused) {
+    if (document.hidden) {
+      cancelBoardGestures();
+      if (RP.on && RP.playing) { RP.hiddenPaused = true; RP.playing = false; }
+      if (G.timer && !G.gameOver) { setElapsed(performance.now() - G.timerStart); stopTimer(); R.hiddenPaused = true; }
+      return;
+    }
+    if (RP.on && RP.hiddenPaused) {
+      RP.hiddenPaused = false; RP.wall = performance.now(); RP.playing = true; rpSchedule();
+    }
+    if (R.hiddenPaused) {
       R.hiddenPaused = false;
       if (!G.timer && !G.gameOver && !G.firstClick && !G.placing && !R.settingsPaused && !R.homePaused && !dom.settings.classList.contains("show")) startTimer();
     }
@@ -2421,7 +2438,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     if (idx < RP.shown) {
       RP.state.fill(0);
       RP.cells.forEach((c) => { c.mask = 0; c.num = 0; c.starts = null; c.spill = false; RP.dirty.add(c); });
-      RP.anims.clear(); RP.pend.length = 0; RP.shown = -1; RP.resetReplay = true;
+      RP.anims.clear(); RP.pend.length = 0; RP.pulse = null; RP.shown = -1; RP.resetReplay = true;
     }
     const anim = RP.animNav && !RP.resetReplay;
     for (let i = RP.shown + 1; i <= idx; i++) rpApply(steps[i] || {}, anim);
@@ -2492,7 +2509,8 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     RP.cur = pos;
     if (RP.pulse) {
       const p = RP.pulse;
-      (now - p.t0) / 240 >= 1 ? (RP.pulse = null) : rpDirtyAt((p.p % RP.cols) + 0.5, ((p.p / RP.cols) | 0) + 0.5);
+      rpDirtyAt((p.p % RP.cols) + 0.5, ((p.p / RP.cols) | 0) + 0.5);
+      if (now - p.t0 >= 240 || reducedMotion.matches) RP.pulse = null;
     }
     const painted = RP.dirty.size > 0;
     const pal = R.palette || (R.palette = readPalette());
@@ -2545,10 +2563,6 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
   function rpApplyTransform() {
     const sc = RP.els?.scroll, g = RP.geo;
     if (!sc || !g) return;
-    const aw = sc.clientWidth, ah = sc.clientHeight, sw = g.width * RP.scale, sh = g.height * RP.scale;
-    const mx = Math.max(0, (aw + sw) / 2 - Math.min(64, sw / 2, aw / 2));
-    const my = Math.max(0, (ah + sh) / 2 - Math.min(64, sh / 2, ah / 2));
-    RP.ox = clamp(RP.ox, -mx, mx); RP.oy = clamp(RP.oy, -my, my);
     RP.els.wrap.style.transform = `translate3d(${RP.ox}px,${RP.oy}px,0) scale(${RP.scale})`;
     rpOvApply(); rpOvSchedule();
     if (RP.els.reset) RP.els.reset.disabled = Math.abs(RP.scale - 1) <= 0.03 && Math.hypot(RP.ox, RP.oy) <= 4;
@@ -2666,7 +2680,14 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
         rpApplyTransform(); e.stopPropagation();
       }
     }, { passive: false });
-    sc.addEventListener("touchend", (e) => { if (RP.pinch && e.touches.length < 2) RP.pinch = null; if (!e.touches.length) RP.pan = null; }, { passive: true });
+    sc.addEventListener("touchend", (e) => {
+      if (RP.pinch && e.touches.length === 1) {
+        const t = e.touches[0];
+        RP.pinch = null;
+        RP.pan = { x: t.clientX, y: t.clientY, ox: RP.ox, oy: RP.oy };
+      }
+      if (!e.touches.length) RP.pinch = RP.pan = null;
+    }, { passive: true });
     sc.addEventListener("touchcancel", () => { RP.pinch = null; RP.pan = null; }, { passive: true });
   }
   function rpOpen(entry) {
@@ -2719,6 +2740,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     rpLayout();
   }
   function rpClose() {
+    RP.hiddenPaused = false;
     clearTimeout(rpOvT);
     $("sub").classList.remove("rp-mode");
     if (RP.frame) { cancelAnimationFrame(RP.frame); RP.frame = 0; }

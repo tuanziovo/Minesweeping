@@ -1216,7 +1216,7 @@ pub fn render_replay_board(
     area: Rect,
     rp: &ReplayPlayer,
     pal: &Palette,
-    _now: Instant,
+    now: Instant,
 ) -> (Rect, bool) {
     let (cs, step, board_rect) =
         compute_board_geometry(area, rp.rows, rp.cols, rp.scale, rp.offset);
@@ -1253,9 +1253,6 @@ pub fn render_replay_board(
         if v.revealed && b.is_ascii_digit() {
             v.num = b - b'0';
         }
-        if rp.shown >= 0 && rp.shown as usize == i {
-            v.kb_focus = true;
-        }
         vis[i] = v;
     }
 
@@ -1271,26 +1268,38 @@ pub fn render_replay_board(
         None,
     );
 
-    // Replay cursor (the white ball from the web version) follows the recorded
-    // pointer track independently of the step-highlight overlay.
+    let scale_root = rp.scale.sqrt().max(1.0);
+    let radius = (0.28 * cs).max(4.5 * rp.scale) / scale_root;
+    let stroke = 2.0 * rp.scale / scale_root;
+    let mut pulsing = false;
+    if let Some((cell, start)) = rp.pulse {
+        let t = now.saturating_duration_since(start).as_secs_f32() / 0.24;
+        if cell < total && t < 1.0 && !crate::ui::md3::reduce_motion(ui.ctx()) {
+            let center = board_rect.min + egui::vec2(
+                (cell % rp.cols) as f32 * step + cs * 0.5,
+                (cell / rp.cols) as f32 * step + cs * 0.5,
+            );
+            let color = Color32::from_white_alpha((140.0 * (1.0 - t)) as u8);
+            painter.circle_stroke(center, radius * (1.0 + 1.1 * t), Stroke::new(stroke, color));
+            pulsing = true;
+        }
+    }
     if let Some((x, y)) = rp.cursor_pos() {
         let gap = step - cs;
         let center = Pos2::new(
             board_rect.left() + x * step - gap * 0.5,
             board_rect.top() + y * step - gap * 0.5,
         );
-        let scale_root = rp.scale.sqrt().max(0.1);
-        let radius = (0.28 * cs).max(4.5) / scale_root;
-        painter.circle_filled(center, radius + 2.0, Color32::from_black_alpha(46));
+        painter.circle_filled(center, radius + 2.0 * rp.scale, Color32::from_black_alpha(46));
         painter.circle_filled(center, radius, Color32::WHITE);
         painter.circle_stroke(
             center,
             radius,
-            Stroke::new(2.0 / scale_root, Color32::from_rgba_unmultiplied(40, 35, 48, 140)),
+            Stroke::new(stroke, Color32::from_rgba_unmultiplied(40, 35, 48, 140)),
         );
     }
 
-    (board_rect, rp.playing)
+    (board_rect, rp.playing || pulsing)
 }
 
 #[cfg(test)]
@@ -1320,17 +1329,24 @@ mod replay_render_tests {
         replay.wrong_flags = vec![false; 25];
         replay.track = vec![[0.0, 0.5, 0.5]];
         replay.playhead_ms = 0.0;
+        let start = Instant::now();
+        replay.pulse = Some((0, start));
         let pal = crate::ui::theme::build_palette(&Default::default(), true);
         let mut expected = Pos2::ZERO;
-        let output = ctx.run(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                let board_area = ui.available_rect_before_wrap();
-                let (board, _) = render_replay_board(ui, board_area, &replay, &pal, Instant::now());
-                let (cs, step, _) = compute_board_geometry(board_area, replay.rows, replay.cols, replay.scale, replay.offset);
-                let gap = step - cs;
-                expected = Pos2::new(board.left() + 0.5 * step - gap * 0.5, board.top() + 0.5 * step - gap * 0.5);
+        for (ms, reduced, animate) in [(120, false, true), (240, false, false), (120, true, false)] {
+            crate::ui::md3::set_reduce_motion(&ctx, reduced);
+            let now = start + std::time::Duration::from_millis(ms);
+            let output = ctx.run(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let board_area = ui.available_rect_before_wrap();
+                    let (board, repaint) = render_replay_board(ui, board_area, &replay, &pal, now);
+                    assert_eq!(repaint, animate);
+                    let (cs, step, _) = compute_board_geometry(board_area, replay.rows, replay.cols, replay.scale, replay.offset);
+                    let gap = step - cs;
+                    expected = Pos2::new(board.left() + 0.5 * step - gap * 0.5, board.top() + 0.5 * step - gap * 0.5);
+                });
             });
-        });
-        assert!(output.shapes.iter().any(|clipped| has_white_cursor(&clipped.shape, expected)));
+            assert!(output.shapes.iter().any(|clipped| has_white_cursor(&clipped.shape, expected)));
+        }
     }
 }
