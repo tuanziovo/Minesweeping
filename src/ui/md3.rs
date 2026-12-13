@@ -1158,47 +1158,7 @@ pub fn range_row(
     changed
 }
 
-/// 数字输入框 —— 对应网页版 `.custom-row input`。
-/// 规格：`padding:8px 10px; border:1px solid var(--border); border-radius:14px;
-///       background:var(--s0); text-align:center; font-size:14px; font-weight:700`
-///       background:var(--s0); text-align:center; font-size:14px; font-weight:700`
-pub fn num_field(
-    ui: &mut Ui,
-    id: egui::Id,
-    value: &mut usize,
-    min: usize,
-    max: usize,
-    pal: &Palette,
-) -> bool {
-    let mut buf = value.to_string();
-    let mut changed = false;
-    ui.scope(|ui| {
-        ui.visuals_mut().extreme_bg_color = pal.surface0;
-        ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0_f32, pal.border);
-        ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0_f32, pal.primary);
-        ui.visuals_mut().widgets.active.bg_stroke = Stroke::new(1.0_f32, pal.primary);
-        ui.visuals_mut().widgets.inactive.rounding = Rounding::same(14.0);
-        ui.visuals_mut().widgets.hovered.rounding = Rounding::same(14.0);
-        ui.visuals_mut().widgets.active.rounding = Rounding::same(14.0);
-        let resp = ui.add(
-            egui::TextEdit::singleline(&mut buf)
-                .id(id)
-                .horizontal_align(egui::Align::Center)
-                .font(FontId::new(14.0, FontFamily::Proportional))
-                .margin(egui::vec2(8.0, 9.0)),
-        );
-        if resp.changed() {
-            if let Ok(v) = buf.trim().parse::<usize>() {
-                let nv = v.clamp(min, max);
-                if nv != *value {
-                    *value = nv;
-                    changed = true;
-                }
-            }
-        }
-    });
-    changed
-}// ============================================================================
+// ============================================================================
 // 顶栏专用组件（带尺寸参数，适配响应式）
 // ============================================================================
 

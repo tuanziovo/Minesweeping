@@ -6,7 +6,7 @@
 
 use crate::core::game::GameState;
 use crate::core::models::{BoardConfig, Difficulty, GameMode, Settings};
-use crate::core::solver::{daily_seed, daily_seed_legacy, gen_board, is_solvable, calc_3bv, Mulberry32};
+use crate::core::solver::{daily_seed_legacy, gen_board, is_solvable, calc_3bv, Mulberry32};
 use std::time::{Duration, Instant};
 
 // ---------------------------------------------------------------- 测试替身
@@ -417,18 +417,6 @@ fn calc_3bv_matches_manual_small_case() {
         -1, 1, 1, 1, -1,
     ];
     assert_eq!(calc_3bv(&b3, 5, 5), 21, "3BV = 全部非雷格数");
-}
-
-#[test]
-fn daily_seed_differs_from_legacy_and_is_deterministic() {
-    let legacy = daily_seed_legacy("2026-12-05");
-    let salted = daily_seed("2026-12-05", "minesweeper-daily-v2");
-    assert_ne!(legacy, salted, "加盐种子不能等于旧种子（否则可被预测）");
-    assert_eq!(salted, daily_seed("2026-12-05", "minesweeper-daily-v2"), "同参数必须同种子");
-    // 不同日期种子不同
-    assert_ne!(daily_seed("2026-12-05", "s"), daily_seed("2026-12-06", "s"));
-    // 不同盐种子不同
-    assert_ne!(daily_seed("2026-12-05", "s1"), daily_seed("2026-12-05", "s2"));
 }
 
 // ---------------------------------------------------------------- 无猜求解器

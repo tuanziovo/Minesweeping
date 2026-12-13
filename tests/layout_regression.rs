@@ -518,3 +518,31 @@ fn settings_and_modal_backdrops_block_underlying_buttons() {
         }
     }
 }
+
+#[test]
+fn number_keypad_fits_on_small_and_landscape_screens() {
+    use minesweeper_apk::core::models::*;
+    use minesweeper_apk::platform::android_input::NumberField;
+    use minesweeper_apk::ui::ui_settings as us;
+    let pal = theme::build_palette(&Default::default(), false);
+    for (w, h) in [(360.0, 300.0), (640.0, 320.0), (360.0, 780.0)] {
+        let mut harness = Harness::new(w, h);
+        let mut settings = Settings::default();
+        let mut ts = ThemeState::default();
+        us::open_number_keypad(&harness.ctx, NumberField::CustomRows, "自定义行数（5 ~ 100）", "16", false);
+        let shapes = harness.settle(|c| {
+            us::draw_settings(c, &pal, &mut settings, &mut ts, true);
+        });
+        assert!(us::is_number_keypad_open(&harness.ctx), "keypad should remain open at {w}x{h}");
+        let cancel_rect = assert_visible_text(&shapes, "取消");
+        let ok_rect = assert_visible_text(&shapes, "确定");
+        assert!(harness.screen.contains_rect(cancel_rect), "cancel outside screen at {w}x{h}: {cancel_rect:?}");
+        assert!(harness.screen.contains_rect(ok_rect), "ok outside screen at {w}x{h}: {ok_rect:?}");
+        assert_horizontal_text_fits(&shapes);
+
+        harness.click(ok_rect.center(), |c| {
+            us::draw_settings(c, &pal, &mut settings, &mut ts, true);
+        });
+        assert!(!us::is_number_keypad_open(&harness.ctx), "clicking 确定 should close keypad at {w}x{h}");
+    }
+}

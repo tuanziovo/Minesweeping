@@ -17,6 +17,20 @@ use egui::{Align2, Color32, FontFamily, FontId, Pos2, Rect, Rounding, Sense, Str
 // #settings-overlay 设置面板
 // ============================================================================
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportApplyMode {
+    Merge,
+    Overwrite,
+}
+
+#[derive(Clone)]
+pub struct PendingImportPayload {
+    pub settings: Option<Settings>,
+    pub meta: Option<crate::core::models::MetaData>,
+    pub theme: Option<ThemeState>,
+    pub mode: ImportApplyMode,
+}
+
 /// 设置面板交互结果。
 #[derive(Default)]
 pub struct SettingsAction {
@@ -25,6 +39,13 @@ pub struct SettingsAction {
     pub open_theme: bool,
     pub apply_custom: bool,
     pub reset_all: bool,
+    pub export_data: bool,
+    pub export_file: bool,
+    pub export_include_replays: bool,
+    pub import_file: bool,
+    pub export_crash_log: bool,
+    pub import_json: Option<String>,
+    pub apply_import: Option<PendingImportPayload>,
     pub changed: bool,
 }
 
@@ -115,9 +136,6 @@ pub fn draw_settings(
     draw_sheet(&painter, rect, pal, &SETTINGS_SPEC, pal.surface1);
 
     let mut act = SettingsAction::default();
-    if apply_pending_android_input(settings) {
-        act.changed = true;
-    }
     let ui = layer_ui(ctx, "settings_ui", rect);
 
     // --- .settings-header{padding:16px 20px 10px} ---
@@ -363,14 +381,13 @@ pub fn draw_settings(
         let field_gap = 8.0;
         let field_w = (cf_rect.width() - 20.0 - field_gap * 2.0) / 3.0;
         let max_mines = (settings.custom_rows * settings.custom_cols).saturating_sub(9).max(1);
-        let mine_lbl = "雷数";
-        let labels = ["行", "列", mine_lbl];
-        let mut vals = [
+        let mine_lbl = format!("雷 ≤{}", max_mines);
+        let labels = ["行", "列", mine_lbl.as_str()];
+        let vals = [
             settings.custom_rows,
             settings.custom_cols,
             settings.custom_mines,
         ];
-        let bounds = [(5usize, 100usize), (5, 100), (1, max_mines)];
         for i in 0..3 {
             let fx = cf_rect.left() + 10.0 + i as f32 * (field_w + field_gap);
             p.text_w(
@@ -394,7 +411,7 @@ pub fn draw_settings(
                 1 => "自定义列数（5 ~ 100）".to_string(),
                 _ => format!("自定义雷数（1 ~ {}）", max_mines),
             };
-            if draw_number_input_box(
+            draw_number_input_box(
                 ctx,
                 &mut body,
                 p,
@@ -406,23 +423,12 @@ pub fn draw_settings(
                 &vals[i].to_string(),
                 pal.on_bg,
                 false,
-                |raw| {
-                    if let Ok(v) = raw.trim().parse::<usize>() {
-                        let nv = v.clamp(bounds[i].0, bounds[i].1);
-                        if nv != vals[i] {
-                            vals[i] = nv;
-                            return true;
-                        }
-                    }
-                    false
-                },
-            ) {
-                act.changed = true;
-            }
+            );
         }
-        settings.custom_rows = vals[0];
-        settings.custom_cols = vals[1];
-        settings.custom_mines = vals[2];
+        settings.custom_rows = vals[0].clamp(5, 100);
+        settings.custom_cols = vals[1].clamp(5, 100);
+        let clamped_max = (settings.custom_rows * settings.custom_cols).saturating_sub(9).max(1);
+        settings.custom_mines = vals[2].clamp(1, clamped_max);
 
         // `.density-hint` —— 对应网页版 `updateDensityHint()`：
         //   ratio > 0.5                       → `.error`（mine-bg / mine-fg）「雷密度 N%，过高」
@@ -635,7 +641,7 @@ pub fn draw_settings(
         );
         let init_str = format!("{:.1}", settings.noguess_time_seconds);
         let disp_str = format!("{:.1} 秒", settings.noguess_time_seconds);
-        if draw_number_input_box(
+        draw_number_input_box(
             ctx,
             &mut body,
             p,
@@ -647,21 +653,7 @@ pub fn draw_settings(
             &init_str,
             pal.primary,
             true,
-            |raw| {
-                if let Ok(v) = raw.trim().parse::<f32>() {
-                    if v.is_finite() {
-                        let nv = ((v.clamp(0.1, 30.0)) * 10.0).round() / 10.0;
-                        if (nv - settings.noguess_time_seconds).abs() > 1e-4 {
-                            settings.noguess_time_seconds = nv;
-                            return true;
-                        }
-                    }
-                }
-                false
-            },
-        ) {
-            act.changed = true;
-        }
+        );
     }
     y += rule_h + section_gap;
 
@@ -831,61 +823,177 @@ pub fn draw_settings(
     }
     y += op_h + section_gap;
 
-    // === 区块 5：其他（重置）===
-    let other_h = label_h + TOUCH_TARGET + 14.0;
+    // === 区块 5：其他（数据互通、崩溃日志与重置）===
+    let has_crash = crate::platform::storage::has_crash_log();
+    let replay_inc_key = egui::Id::new("export_include_replays");
+    let mut include_replays: bool = ctx.data(|d| d.get_temp(replay_inc_key)).unwrap_or(false);
+    act.export_include_replays = include_replays;
+
+    let mut other_h = label_h + 44.0 + TOUCH_TARGET + 10.0 + TOUCH_TARGET + 10.0 + TOUCH_TARGET + 34.0;
+    if has_crash {
+        other_h += TOUCH_TARGET + 10.0;
+    }
     let sec5 = Rect::from_min_size(Pos2::new(content_rect.left(), y), Vec2::new(inner_w, other_h));
     p.rect_filled(sec5, Rounding::same(24.0), pal.surface2);
     draw_section_header(p, content_rect.left(), y, "其他", pal);
     {
-        // `color:var(--err); border-color:var(--err)` 全宽按钮
-        let br = Rect::from_min_size(
-            Pos2::new(content_rect.left() + 16.0, y + label_h),
-            Vec2::new(inner_w - 32.0, TOUCH_TARGET),
+        let mut oy = y + label_h;
+        let row_w = inner_w - 32.0;
+
+        // 导出是否包含回放开关
+        let inc_r = Rect::from_min_size(Pos2::new(content_rect.left() + 16.0, oy), Vec2::new(row_w, 40.0));
+        p.text_w(
+            Pos2::new(inc_r.left() + 4.0, inc_r.center().y),
+            Align2::LEFT_CENTER,
+            "导出包含回放（体积较大）",
+            FontId::new(13.0, crate::ui::md3::wf(600)),
+            pal.on_bg,
         );
+        let sw = Rect::from_min_size(Pos2::new(inc_r.right() - 52.0, inc_r.center().y - 16.0), Vec2::new(52.0, 32.0));
+        if draw_md3_switch(&body, p, sw, inc_r, "inc_replays_sw", include_replays, pal) {
+            include_replays = !include_replays;
+            ctx.data_mut(|d| d.insert_temp(replay_inc_key, include_replays));
+            act.export_include_replays = include_replays;
+        }
+        oy += 44.0;
+
+        let half_w = (row_w - 10.0) * 0.5;
+        let exp_file_r = Rect::from_min_size(Pos2::new(content_rect.left() + 16.0, oy), Vec2::new(half_w, TOUCH_TARGET));
+        let exp_clip_r = Rect::from_min_size(Pos2::new(exp_file_r.right() + 10.0, oy), Vec2::new(half_w, TOUCH_TARGET));
+        let exp_file_resp = body.interact(exp_file_r, body.id().with("export_file"), Sense::click());
+        let exp_clip_resp = body.interact(exp_clip_r, body.id().with("export_data"), Sense::click());
+        for (r, resp, lbl) in [(exp_file_r, &exp_file_resp, "导出文件"), (exp_clip_r, &exp_clip_resp, "复制 JSON")] {
+            if resp.hovered() {
+                p.rect_filled(r, Rounding::same(999.0), theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08));
+            }
+            p.rect_stroke(r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
+            p.text_w(r.center(), Align2::CENTER_CENTER, lbl, FontId::new(13.0, crate::ui::md3::wf(600)), pal.primary);
+        }
+        if exp_file_resp.clicked() {
+            act.export_file = true;
+        }
+        if exp_clip_resp.clicked() {
+            act.export_data = true;
+        }
+        oy += TOUCH_TARGET + 10.0;
+
+        let imp_r = Rect::from_min_size(Pos2::new(content_rect.left() + 16.0, oy), Vec2::new(row_w, TOUCH_TARGET));
+        let imp_resp = body.interact(imp_r, body.id().with("import_data"), Sense::click());
+        if imp_resp.hovered() {
+            p.rect_filled(imp_r, Rounding::same(999.0), theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08));
+        }
+        p.rect_stroke(imp_r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
+        p.text_w(imp_r.center(), Align2::CENTER_CENTER, "导入数据", FontId::new(13.0, crate::ui::md3::wf(600)), pal.primary);
+        if imp_resp.clicked() {
+            open_data_import_modal(ctx);
+        }
+        oy += TOUCH_TARGET + 10.0;
+
+        if has_crash {
+            let cr_r = Rect::from_min_size(Pos2::new(content_rect.left() + 16.0, oy), Vec2::new(row_w, TOUCH_TARGET));
+            let cr_resp = body.interact(cr_r, body.id().with("export_crash_log"), Sense::click());
+            if cr_resp.hovered() {
+                p.rect_filled(cr_r, Rounding::same(999.0), theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08));
+            }
+            p.rect_stroke(cr_r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
+            p.text_w(cr_r.center(), Align2::CENTER_CENTER, "导出崩溃日志", FontId::new(13.0, crate::ui::md3::wf(600)), pal.primary);
+            if cr_resp.clicked() {
+                act.export_crash_log = true;
+            }
+            oy += TOUCH_TARGET + 10.0;
+        }
+
+        // `color:var(--err); border-color:var(--err)` 全宽按钮
+        let br = Rect::from_min_size(Pos2::new(content_rect.left() + 16.0, oy), Vec2::new(row_w, TOUCH_TARGET));
         let resp = body.interact(br, body.id().with("reset_settings"), Sense::click());
         if resp.hovered() {
-            p.rect_filled(
-                br,
-                Rounding::same(999.0),
-                theme::mix_opaque(pal.error, Color32::TRANSPARENT, 0.08),
-            );
+            p.rect_filled(br, Rounding::same(999.0), theme::mix_opaque(pal.error, Color32::TRANSPARENT, 0.08));
         }
         p.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0_f32, pal.error));
-        p.text_w(
-            br.center(),
-            Align2::CENTER_CENTER,
-            "重置所有设置",
-            FontId::new(13.0, crate::ui::md3::wf(600)),
-            pal.error,
-        );
+        p.text_w(br.center(), Align2::CENTER_CENTER, "重置所有设置", FontId::new(13.0, crate::ui::md3::wf(600)), pal.error);
         if resp.clicked() {
             act.reset_all = true;
         }
+        oy += TOUCH_TARGET + 10.0;
+
+        p.text_w(
+            Pos2::new(content_rect.left() + inner_w * 0.5, oy + 8.0),
+            Align2::CENTER_CENTER,
+            &format!("v{} · 点按翻开 · 长按插旗 · 双指缩放 · 双击复位", env!("CARGO_PKG_VERSION")),
+            FontId::new(11.0, crate::ui::md3::wf(500)),
+            pal.on_variant,
+        );
     }
     let total = (y + other_h) - base_y + 16.0;
     ctx.data_mut(|d| d.insert_temp(scroll_id, (scroll, total)));
+    if draw_number_keypad_modal(ctx, pal, settings) {
+        act.changed = true;
+    }
+    let (imp_json, imp_file) = draw_data_import_modal(ctx, pal);
+    if let Some(json) = imp_json {
+        act.import_json = Some(json);
+    }
+    if imp_file {
+        act.import_file = true;
+    }
+    if let Some(payload) = draw_data_import_confirm_modal(ctx, pal) {
+        act.apply_import = Some(payload);
+    }
     act
 }
 
 // ============================================================================
-// 系统数字输入（Android 调起原生软键盘对话框 / 桌面端行内 TextEdit）
+// 内置 MD3 数字键盘弹窗（全平台统一，不触发窗口失焦与 JNI 弹窗）
 // ============================================================================
 
-#[cfg(not(target_os = "android"))]
+const NUMBER_KEYPAD_KEY: &str = "settings_number_keypad_state";
+
 #[derive(Clone, Debug)]
-struct DesktopNumberEdit {
+struct NumberKeypadState {
     field: crate::platform::android_input::NumberField,
+    title: String,
     buf: String,
-    just_opened: bool,
+    allow_decimal: bool,
+    replace_on_next_digit: bool,
 }
 
-#[cfg(not(target_os = "android"))]
-const DESKTOP_EDIT_KEY: &str = "settings_desktop_number_edit";
+/// 当前是否有内置数字键盘弹窗处于打开状态。
+pub fn is_number_keypad_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<NumberKeypadState>(egui::Id::new(NUMBER_KEYPAD_KEY)).is_some())
+}
 
-fn apply_pending_android_input(settings: &mut Settings) -> bool {
-    let Some((field, raw)) = crate::platform::android_input::take_pending_input() else {
-        return false;
-    };
+/// 关闭并清理内置数字键盘弹窗状态（离开设置页时调用）。
+pub fn close_number_keypad(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<NumberKeypadState>(egui::Id::new(NUMBER_KEYPAD_KEY)));
+}
+
+pub fn open_number_keypad(
+    ctx: &egui::Context,
+    field: crate::platform::android_input::NumberField,
+    title: &str,
+    initial: &str,
+    allow_decimal: bool,
+) {
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new(NUMBER_KEYPAD_KEY),
+            NumberKeypadState {
+                field,
+                title: title.to_string(),
+                buf: initial.to_string(),
+                allow_decimal,
+                replace_on_next_digit: true,
+            },
+        );
+    });
+}
+
+/// 将字符串结果应用到对应设置项，并在行/列改变后立即重夹雷数。
+pub fn apply_number_field_str(
+    settings: &mut Settings,
+    field: crate::platform::android_input::NumberField,
+    raw: &str,
+) -> bool {
     let trimmed = raw.trim();
     match field {
         crate::platform::android_input::NumberField::CustomRows => {
@@ -938,7 +1046,7 @@ fn apply_pending_android_input(settings: &mut Settings) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_number_input_box<F>(
+fn draw_number_input_box(
     ctx: &egui::Context,
     body: &mut egui::Ui,
     p: &egui::Painter,
@@ -950,55 +1058,7 @@ fn draw_number_input_box<F>(
     initial_text: &str,
     text_color: Color32,
     allow_decimal: bool,
-    mut on_commit: F,
-) -> bool
-where
-    F: FnMut(&str) -> bool,
-{
-    #[cfg(not(target_os = "android"))]
-    {
-        let edit_id = egui::Id::new(DESKTOP_EDIT_KEY);
-        let editing = ctx.data(|d| {
-            d.get_temp::<DesktopNumberEdit>(edit_id)
-                .filter(|st| st.field == field)
-        });
-        if let Some(mut st) = editing {
-            p.rect_filled(rect, Rounding::same(14.0), pal.surface0);
-            p.rect_stroke(rect, Rounding::same(14.0), Stroke::new(1.5_f32, pal.primary));
-            let mut edit_ui = body.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(rect.shrink2(Vec2::new(6.0, 4.0)))
-                    .layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)),
-            );
-            let te_id = edit_ui.id().with(("desktop_te", field as i32));
-            let resp = edit_ui.add(
-                egui::TextEdit::singleline(&mut st.buf)
-                    .id(te_id)
-                    .horizontal_align(egui::Align::Center)
-                    .font(FontId::new(14.0, crate::ui::md3::wf(700)))
-                    .text_color(text_color)
-                    .frame(false),
-            );
-            if st.just_opened {
-                resp.request_focus();
-                st.just_opened = false;
-            }
-            let enter = ctx.input(|i| i.key_pressed(egui::Key::Enter));
-            let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-            if esc {
-                ctx.data_mut(|d| d.remove::<DesktopNumberEdit>(edit_id));
-                return false;
-            }
-            if enter || resp.lost_focus() {
-                let changed = on_commit(&st.buf);
-                ctx.data_mut(|d| d.remove::<DesktopNumberEdit>(edit_id));
-                return changed;
-            }
-            ctx.data_mut(|d| d.insert_temp(edit_id, st));
-            return false;
-        }
-    }
-
+) {
     p.rect_filled(rect, Rounding::same(14.0), pal.surface0);
     p.rect_stroke(rect, Rounding::same(14.0), Stroke::new(1.0_f32, pal.border));
     p.text_w(
@@ -1010,33 +1070,527 @@ where
     );
     let resp = body.interact(rect, body.id().with(("num_input", field as i32)), Sense::click());
     if resp.clicked() {
-        #[cfg(target_os = "android")]
-        {
-            let _ = &mut on_commit;
-            crate::platform::android_input::open_number_input(
-                ctx,
-                field,
-                dialog_title,
-                initial_text,
-                allow_decimal,
-            );
+        open_number_keypad(ctx, field, dialog_title, initial_text, allow_decimal);
+    }
+}
+
+fn push_keypad_char(st: &mut NumberKeypadState, ch: char) {
+    if ch == '.' {
+        if !st.allow_decimal {
+            return;
         }
-        #[cfg(not(target_os = "android"))]
-        {
-            let _ = (dialog_title, allow_decimal);
-            ctx.data_mut(|d| {
-                d.insert_temp(
-                    egui::Id::new(DESKTOP_EDIT_KEY),
-                    DesktopNumberEdit {
-                        field,
-                        buf: initial_text.to_string(),
-                        just_opened: true,
-                    },
-                );
-            });
+        if st.replace_on_next_digit {
+            st.buf = "0.".to_string();
+            st.replace_on_next_digit = false;
+        } else if !st.buf.contains('.') && st.buf.len() < 8 {
+            if st.buf.is_empty() {
+                st.buf.push('0');
+            }
+            st.buf.push('.');
+        }
+        return;
+    }
+    if ch.is_ascii_digit() {
+        if st.replace_on_next_digit {
+            st.buf.clear();
+            st.replace_on_next_digit = false;
+        }
+        if st.buf.len() < 8 {
+            if st.buf == "0" {
+                st.buf.clear();
+            }
+            st.buf.push(ch);
         }
     }
+}
+
+fn draw_number_keypad_modal(
+    ctx: &egui::Context,
+    pal: &Palette,
+    settings: &mut Settings,
+) -> bool {
+    let id = egui::Id::new(NUMBER_KEYPAD_KEY);
+    let Some(mut st) = ctx.data(|d| d.get_temp::<NumberKeypadState>(id)) else {
+        return false;
+    };
+
+    let mut confirm = false;
+    let mut cancel = false;
+    let mut typed_chars: Vec<char> = Vec::new();
+    let mut backspace = false;
+    ctx.input(|i| {
+        if i.key_pressed(egui::Key::Escape) {
+            cancel = true;
+        } else if i.key_pressed(egui::Key::Enter) {
+            confirm = true;
+        } else if i.key_pressed(egui::Key::Backspace) {
+            backspace = true;
+        }
+        for ev in &i.events {
+            if let egui::Event::Text(text) = ev {
+                for ch in text.chars() {
+                    if ch.is_ascii_digit() || ch == '.' {
+                        typed_chars.push(ch);
+                    }
+                }
+            }
+        }
+    });
+    for ch in typed_chars {
+        push_keypad_char(&mut st, ch);
+    }
+    if backspace {
+        if st.replace_on_next_digit {
+            st.buf.clear();
+            st.replace_on_next_digit = false;
+        } else {
+            st.buf.pop();
+        }
+    }
+
+    let screen = crate::ui::md3::safe_content_rect(ctx);
+    let pw = (screen.width() - 32.0).min(312.0).max(200.0);
+    let max_ph = (screen.height() - 16.0).max(160.0);
+    let compact = max_ph < 410.0;
+    let pad = if max_ph < 350.0 { 12.0 } else { 18.0 };
+    let title_h = if max_ph < 330.0 { 24.0 } else { 32.0 };
+    let disp_h = if max_ph < 330.0 { 36.0 } else if compact { 42.0 } else { 50.0 };
+    let gap_v = if max_ph < 350.0 { 8.0 } else { 14.0 };
+    let gap = if max_ph < 330.0 { 5.0 } else { 8.0 };
+    let btn_h = if max_ph < 270.0 { 36.0 } else { TOUCH_TARGET };
+    let fixed_h = pad * 2.0 + title_h + disp_h + gap_v * 2.0 + 3.0 * gap + btn_h;
+    let key_h = ((max_ph - fixed_h) / 4.0).clamp(30.0, 48.0);
+    let needed_h = fixed_h + 4.0 * key_h;
+    let ph = needed_h.min(max_ph);
+    let pr = Rect::from_center_size(screen.center(), Vec2::new(pw, ph));
+    if backdrop_click_outside(ctx, "nk", pr) {
+        cancel = true;
+    }
+
+    let p_full = crate::ui::ui_pages::ordered_painter(ctx, "nk_panel");
+    p_full.rect_filled(pr, Rounding::same(24.0), pal.surface1);
+    p_full.rect_stroke(pr, Rounding::same(24.0), Stroke::new(1.0_f32, pal.border));
+
+    let clip_r = pr.shrink(4.0);
+    let mut ui = crate::ui::ui_pages::layer_ui_over(ctx, "nk_ui", clip_r);
+    ui.set_clip_rect(clip_r);
+    let nk_scroll_id = egui::Id::new("nk_modal_scroll");
+    let max_scroll = (needed_h - ph).max(0.0);
+    let mut nk_scroll: f32 = if max_scroll > 0.0 {
+        ctx.data(|d| d.get_temp(nk_scroll_id)).unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    if max_scroll > 0.0 {
+        let drag = ui.interact(clip_r, ui.id().with("nk_drag"), Sense::drag());
+        nk_scroll -= drag.drag_delta().y;
+        if ui.rect_contains_pointer(clip_r) {
+            nk_scroll -= ctx.input(|i| i.smooth_scroll_delta.y);
+        }
+        nk_scroll = nk_scroll.clamp(0.0, max_scroll);
+        ctx.data_mut(|d| d.insert_temp(nk_scroll_id, nk_scroll));
+    }
+
+    let p = p_full.with_clip_rect(clip_r);
+    let left = pr.left() + pad;
+    let inner_w = pr.width() - pad * 2.0;
+    let mut y = pr.top() + pad - nk_scroll;
+
+    p.text_w(
+        Pos2::new(left, y + title_h * 0.4),
+        Align2::LEFT_CENTER,
+        st.title.as_str(),
+        FontId::new(15.0, crate::ui::md3::wf(700)),
+        pal.on_bg,
+    );
+    y += title_h;
+
+    // 数值显示框
+    let disp_r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(inner_w, disp_h));
+    p.rect_filled(disp_r, Rounding::same(14.0), pal.surface0);
+    p.rect_stroke(disp_r, Rounding::same(14.0), Stroke::new(1.5_f32, pal.primary));
+    let shown_buf = if st.buf.is_empty() { "0" } else { st.buf.as_str() };
+    p.text_w(
+        disp_r.center(),
+        Align2::CENTER_CENTER,
+        shown_buf,
+        FontId::new(if disp_h < 42.0 { 18.0 } else { 22.0 }, crate::ui::md3::wf(700)),
+        if st.buf.is_empty() { pal.on_variant } else { pal.on_bg },
+    );
+    y += disp_h + gap_v;
+
+    // 3x4 数字键盘
+    let rows_keys: [[&str; 3]; 4] = [
+        ["1", "2", "3"],
+        ["4", "5", "6"],
+        ["7", "8", "9"],
+        [if st.allow_decimal { "." } else { "清空" }, "0", "退格"],
+    ];
+    let key_w = (inner_w - gap * 2.0) / 3.0;
+    for (r_idx, row) in rows_keys.iter().enumerate() {
+        for (c_idx, &key) in row.iter().enumerate() {
+            let kr = Rect::from_min_size(
+                Pos2::new(left + c_idx as f32 * (key_w + gap), y + r_idx as f32 * (key_h + gap)),
+                Vec2::new(key_w, key_h),
+            );
+            let resp = ui.interact(kr, ui.id().with(("nk_key", r_idx, c_idx)), Sense::click());
+            let is_fn = matches!(key, "清空" | "退格" | ".");
+            let bg = if resp.is_pointer_button_down_on() {
+                pal.secondary_container
+            } else if resp.hovered() {
+                pal.surface4
+            } else if is_fn {
+                pal.surface2
+            } else {
+                pal.surface3
+            };
+            p.rect_filled(kr, Rounding::same(14.0), bg);
+            p.text_w(
+                kr.center(),
+                Align2::CENTER_CENTER,
+                key,
+                FontId::new(if is_fn { 14.0 } else { 18.0 }, crate::ui::md3::wf(700)),
+                if is_fn { pal.primary } else { pal.on_bg },
+            );
+            if resp.clicked() {
+                match key {
+                    "清空" => {
+                        st.buf.clear();
+                        st.replace_on_next_digit = false;
+                    }
+                    "退格" => {
+                        if st.replace_on_next_digit {
+                            st.buf.clear();
+                            st.replace_on_next_digit = false;
+                        } else {
+                            st.buf.pop();
+                        }
+                    }
+                    "." => push_keypad_char(&mut st, '.'),
+                    d => {
+                        if let Some(ch) = d.chars().next() {
+                            push_keypad_char(&mut st, ch);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    y += 4.0 * key_h + 3.0 * gap + gap_v;
+
+    let bw = (inner_w - 10.0) * 0.5;
+    let cancel_r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(bw, btn_h));
+    let ok_r = Rect::from_min_size(Pos2::new(left + bw + 10.0, y), Vec2::new(bw, btn_h));
+    let cr = ui.interact(cancel_r, ui.id().with("nk_cancel"), Sense::click());
+    let okr = ui.interact(ok_r, ui.id().with("nk_ok"), Sense::click());
+    p.rect_stroke(cancel_r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
+    p.text_w(cancel_r.center(), Align2::CENTER_CENTER, "取消", FontId::new(14.0, crate::ui::md3::wf(600)), pal.primary);
+    p.rect_filled(ok_r, Rounding::same(999.0), pal.primary);
+    p.text_w(ok_r.center(), Align2::CENTER_CENTER, "确定", FontId::new(14.0, crate::ui::md3::wf(700)), pal.on_primary);
+    if cr.clicked() { cancel = true; }
+    if okr.clicked() { confirm = true; }
+
+    if cancel {
+        ctx.data_mut(|d| d.remove::<NumberKeypadState>(id));
+        return false;
+    }
+    if confirm {
+        let changed = apply_number_field_str(settings, st.field, &st.buf);
+        ctx.data_mut(|d| d.remove::<NumberKeypadState>(id));
+        return changed;
+    }
+    ctx.data_mut(|d| d.insert_temp(id, st));
     false
+}
+
+const DATA_IMPORT_KEY: &str = "settings_data_import_state";
+const DATA_IMPORT_CONFIRM_KEY: &str = "settings_data_import_confirm_state";
+
+#[derive(Clone, Debug, Default)]
+struct DataImportModalState {
+    buf: String,
+    err: Option<String>,
+}
+
+#[derive(Clone)]
+struct DataImportConfirmState {
+    settings: Option<Settings>,
+    meta: Option<crate::core::models::MetaData>,
+    theme: Option<ThemeState>,
+}
+
+/// 当前是否有数据导入弹窗（或确认弹窗）处于打开状态。
+pub fn is_data_import_modal_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| {
+        d.get_temp::<DataImportModalState>(egui::Id::new(DATA_IMPORT_KEY)).is_some()
+            || d.get_temp::<DataImportConfirmState>(egui::Id::new(DATA_IMPORT_CONFIRM_KEY)).is_some()
+    })
+}
+
+fn open_data_import_modal(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(DATA_IMPORT_KEY), DataImportModalState::default()));
+}
+
+/// 关闭并清理数据导入弹窗及确认弹窗状态。
+pub fn close_data_import_modal(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.remove::<DataImportModalState>(egui::Id::new(DATA_IMPORT_KEY));
+        d.remove::<DataImportConfirmState>(egui::Id::new(DATA_IMPORT_CONFIRM_KEY));
+    });
+}
+
+/// 解析成功后打开导入确认弹窗（提供合并/覆盖/取消）。
+pub fn open_data_import_confirm(
+    ctx: &egui::Context,
+    settings: Option<Settings>,
+    meta: Option<crate::core::models::MetaData>,
+    theme: Option<ThemeState>,
+) {
+    ctx.data_mut(|d| {
+        d.remove::<DataImportModalState>(egui::Id::new(DATA_IMPORT_KEY));
+        d.insert_temp(
+            egui::Id::new(DATA_IMPORT_CONFIRM_KEY),
+            DataImportConfirmState { settings, meta, theme },
+        );
+    });
+}
+
+/// 在数据导入弹窗中显示校验错误。
+pub fn set_data_import_error(ctx: &egui::Context, msg: String) {
+    ctx.data_mut(|d| {
+        if let Some(mut st) = d.get_temp::<DataImportModalState>(egui::Id::new(DATA_IMPORT_KEY)) {
+            st.err = Some(msg);
+            d.insert_temp(egui::Id::new(DATA_IMPORT_KEY), st);
+        }
+    });
+}
+
+fn draw_data_import_modal(ctx: &egui::Context, pal: &Palette) -> (Option<String>, bool) {
+    let id = egui::Id::new(DATA_IMPORT_KEY);
+    let Some(mut st) = ctx.data(|d| d.get_temp::<DataImportModalState>(id)) else {
+        return (None, false);
+    };
+
+    let mut cancel = false;
+    let mut submit = false;
+    let mut pick_file = false;
+    ctx.input(|i| {
+        if i.key_pressed(egui::Key::Escape) {
+            cancel = true;
+        }
+    });
+
+    let screen = crate::ui::md3::safe_content_rect(ctx);
+    let pw = (screen.width() - 32.0).min(380.0).max(220.0);
+    let ph = (screen.height() - 24.0).min(368.0).max(240.0);
+    let pr = Rect::from_center_size(screen.center(), Vec2::new(pw, ph));
+    if backdrop_click_outside(ctx, "imp", pr) {
+        cancel = true;
+    }
+
+    let p = crate::ui::ui_pages::ordered_painter(ctx, "imp_panel");
+    p.rect_filled(pr, Rounding::same(24.0), pal.surface1);
+    p.rect_stroke(pr, Rounding::same(24.0), Stroke::new(1.0_f32, pal.border));
+
+    let mut ui = crate::ui::ui_pages::layer_ui_over(ctx, "imp_ui", pr);
+    let left = pr.left() + 18.0;
+    let inner_w = pr.width() - 36.0;
+    let mut y = pr.top() + 18.0;
+
+    p.text_w(
+        Pos2::new(left, y + 12.0),
+        Align2::LEFT_CENTER,
+        "导入数据（JSON）",
+        FontId::new(15.0, crate::ui::md3::wf(700)),
+        pal.on_bg,
+    );
+    y += 32.0;
+
+    // 快捷来源：从文件选择 / 从剪贴板读取
+    let src_w = (inner_w - 10.0) * 0.5;
+    let file_r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(src_w, 40.0));
+    let clip_r = Rect::from_min_size(Pos2::new(file_r.right() + 10.0, y), Vec2::new(src_w, 40.0));
+    let file_resp = ui.interact(file_r, ui.id().with("imp_pick_file"), Sense::click());
+    let clip_resp = ui.interact(clip_r, ui.id().with("imp_read_clip"), Sense::click());
+    for (r, resp, lbl) in [(file_r, &file_resp, "从文件选择"), (clip_r, &clip_resp, "粘贴剪贴板")] {
+        if resp.hovered() {
+            p.rect_filled(r, Rounding::same(999.0), theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08));
+        }
+        p.rect_stroke(r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
+        p.text_w(r.center(), Align2::CENTER_CENTER, lbl, FontId::new(12.0, crate::ui::md3::wf(600)), pal.primary);
+    }
+    if file_resp.clicked() {
+        pick_file = true;
+    }
+    if clip_resp.clicked() {
+        if let Some(txt) = crate::platform::android_input::read_clipboard_android() {
+            if txt.trim().is_empty() {
+                st.err = Some("系统剪贴板为空".to_string());
+            } else {
+                st.buf = txt;
+                st.err = None;
+            }
+        } else {
+            st.err = Some("请直接在下方输入框按 Ctrl+V 粘贴，或点击「从文件选择」".to_string());
+        }
+    }
+    y += 48.0;
+
+    let err_h = if st.err.is_some() { 24.0 } else { 0.0 };
+    let box_h = (pr.bottom() - 18.0 - TOUCH_TARGET - 12.0 - err_h - y).max(68.0);
+    let box_r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(inner_w, box_h));
+    p.rect_filled(box_r, Rounding::same(14.0), pal.surface0);
+    p.rect_stroke(box_r, Rounding::same(14.0), Stroke::new(1.0_f32, pal.border));
+    let mut edit_ui = ui.new_child(egui::UiBuilder::new().max_rect(box_r.shrink(8.0)));
+    egui::ScrollArea::vertical()
+        .id_salt("imp_scroll")
+        .max_height(box_h - 16.0)
+        .show(&mut edit_ui, |eui| {
+            let te = egui::TextEdit::multiline(&mut st.buf)
+                .desired_width(f32::INFINITY)
+                .frame(false)
+                .hint_text("粘贴导出的 JSON，或网页版设置/战绩/主题 JSON");
+            if eui.add(te).changed() {
+                st.err = None;
+            }
+        });
+    y += box_h + 6.0;
+
+    if let Some(err) = &st.err {
+        p.text_w(
+            Pos2::new(left, y + 9.0),
+            Align2::LEFT_CENTER,
+            err.as_str(),
+            FontId::new(12.0, crate::ui::md3::wf(600)),
+            pal.error,
+        );
+        y += err_h;
+    } else {
+        y += 6.0;
+    }
+
+    let bw = (inner_w - 10.0) * 0.5;
+    let btn_y = (pr.bottom() - 18.0 - TOUCH_TARGET).max(y);
+    let cancel_r = Rect::from_min_size(Pos2::new(left, btn_y), Vec2::new(bw, TOUCH_TARGET));
+    let ok_r = Rect::from_min_size(Pos2::new(left + bw + 10.0, btn_y), Vec2::new(bw, TOUCH_TARGET));
+    let cr = ui.interact(cancel_r, ui.id().with("imp_cancel"), Sense::click());
+    let okr = ui.interact(ok_r, ui.id().with("imp_ok"), Sense::click());
+    p.rect_stroke(cancel_r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
+    p.text_w(cancel_r.center(), Align2::CENTER_CENTER, "取消", FontId::new(14.0, crate::ui::md3::wf(600)), pal.primary);
+    p.rect_filled(ok_r, Rounding::same(999.0), pal.primary);
+    p.text_w(ok_r.center(), Align2::CENTER_CENTER, "下一步", FontId::new(14.0, crate::ui::md3::wf(700)), pal.on_primary);
+    if cr.clicked() { cancel = true; }
+    if okr.clicked() { submit = true; }
+
+    if cancel {
+        ctx.data_mut(|d| d.remove::<DataImportModalState>(id));
+        return (None, false);
+    }
+    if pick_file {
+        ctx.data_mut(|d| d.insert_temp(id, st));
+        return (None, true);
+    }
+    if submit {
+        if st.buf.trim().is_empty() {
+            st.err = Some("请先读取剪贴板、选择文件或粘贴 JSON".to_string());
+            ctx.data_mut(|d| d.insert_temp(id, st));
+            return (None, false);
+        }
+        let payload = st.buf.clone();
+        ctx.data_mut(|d| d.insert_temp(id, st));
+        return (Some(payload), false);
+    }
+    ctx.data_mut(|d| d.insert_temp(id, st));
+    (None, false)
+}
+
+fn draw_data_import_confirm_modal(ctx: &egui::Context, pal: &Palette) -> Option<PendingImportPayload> {
+    let id = egui::Id::new(DATA_IMPORT_CONFIRM_KEY);
+    let st = ctx.data(|d| d.get_temp::<DataImportConfirmState>(id))?;
+
+    let mut cancel = false;
+    ctx.input(|i| {
+        if i.key_pressed(egui::Key::Escape) {
+            cancel = true;
+        }
+    });
+
+    let screen = crate::ui::md3::safe_content_rect(ctx);
+    let pw = (screen.width() - 32.0).min(360.0).max(220.0);
+    let ph = (screen.height() - 24.0).min(278.0).max(210.0);
+    let pr = Rect::from_center_size(screen.center(), Vec2::new(pw, ph));
+    if backdrop_click_outside(ctx, "imp_cfm", pr) {
+        cancel = true;
+    }
+
+    let p = crate::ui::ui_pages::ordered_painter(ctx, "imp_cfm_panel");
+    p.rect_filled(pr, Rounding::same(24.0), pal.surface1);
+    p.rect_stroke(pr, Rounding::same(24.0), Stroke::new(1.0_f32, pal.border));
+
+    let ui = crate::ui::ui_pages::layer_ui_over(ctx, "imp_cfm_ui", pr);
+    let left = pr.left() + 18.0;
+    let inner_w = pr.width() - 36.0;
+    let mut y = pr.top() + 18.0;
+
+    p.text_w(
+        Pos2::new(left, y + 12.0),
+        Align2::LEFT_CENTER,
+        "确认导入数据",
+        FontId::new(16.0, crate::ui::md3::wf(700)),
+        pal.on_bg,
+    );
+    y += 34.0;
+
+    let mut parts: Vec<String> = Vec::new();
+    if st.settings.is_some() {
+        parts.push("• 游戏设置".to_string());
+    }
+    if let Some(m) = &st.meta {
+        parts.push(format!("• 战绩（{} 局 / {} 条历史）", m.played, m.hist.len()));
+    }
+    if st.theme.is_some() {
+        parts.push("• 主题配色".to_string());
+    }
+    parts.push("导入前会自动备份当前本地数据（.pre_import.bak）。".to_string());
+    let summary = parts.join("\n");
+    y = wrapped_text(&p, Pos2::new(left, y), summary, 13.0, pal.on_variant, inner_w).bottom() + 14.0;
+
+    let mut chosen: Option<ImportApplyMode> = None;
+    let btn_y = (pr.bottom() - 18.0 - TOUCH_TARGET * 2.0 - 8.0).max(y);
+    let half_w = (inner_w - 10.0) * 0.5;
+    let merge_r = Rect::from_min_size(Pos2::new(left, btn_y), Vec2::new(half_w, TOUCH_TARGET));
+    let over_r = Rect::from_min_size(Pos2::new(merge_r.right() + 10.0, btn_y), Vec2::new(half_w, TOUCH_TARGET));
+    let cancel_r = Rect::from_min_size(Pos2::new(left, btn_y + TOUCH_TARGET + 8.0), Vec2::new(inner_w, TOUCH_TARGET));
+
+    let mr = ui.interact(merge_r, ui.id().with("imp_merge"), Sense::click());
+    let or = ui.interact(over_r, ui.id().with("imp_over"), Sense::click());
+    let cr = ui.interact(cancel_r, ui.id().with("imp_cfm_cancel"), Sense::click());
+
+    p.rect_filled(merge_r, Rounding::same(999.0), pal.primary);
+    p.text_w(merge_r.center(), Align2::CENTER_CENTER, "合并战绩并导入", FontId::new(13.0, crate::ui::md3::wf(700)), pal.on_primary);
+    p.rect_stroke(over_r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.error));
+    p.text_w(over_r.center(), Align2::CENTER_CENTER, "覆盖本地数据", FontId::new(13.0, crate::ui::md3::wf(600)), pal.error);
+    p.rect_stroke(cancel_r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
+    p.text_w(cancel_r.center(), Align2::CENTER_CENTER, "取消", FontId::new(13.0, crate::ui::md3::wf(600)), pal.primary);
+
+    if mr.clicked() { chosen = Some(ImportApplyMode::Merge); }
+    if or.clicked() { chosen = Some(ImportApplyMode::Overwrite); }
+    if cr.clicked() { cancel = true; }
+
+    if cancel {
+        ctx.data_mut(|d| d.remove::<DataImportConfirmState>(id));
+        return None;
+    }
+    if let Some(mode) = chosen {
+        ctx.data_mut(|d| d.remove::<DataImportConfirmState>(id));
+        return Some(PendingImportPayload {
+            settings: st.settings,
+            meta: st.meta,
+            theme: st.theme,
+            mode,
+        });
+    }
+    None
 }
 
 // ============================================================================
@@ -2124,6 +2678,11 @@ pub fn is_color_picker_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<ColorPickerState>(egui::Id::new(COLOR_PICKER_KEY)).is_some())
 }
 
+/// 关闭并清理自定义主色选择器弹窗状态。
+pub fn close_color_picker(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<ColorPickerState>(egui::Id::new(COLOR_PICKER_KEY)));
+}
+
 fn open_color_picker(ctx: &egui::Context, rgb: [u8; 3]) {
     let (h, s, l) = theme::rgb_to_hsl(rgb);
     let l = l.clamp(15.0, 80.0);
@@ -2289,4 +2848,61 @@ fn draw_color_picker_modal(
     }
     ctx.data_mut(|d| d.insert_temp(id, st));
     false
+}
+
+
+#[cfg(test)]
+mod keypad_tests {
+    use super::*;
+    use crate::platform::android_input::NumberField;
+
+    #[test]
+    fn apply_number_field_reclamps_mines_and_rounds_noguess_time() {
+        let mut s = Settings::default();
+        s.custom_rows = 20;
+        s.custom_cols = 20;
+        s.custom_mines = 300;
+        assert!(apply_number_field_str(&mut s, NumberField::CustomRows, "5"));
+        assert_eq!(s.custom_rows, 5);
+        // 5 * 20 - 9 = 91
+        assert_eq!(s.custom_mines, 91);
+
+        assert!(apply_number_field_str(&mut s, NumberField::CustomCols, "3"));
+        assert_eq!(s.custom_cols, 5);
+        assert_eq!(s.custom_mines, 5 * 5 - 9);
+
+        assert!(apply_number_field_str(&mut s, NumberField::NoGuessTime, "12.34"));
+        assert!((s.noguess_time_seconds - 12.3).abs() < 1e-4);
+        assert!(apply_number_field_str(&mut s, NumberField::NoGuessTime, "99"));
+        assert!((s.noguess_time_seconds - 30.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn push_keypad_char_handles_replace_leading_zero_and_decimals() {
+        let mut st = NumberKeypadState {
+            field: NumberField::NoGuessTime,
+            title: "t".into(),
+            buf: "6.0".into(),
+            allow_decimal: true,
+            replace_on_next_digit: true,
+        };
+        push_keypad_char(&mut st, '.');
+        assert_eq!(st.buf, "0.");
+        assert!(!st.replace_on_next_digit);
+        push_keypad_char(&mut st, '5');
+        push_keypad_char(&mut st, '.'); // second dot ignored
+        assert_eq!(st.buf, "0.5");
+
+        let mut int_st = NumberKeypadState {
+            field: NumberField::CustomRows,
+            title: "r".into(),
+            buf: "0".into(),
+            allow_decimal: false,
+            replace_on_next_digit: false,
+        };
+        push_keypad_char(&mut int_st, '.'); // ignored for integer
+        push_keypad_char(&mut int_st, '1');
+        push_keypad_char(&mut int_st, '6');
+        assert_eq!(int_st.buf, "16");
+    }
 }

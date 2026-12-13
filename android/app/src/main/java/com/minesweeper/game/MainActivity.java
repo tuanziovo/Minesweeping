@@ -1,10 +1,13 @@
 package com.minesweeper.game;
 
-import android.app.AlertDialog;
+import android.app.Activity;
 import android.app.NativeActivity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
-import android.content.DialogInterface;
+import android.content.Intent;
 import android.content.res.Configuration;
+import android.net.Uri;
 import android.database.ContentObserver;
 import android.graphics.Insets;
 import android.os.Build;
@@ -12,17 +15,16 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.provider.Settings;
 import android.view.DisplayCutout;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
-import android.text.InputType;
-import android.view.KeyEvent;
-import android.view.WindowManager;
-import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
-import android.widget.EditText;
-import android.widget.FrameLayout;
-import android.widget.TextView;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends NativeActivity {
     static {
@@ -31,13 +33,19 @@ public class MainActivity extends NativeActivity {
         System.loadLibrary("minesweeper_apk");
     }
 
-    private static native void onNumberInputResult(int fieldId, String value);
+    private static final int REQ_EXPORT_JSON = 9001;
+    private static final int REQ_IMPORT_JSON = 9002;
+
+    private static native boolean canHandleSystemBack();
+    private static native boolean onSystemBackPressed();
+    private static native void onFileImportResult(String content);
     private static native void onPlatformStateChanged(
             boolean active, boolean reduceMotion, int left, int top, int right, int bottom);
 
     private boolean resumed;
     private boolean bridgeReady;
     private boolean reduceMotion;
+    private String pendingExportJson;
     private ContentObserver animationObserver;
     private final ViewTreeObserver.OnGlobalLayoutListener layoutListener =
             new ViewTreeObserver.OnGlobalLayoutListener() {
@@ -177,86 +185,158 @@ public class MainActivity extends NativeActivity {
     }
 
 
-    public void showNumberInputDialog(
-            final int fieldId,
-            final String title,
-            final String initialValue,
-            final boolean allowDecimal) {
+    public void copyToClipboard(final String text) {
+        if (text == null) {
+            return;
+        }
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (isFinishing()) {
-                    return;
-                }
-                final EditText input = new EditText(MainActivity.this);
-                int inputType = InputType.TYPE_CLASS_NUMBER;
-                if (allowDecimal) {
-                    inputType |= InputType.TYPE_NUMBER_FLAG_DECIMAL;
-                }
-                input.setInputType(inputType);
-                input.setSingleLine(true);
-                input.setImeOptions(EditorInfo.IME_ACTION_DONE);
-                if (initialValue != null) {
-                    input.setText(initialValue);
-                    input.selectAll();
-                }
-
-                float density = getResources().getDisplayMetrics().density;
-                int padH = Math.round(24f * density);
-                int padTop = Math.round(12f * density);
-                FrameLayout container = new FrameLayout(MainActivity.this);
-                container.setPadding(padH, padTop, padH, 0);
-                container.addView(input);
-
-                AlertDialog.Builder builder = new AlertDialog.Builder(MainActivity.this);
-                builder.setTitle(title);
-                builder.setView(container);
-                builder.setPositiveButton("确定", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        onNumberInputResult(fieldId, input.getText().toString());
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("minesweeper", text));
                     }
-                });
-                builder.setNegativeButton("取消", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        dialog.cancel();
-                    }
-                });
-
-                final AlertDialog dialog = builder.create();
-                input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
-                    @Override
-                    public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
-                        if (actionId == EditorInfo.IME_ACTION_DONE
-                                || (event != null
-                                        && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
-                                        && event.getAction() == KeyEvent.ACTION_DOWN)) {
-                            onNumberInputResult(fieldId, input.getText().toString());
-                            dialog.dismiss();
-                            return true;
-                        }
-                        return false;
-                    }
-                });
-
-                if (dialog.getWindow() != null) {
-                    dialog.getWindow().setSoftInputMode(
-                            WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+                } catch (Throwable ignored) {
                 }
-                dialog.show();
-                input.requestFocus();
-                input.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        InputMethodManager imm = (InputMethodManager) getSystemService(
-                                Context.INPUT_METHOD_SERVICE);
-                        if (imm != null) {
-                            imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
-                        }
-                    }
-                });
             }
         });
+    }
+
+    public String readFromClipboard() {
+        final String[] result = new String[1];
+        final CountDownLatch latch = new CountDownLatch(1);
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null && cm.hasPrimaryClip()) {
+                        ClipData clip = cm.getPrimaryClip();
+                        if (clip != null && clip.getItemCount() > 0) {
+                            CharSequence cs = clip.getItemAt(0).coerceToText(MainActivity.this);
+                            if (cs != null) {
+                                result[0] = cs.toString();
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    latch.countDown();
+                }
+            }
+        });
+        try {
+            latch.await(500, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+        }
+        return result[0];
+    }
+
+    public void exportJsonToFile(final String suggestedName, final String jsonContent) {
+        if (jsonContent == null) {
+            return;
+        }
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    pendingExportJson = jsonContent;
+                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("application/json");
+                    intent.putExtra(Intent.EXTRA_TITLE,
+                            suggestedName != null ? suggestedName : "minesweeper-backup.json");
+                    startActivityForResult(intent, REQ_EXPORT_JSON);
+                } catch (Throwable ignored) {
+                    pendingExportJson = null;
+                }
+            }
+        });
+    }
+
+    public void importJsonFromFile() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES,
+                            new String[] { "application/json", "text/plain", "application/octet-stream" });
+                    startActivityForResult(intent, REQ_IMPORT_JSON);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            if (requestCode == REQ_EXPORT_JSON) {
+                pendingExportJson = null;
+            }
+            return;
+        }
+        Uri uri = data.getData();
+        if (uri == null) {
+            if (requestCode == REQ_EXPORT_JSON) {
+                pendingExportJson = null;
+            }
+            return;
+        }
+        if (requestCode == REQ_EXPORT_JSON) {
+            String payload = pendingExportJson;
+            pendingExportJson = null;
+            if (payload != null) {
+                try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (os != null) {
+                        os.write(payload.getBytes(StandardCharsets.UTF_8));
+                        os.flush();
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } else if (requestCode == REQ_IMPORT_JSON && bridgeReady) {
+            try (InputStream is = getContentResolver().openInputStream(uri)) {
+                if (is != null) {
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    int total = 0;
+                    final int maxBytes = 16 * 1024 * 1024;
+                    while ((n = is.read(buf)) > 0) {
+                        total += n;
+                        if (total > maxBytes) {
+                            break;
+                        }
+                        bos.write(buf, 0, n);
+                    }
+                    if (total <= maxBytes) {
+                        onFileImportResult(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (bridgeReady && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                if (onSystemBackPressed()) {
+                    return true;
+                }
+            } else if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (canHandleSystemBack()) {
+                    return true;
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 }

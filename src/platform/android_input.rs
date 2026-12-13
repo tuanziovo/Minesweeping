@@ -1,9 +1,9 @@
-//! Android 原生数字输入桥接（JNI -> MainActivity.showNumberInputDialog）。
+//! Android 平台状态与系统返回键桥接（JNI <-> MainActivity）。
 //!
-//! 在 Android 上通过 `MainActivity.showNumberInputDialog` 弹出系统原生
-//! `EditText` 对话框并自动拉起系统数字软键盘；桌面端则由 `ui_settings`
-//! 使用行内 `egui::TextEdit` 直接输入。
+//! 全平台数字输入已统一使用 egui 内置 MD3 数字键盘；本模块负责缓存
+//! Android 生命周期、安全区、减少动画偏好与系统返回键事件。
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -16,20 +16,158 @@ pub enum NumberField {
     NoGuessTime = 3,
 }
 
-impl NumberField {
-    pub fn from_id(id: i32) -> Option<Self> {
-        match id {
-            0 => Some(Self::CustomRows),
-            1 => Some(Self::CustomCols),
-            2 => Some(Self::CustomMines),
-            3 => Some(Self::NoGuessTime),
-            _ => None,
+static REPAINT_CTX: Mutex<Option<egui::Context>> = Mutex::new(None);
+static BACK_PRESSED: AtomicBool = AtomicBool::new(false);
+static CAN_HANDLE_BACK: AtomicBool = AtomicBool::new(false);
+static PENDING_FILE_IMPORT: Mutex<Option<String>> = Mutex::new(None);
+
+/// 取出一次 Android SAF 文件选择器导入的 JSON 字符串。
+pub fn take_pending_file_import() -> Option<String> {
+    PENDING_FILE_IMPORT
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+}
+
+/// 将文本写入 Android 系统剪贴板（桌面端返回 false，由 egui 处理）。
+pub fn copy_clipboard_android(text: &str) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        let ctx = ndk_context::android_context();
+        let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
+            return false;
+        };
+        let Ok(mut env) = vm.attach_current_thread() else {
+            return false;
+        };
+        let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
+        let Ok(jtext) = env.new_string(text) else {
+            clear_jni_exception(&mut env);
+            return false;
+        };
+        let res = env.call_method(
+            &activity,
+            "copyToClipboard",
+            "(Ljava/lang/String;)V",
+            &[(&jtext).into()],
+        );
+        if res.is_err() {
+            clear_jni_exception(&mut env);
+            return false;
         }
+        return true;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = text;
+        false
     }
 }
 
-static PENDING_INPUT: Mutex<Option<(i32, String)>> = Mutex::new(None);
-static REPAINT_CTX: Mutex<Option<egui::Context>> = Mutex::new(None);
+/// 从 Android 系统剪贴板读取文本（桌面端返回 None）。
+pub fn read_clipboard_android() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
+        let mut env = vm.attach_current_thread().ok()?;
+        let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
+        let obj = match env
+            .call_method(&activity, "readFromClipboard", "()Ljava/lang/String;", &[])
+            .and_then(|v| v.l())
+        {
+            Ok(o) => o,
+            Err(_) => {
+                clear_jni_exception(&mut env);
+                return None;
+            }
+        };
+        if obj.is_null() {
+            return None;
+        }
+        let jstr = jni::objects::JString::from(obj);
+        return match env.get_string(&jstr) {
+            Ok(s) => Some(s.into()),
+            Err(_) => {
+                clear_jni_exception(&mut env);
+                None
+            }
+        };
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+/// 唤起 Android 系统文件保存器导出 JSON（桌面端返回 false）。
+pub fn export_json_file_android(suggested_name: &str, json: &str) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        let ctx = ndk_context::android_context();
+        let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
+            return false;
+        };
+        let Ok(mut env) = vm.attach_current_thread() else {
+            return false;
+        };
+        let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
+        let (Ok(jname), Ok(jjson)) = (env.new_string(suggested_name), env.new_string(json)) else {
+            clear_jni_exception(&mut env);
+            return false;
+        };
+        let res = env.call_method(
+            &activity,
+            "exportJsonToFile",
+            "(Ljava/lang/String;Ljava/lang/String;)V",
+            &[(&jname).into(), (&jjson).into()],
+        );
+        if res.is_err() {
+            clear_jni_exception(&mut env);
+            return false;
+        }
+        return true;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (suggested_name, json);
+        false
+    }
+}
+
+/// 唤起 Android 系统文件选择器导入 JSON（桌面端返回 false）。
+pub fn import_json_file_android() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        let ctx = ndk_context::android_context();
+        let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
+            return false;
+        };
+        let Ok(mut env) = vm.attach_current_thread() else {
+            return false;
+        };
+        let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
+        if env.call_method(&activity, "importJsonFromFile", "()V", &[]).is_err() {
+            clear_jni_exception(&mut env);
+            return false;
+        }
+        return true;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        false
+    }
+}
+
+/// 更新当前是否由应用内返回键拦截（首页时交还系统默认返回/退出）。
+pub fn set_can_handle_back(can_handle: bool) {
+    CAN_HANDLE_BACK.store(can_handle, Ordering::Relaxed);
+}
+
+/// 取出一次 Android 系统返回键事件。
+pub fn take_back_pressed() -> bool {
+    BACK_PRESSED.swap(false, Ordering::AcqRel)
+}
 
 fn register_repaint_context(target: &Mutex<Option<egui::Context>>, ctx: &egui::Context) {
     *target.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(ctx.clone());
@@ -202,73 +340,71 @@ mod lifecycle_tests {
     }
 }
 
-/// 弹出系统数字输入对话框（Android 调用原生软键盘；非 Android 为空操作）。
-pub fn open_number_input(
-    ctx: &egui::Context,
-    field: NumberField,
-    title: &str,
-    initial: &str,
-    allow_decimal: bool,
-) {
-    register_repaint_context(&REPAINT_CTX, ctx);
-    #[cfg(target_os = "android")]
-    {
-        let field_id = field as i32;
-        let title_owned = title.to_string();
-        let initial_owned = initial.to_string();
-        std::thread::spawn(move || {
-            let ctx = ndk_context::android_context();
-            let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
-                return;
-            };
-            let Ok(mut env) = vm.attach_current_thread() else {
-                return;
-            };
-            let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
-            let Ok(j_title) = env.new_string(&title_owned) else {
-                return;
-            };
-            let Ok(j_initial) = env.new_string(&initial_owned) else {
-                return;
-            };
-            let _ = env.call_method(
-                &activity,
-                "showNumberInputDialog",
-                "(ILjava/lang/String;Ljava/lang/String;Z)V",
-                &[
-                    jni::objects::JValue::Int(field_id),
-                    (&j_title).into(),
-                    (&j_initial).into(),
-                    jni::objects::JValue::Bool(u8::from(allow_decimal)),
-                ],
-            );
-        });
+#[cfg(target_os = "android")]
+pub(crate) fn clear_jni_exception(env: &mut jni::JNIEnv) {
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
     }
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = (field, title, initial, allow_decimal);
-    }
-}
-
-/// 取出一次已提交的原生输入结果。
-pub fn take_pending_input() -> Option<(NumberField, String)> {
-    let item = PENDING_INPUT.lock().ok()?.take()?;
-    NumberField::from_id(item.0).map(|f| (f, item.1))
 }
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_com_minesweeper_game_MainActivity_onNumberInputResult(
+pub extern "system" fn Java_com_minesweeper_game_MainActivity_canHandleSystemBack(
+    _env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+) -> jni::sys::jboolean {
+    u8::from(CAN_HANDLE_BACK.load(Ordering::Relaxed))
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_minesweeper_game_MainActivity_onSystemBackPressed(
+    _env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+) -> jni::sys::jboolean {
+    if CAN_HANDLE_BACK.load(Ordering::Relaxed) {
+        BACK_PRESSED.store(true, Ordering::Release);
+        request_registered_repaint(&REPAINT_CTX);
+        1
+    } else {
+        0
+    }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_minesweeper_game_MainActivity_onFileImportResult(
     mut env: jni::JNIEnv,
     _class: jni::objects::JClass,
-    field_id: jni::sys::jint,
-    value: jni::objects::JString,
+    content: jni::objects::JString,
 ) {
-    if let Ok(s) = env.get_string(&value) {
-        let text: String = s.into();
-        if let Ok(mut guard) = PENDING_INPUT.lock() {
-            *guard = Some((field_id, text));
+    match env.get_string(&content) {
+        Ok(s) => {
+            if let Ok(mut guard) = PENDING_FILE_IMPORT.lock() {
+                *guard = Some(s.into());
+            }
+            request_registered_repaint(&REPAINT_CTX);
         }
-        request_registered_repaint(&REPAINT_CTX);
+        Err(_) => {
+            clear_jni_exception(&mut env);
+        }
+    }
+}
+
+#[cfg(test)]
+mod back_key_tests {
+    use super::*;
+
+    #[test]
+    fn back_key_flag_respects_handle_state_and_drains_once() {
+        BACK_PRESSED.store(false, Ordering::SeqCst);
+        set_can_handle_back(false);
+        assert!(!take_back_pressed());
+        set_can_handle_back(true);
+        BACK_PRESSED.store(true, Ordering::SeqCst);
+        assert!(take_back_pressed());
+        assert!(!take_back_pressed());
+        set_can_handle_back(false);
     }
 }

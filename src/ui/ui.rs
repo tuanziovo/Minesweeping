@@ -57,6 +57,7 @@ pub struct MinesweeperApp {
     /// 网页版 `R.closeConfirm`：关闭设置时“再关闭一次确认”的时间戳。
     pub close_confirm_at: Option<Instant>,
     pub last_area_size: Vec2,
+    pub last_board_area: Rect,
     pub custom_hex_input: String,
     pub fonts_loaded: bool,
     /// 首页滚动偏移（网页版 `#home{overflow-y:auto}`）。
@@ -65,6 +66,8 @@ pub struct MinesweeperApp {
     lifecycle: LifecycleState,
     palette_cache: Option<(String, Palette)>,
     inactive_total: Duration,
+    pending_settings_save_at: Option<Instant>,
+    pending_theme_save_at: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -119,6 +122,44 @@ impl LifecycleState {
     }
 }
 
+fn compute_kb_scroll_delta(
+    area: Rect,
+    rows: usize,
+    cols: usize,
+    scale: f32,
+    offset: Vec2,
+    kb_row: isize,
+    kb_col: isize,
+) -> Vec2 {
+    if kb_row < 0 || kb_col < 0 || area.width() <= 0.0 || area.height() <= 0.0 {
+        return Vec2::ZERO;
+    }
+    let (cs, step, board) = compute_board_geometry(area, rows, cols, scale, offset);
+    if cs <= 0.0 || step <= 0.0 {
+        return Vec2::ZERO;
+    }
+    let r = kb_row as usize;
+    let c = kb_col as usize;
+    let cell_min = board.min + Vec2::new(c as f32 * step, r as f32 * step);
+    let cell_rect = Rect::from_min_size(cell_min, Vec2::splat(cs));
+    let pad = 40.0_f32
+        .min(area.width() * 0.25)
+        .min(area.height() * 0.25);
+    let safe = area.shrink(pad);
+    let mut delta = Vec2::ZERO;
+    if cell_rect.left() < safe.left() {
+        delta.x += safe.left() - cell_rect.left();
+    } else if cell_rect.right() > safe.right() {
+        delta.x -= cell_rect.right() - safe.right();
+    }
+    if cell_rect.top() < safe.top() {
+        delta.y += safe.top() - cell_rect.top();
+    } else if cell_rect.bottom() > safe.bottom() {
+        delta.y -= cell_rect.bottom() - safe.bottom();
+    }
+    delta
+}
+
 impl MinesweeperApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         load_cjk_fonts(&cc.egui_ctx);
@@ -150,6 +191,7 @@ impl MinesweeperApp {
             settings_snap: None,
             close_confirm_at: None,
             last_area_size: Vec2::new(360.0, 560.0),
+            last_board_area: Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 560.0)),
             custom_hex_input,
             fonts_loaded: true,
             home_scroll: 0.0,
@@ -157,7 +199,46 @@ impl MinesweeperApp {
             lifecycle: LifecycleState::default(),
             palette_cache: None,
             inactive_total: Duration::ZERO,
+            pending_settings_save_at: None,
+            pending_theme_save_at: None,
         }
+    }
+
+    fn schedule_settings_save(&mut self, now: Instant) {
+        let at = now + Duration::from_millis(250);
+        self.pending_settings_save_at = Some(at);
+        self.pending_theme_save_at = Some(at);
+    }
+
+    fn flush_pending_saves(&mut self, now: Option<Instant>, ctx: Option<&egui::Context>) {
+        if let Some(at) = self.pending_settings_save_at {
+            if now.map_or(true, |n| n >= at) {
+                storage::save_settings(&self.settings);
+                self.pending_settings_save_at = None;
+            } else if let (Some(n), Some(c)) = (now, ctx) {
+                c.request_repaint_after(at.saturating_duration_since(n));
+            }
+        }
+        if let Some(at) = self.pending_theme_save_at {
+            if now.map_or(true, |n| n >= at) {
+                storage::save_theme(&self.theme_state);
+                self.pending_theme_save_at = None;
+            } else if let (Some(n), Some(c)) = (now, ctx) {
+                c.request_repaint_after(at.saturating_duration_since(n));
+            }
+        }
+    }
+
+    fn scroll_kb_cell_into_view(&mut self) {
+        self.view.offset += compute_kb_scroll_delta(
+            self.last_board_area,
+            self.game.rows,
+            self.game.cols,
+            self.view.scale,
+            self.view.offset,
+            self.game.kb_row,
+            self.game.kb_col,
+        );
     }
 
     fn screen_dims(&self) -> (usize, usize) {
@@ -239,11 +320,13 @@ impl MinesweeperApp {
                 self.overlay = ActiveOverlay::Home;
             }
             ActiveOverlay::Settings if self.settings_from_home => {
+                self.flush_pending_saves(None, None);
                 storage::save_settings(&self.settings);
                 self.settings_from_home = false;
                 self.overlay = ActiveOverlay::Home;
             }
             ActiveOverlay::Settings => {
+                self.flush_pending_saves(None, None);
                 storage::save_settings(&self.settings);
                 // 网页版 `closeSettings()`：难度 / 模式 / 自定义参数变了就重开；
                 // 对局进行中需要 2.5 秒内再关闭一次确认。
@@ -287,7 +370,11 @@ impl MinesweeperApp {
     }
 
     fn handle_keyboard(&mut self, ctx: &egui::Context) {
-        if self.overlay == ActiveOverlay::Theme && crate::ui::ui_settings::is_color_picker_open(ctx) {
+        if (self.overlay == ActiveOverlay::Theme && crate::ui::ui_settings::is_color_picker_open(ctx))
+            || (self.overlay == ActiveOverlay::Settings
+                && (crate::ui::ui_settings::is_number_keypad_open(ctx)
+                    || crate::ui::ui_settings::is_data_import_modal_open(ctx)))
+        {
             return;
         }
         let mut esc = false;
@@ -382,6 +469,7 @@ impl MinesweeperApp {
                     (self.game.kb_row + dr).clamp(0, self.game.rows as isize - 1);
                 self.game.kb_col =
                     (self.game.kb_col + dc).clamp(0, self.game.cols as isize - 1);
+                self.scroll_kb_cell_into_view();
             } else {
                 let r = self.game.kb_row as usize;
                 let c = self.game.kb_col as usize;
@@ -972,19 +1060,106 @@ impl MinesweeperApp {
             !self.settings_from_home,
         );
         if act.changed {
-            storage::save_settings(&self.settings);
-            storage::save_theme(&self.theme_state);
+            self.schedule_settings_save(Instant::now());
+        }
+        if act.export_data {
+            let json = storage::export_all_compat(
+                &self.settings,
+                &self.meta,
+                &self.theme_state,
+                act.export_include_replays,
+            );
+            if !crate::platform::android_input::copy_clipboard_android(&json) {
+                ctx.copy_text(json);
+            }
+            self.game.show_toast("已复制导出 JSON 到剪贴板", 2200);
+        }
+        if act.export_file {
+            let json = storage::export_all_compat(
+                &self.settings,
+                &self.meta,
+                &self.theme_state,
+                act.export_include_replays,
+            );
+            if crate::platform::android_input::export_json_file_android("minesweeper-backup.json", &json) {
+                self.game.show_toast("请在系统文件选择器中选择保存位置", 2200);
+            } else {
+                match storage::export_backup_file(&json) {
+                    Ok(path) => self.game.show_toast(&format!("已导出至 {}", path.display()), 2800),
+                    Err(e) => self.game.show_toast(&e, 2400),
+                }
+            }
+        }
+        if act.import_file {
+            if !crate::platform::android_input::import_json_file_android() {
+                crate::ui::ui_settings::set_data_import_error(
+                    ctx,
+                    "桌面端请直接按 Ctrl+V 粘贴 JSON".to_string(),
+                );
+            }
+        }
+        if act.export_crash_log {
+            if let Some(log) = storage::read_crash_log() {
+                if crate::platform::android_input::export_json_file_android("crash.log", &log) {
+                    self.game.show_toast("请在系统文件选择器中保存崩溃日志", 2200);
+                } else {
+                    if !crate::platform::android_input::copy_clipboard_android(&log) {
+                        ctx.copy_text(log);
+                    }
+                    self.game.show_toast("已复制崩溃日志到剪贴板", 2200);
+                }
+            }
+        }
+        if let Some(json) = act.import_json {
+            match storage::import_all_compat(&json) {
+                Ok((s_opt, m_opt, t_opt)) => {
+                    crate::ui::ui_settings::open_data_import_confirm(ctx, s_opt, m_opt, t_opt);
+                }
+                Err(e) => {
+                    crate::ui::ui_settings::set_data_import_error(ctx, e);
+                }
+            }
+        }
+        if let Some(payload) = act.apply_import {
+            storage::backup_before_import();
+            if let Some(s) = payload.settings {
+                self.settings = s;
+                storage::save_settings(&self.settings);
+            }
+            if let Some(m) = payload.meta {
+                self.meta = match payload.mode {
+                    crate::ui::ui_settings::ImportApplyMode::Merge => storage::merge_meta(&self.meta, &m),
+                    crate::ui::ui_settings::ImportApplyMode::Overwrite => m,
+                };
+                storage::save_meta(&self.meta);
+            }
+            if let Some(t) = payload.theme {
+                self.theme_state = t;
+                self.custom_hex_input = active_hex(&self.theme_state).to_string();
+                self.palette_cache = None;
+                storage::save_theme(&self.theme_state);
+            }
+            self.game.show_toast(
+                match payload.mode {
+                    crate::ui::ui_settings::ImportApplyMode::Merge => "已合并并导入数据（旧数据已备份）",
+                    crate::ui::ui_settings::ImportApplyMode::Overwrite => "已覆盖导入数据（旧数据已备份）",
+                },
+                2400,
+            );
         }
         if act.open_theme {
+            self.flush_pending_saves(None, None);
             self.overlay = ActiveOverlay::Theme;
             return;
         }
         if act.go_home {
+            self.flush_pending_saves(None, None);
             self.game.stop_timer();
             self.overlay = ActiveOverlay::Home;
             return;
         }
         if act.apply_custom {
+            self.flush_pending_saves(None, None);
             let cfg = BoardConfig::sanitize(
                 self.settings.custom_rows,
                 self.settings.custom_cols,
@@ -1009,6 +1184,8 @@ impl MinesweeperApp {
                 .map_or(false, |t| now.duration_since(t) < Duration::from_secs(3));
             if armed {
                 self.confirm_reset_at = None;
+                self.pending_settings_save_at = None;
+                self.pending_theme_save_at = None;
                 storage::remove_settings_and_theme();
                 self.settings = Settings::default();
                 self.theme_state = ThemeState::default();
@@ -1216,9 +1393,21 @@ impl eframe::App for MinesweeperApp {
             self.view.cancel_input();
             crate::ui::ui_settings::cancel_replay_gestures(ctx);
         }
+        if let Some(file_json) = crate::platform::android_input::take_pending_file_import() {
+            match storage::import_all_compat(&file_json) {
+                Ok((s_opt, m_opt, t_opt)) => {
+                    crate::ui::ui_settings::open_data_import_confirm(ctx, s_opt, m_opt, t_opt);
+                }
+                Err(e) => {
+                    self.game.show_toast(&e, 2600);
+                }
+            }
+        }
         if !active {
+            self.flush_pending_saves(None, None);
             return;
         }
+        self.flush_pending_saves(Some(now), Some(ctx));
         // 系统深浅色必须读 winit 上报的 system_theme。旧代码读的是
         // `ctx.style().visuals.dark_mode`，而那是 apply_egui_visuals 上一帧自己设的，
         // “跟随系统”因此永远停在初始值、不会随系统切换。
@@ -1264,7 +1453,24 @@ impl eframe::App for MinesweeperApp {
             }
         }
 
+        if crate::platform::android_input::take_back_pressed() {
+            if self.overlay == ActiveOverlay::Settings && crate::ui::ui_settings::is_number_keypad_open(ctx) {
+                crate::ui::ui_settings::close_number_keypad(ctx);
+            } else if self.overlay == ActiveOverlay::Settings && crate::ui::ui_settings::is_data_import_modal_open(ctx) {
+                crate::ui::ui_settings::close_data_import_modal(ctx);
+            } else if self.overlay == ActiveOverlay::Theme && crate::ui::ui_settings::is_color_picker_open(ctx) {
+                crate::ui::ui_settings::close_color_picker(ctx);
+            } else {
+                self.step_back();
+            }
+        }
         self.handle_keyboard(ctx);
+        crate::platform::android_input::set_can_handle_back(
+            self.overlay != ActiveOverlay::Home
+                || crate::ui::ui_settings::is_number_keypad_open(ctx)
+                || crate::ui::ui_settings::is_data_import_modal_open(ctx)
+                || crate::ui::ui_settings::is_color_picker_open(ctx),
+        );
 
         let insets = platform.safe_insets_px;
         let ppp = ctx.pixels_per_point();
@@ -1337,6 +1543,7 @@ impl eframe::App for MinesweeperApp {
             .show(ctx, |ui| {
                 let area = ui.available_rect_before_wrap();
                 self.last_area_size = area.size();
+                self.last_board_area = area;
                 let resp = ui.allocate_rect(area, Sense::click_and_drag());
 
                 self.handle_board_input(ui, &resp);
@@ -1357,6 +1564,10 @@ impl eframe::App for MinesweeperApp {
             self.view.cancel_input();
             if self.prev_overlay == ActiveOverlay::Replay {
                 crate::ui::ui_settings::cancel_replay_gestures(ctx);
+            }
+            if self.prev_overlay == ActiveOverlay::Settings {
+                crate::ui::ui_settings::close_number_keypad(ctx);
+                crate::ui::ui_settings::close_data_import_modal(ctx);
             }
             for key in ["modal_enter", "modal_icon_pop", "settings_enter", "sub_enter"] {
                 crate::ui::md3::reset_enter_anim(ctx, key);
@@ -1627,4 +1838,27 @@ fn load_cjk_fonts(ctx: &egui::Context) {
         fonts.families.insert(crate::ui::md3::wf(w), base.clone());
     }
     ctx.set_fonts(fonts);
+}
+
+
+#[cfg(test)]
+mod ui_behavior_tests {
+    use super::*;
+
+    #[test]
+    fn compute_kb_scroll_delta_pans_when_cell_leaves_safe_viewport() {
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 500.0));
+        // Zoomed-in 30x30 board so edge cells extend outside viewport.
+        let delta_right_bottom = compute_kb_scroll_delta(area, 30, 30, 2.0, Vec2::ZERO, 29, 29);
+        assert!(delta_right_bottom.x < 0.0, "expected negative x pan, got {delta_right_bottom:?}");
+        assert!(delta_right_bottom.y < 0.0, "expected negative y pan, got {delta_right_bottom:?}");
+
+        let delta_left_top = compute_kb_scroll_delta(area, 30, 30, 2.0, Vec2::ZERO, 0, 0);
+        assert!(delta_left_top.x > 0.0, "expected positive x pan, got {delta_left_top:?}");
+        assert!(delta_left_top.y > 0.0, "expected positive y pan, got {delta_left_top:?}");
+
+        // Center cell on default 9x9 board stays inside safe viewport.
+        let delta_center = compute_kb_scroll_delta(area, 9, 9, 1.0, Vec2::ZERO, 4, 4);
+        assert_eq!(delta_center, Vec2::ZERO);
+    }
 }

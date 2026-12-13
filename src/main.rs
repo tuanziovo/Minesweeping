@@ -1,6 +1,7 @@
 use minesweeper_apk::MinesweeperApp;
 
 fn main() -> eframe::Result<()> {
+    minesweeper_apk::platform::storage::install_crash_hook();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([440.0, 760.0])

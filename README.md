@@ -7,7 +7,7 @@ Material Design 3 风格扫雷，双版本并行：
 | 网页版 | HTML / Canvas / 原生 JS | [`web/index.html`](web/index.html) · [在线试玩](https://tuanziovo.github.io/Minesweeping/) |
 | Android 原生版 | Rust + egui + OpenGL ES（零 WebView） | [`src/`](src) + [`android/`](android) · [下载 APK](https://github.com/tuanziovo/Minesweeping/releases/latest) |
 
-两版功能与玩法一致，数据各自存储（网页版 localStorage，原生版应用私有目录）。
+两版功能与玩法一致，数据各自存储（网页版 localStorage，原生版应用私有目录），支持在原生版设置页通过 JSON 导入/导出与网页版互通。
 原生版是按网页版 CSS / Canvas 逐项翻译的移植实现，对照细节见 [docs/design.md](docs/design.md)。
 
 ## 功能

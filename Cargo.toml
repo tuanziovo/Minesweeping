@@ -1,6 +1,6 @@
 [package]
 name = "minesweeper_apk"
-version = "2.2.1"
+version = "2.2.3"
 edition = "2021"
 description = "扫雷：Rust + egui 原生 Android 版"
 
@@ -28,7 +28,7 @@ ndk-context = "0.1"
 jni = "0.21"
 
 [profile.release]
-opt-level = "z"
+opt-level = 3
 lto = true
 codegen-units = 1
 strip = "symbols"

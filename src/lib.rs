@@ -19,6 +19,7 @@ pub fn android_main(app: android_activity::AndroidApp) {
     if let Some(dir) = app.internal_data_path() {
         platform::storage::init_storage_dir(dir);
     }
+    platform::storage::install_crash_hook();
 
     let mut options = eframe::NativeOptions::default();
     options.event_loop_builder = Some(Box::new(move |builder| {

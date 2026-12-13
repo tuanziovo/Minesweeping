@@ -118,6 +118,7 @@ pub enum NumberPaletteKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ThemeState {
     pub preset: String,
     pub custom_hex: Option<String>,
@@ -214,9 +215,23 @@ impl Default for SettingsWire {
     }
 }
 
+impl Settings {
+    pub fn sanitize(&mut self) {
+        self.custom_rows = self.custom_rows.clamp(5, 100);
+        self.custom_cols = self.custom_cols.clamp(5, 100);
+        let max_mines = (self.custom_rows * self.custom_cols).saturating_sub(9).max(1);
+        self.custom_mines = self.custom_mines.clamp(1, max_mines);
+        self.long_press_delay_ms = self.long_press_delay_ms.clamp(100, 1000);
+        if !self.noguess_time_seconds.is_finite() {
+            self.noguess_time_seconds = Settings::default().noguess_time_seconds;
+        }
+        self.noguess_time_seconds = ((self.noguess_time_seconds.clamp(0.1, 30.0)) * 10.0).round() / 10.0;
+    }
+}
+
 impl From<SettingsWire> for Settings {
     fn from(wire: SettingsWire) -> Self {
-        Self {
+        let mut s = Self {
             difficulty: wire.difficulty,
             mode: wire.mode,
             action_mode: wire.action_mode,
@@ -229,7 +244,9 @@ impl From<SettingsWire> for Settings {
             custom_mines: wire.custom_mines,
             noguess_time_seconds: wire.noguess_time_seconds,
             long_press_delay_ms: wire.long_press_delay_ms,
-        }
+        };
+        s.sanitize();
+        s
     }
 }
 
@@ -282,6 +299,23 @@ mod settings_migration_tests {
     }
 
     #[test]
+    fn loaded_settings_are_sanitized_within_valid_bounds() {
+        let json = serde_json::json!({
+            "custom_rows": 1,
+            "custom_cols": 999,
+            "custom_mines": 99999,
+            "long_press_delay_ms": 10,
+            "noguess_time_seconds": 99.9
+        });
+        let settings: Settings = serde_json::from_value(json).unwrap();
+        assert_eq!(settings.custom_rows, 5);
+        assert_eq!(settings.custom_cols, 100);
+        assert_eq!(settings.custom_mines, 5 * 100 - 9);
+        assert_eq!(settings.long_press_delay_ms, 100);
+        assert!((settings.noguess_time_seconds - 30.0).abs() < 1e-4);
+    }
+
+    #[test]
     fn empty_settings_use_defaults_and_invalid_types_are_rejected() {
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert!(settings.sound_enabled && settings.haptics_enabled);
@@ -307,28 +341,57 @@ pub struct ReplayData {
     pub steps: Vec<ReplayStep>,
 }
 
+fn deserialize_bool_or_int<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct BoolOrInt;
+    impl<'de> serde::de::Visitor<'de> for BoolOrInt {
+        type Value = bool;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a boolean or 0/1 integer")
+        }
+        fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<bool, E> {
+            Ok(v)
+        }
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<bool, E> {
+            Ok(v != 0)
+        }
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<bool, E> {
+            Ok(v != 0)
+        }
+    }
+    deserializer.deserialize_any(BoolOrInt)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HistoryEntry {
     pub t: i64,
     pub d: Difficulty,
     pub m: String,
+    #[serde(deserialize_with = "deserialize_bool_or_int")]
     pub w: bool,
     pub ms: u64,
     pub r: usize,
     pub c: usize,
     pub n: usize,
+    #[serde(default, deserialize_with = "deserialize_bool_or_int")]
     pub x: bool,
+    #[serde(default, deserialize_with = "deserialize_bool_or_int")]
     pub f: bool,
+    #[serde(default)]
     pub rp: Option<ReplayData>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ModePair {
     pub played: u32,
     pub wins: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MetaData {
     pub played: u32,
     pub wins: u32,

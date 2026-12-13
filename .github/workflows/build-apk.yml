@@ -66,8 +66,10 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
-      - name: Check Rust source compiles
-        run: cargo check --lib --locked
+      - name: Check & test Rust crate
+        run: |
+          cargo check --lib --locked
+          cargo test --locked
 
       - name: Build Rust Native Libraries (.so)
         run: |
