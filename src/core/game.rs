@@ -67,6 +67,12 @@ pub struct PendingGenerator {
     pub game_id: u64,
 }
 
+pub struct PendingHint {
+    pub rx: mpsc::Receiver<crate::core::solver::AnalyzeResult>,
+    pub game_id: u64,
+    pub snapshot_clicks: usize,
+}
+
 pub struct GameState {
     pub difficulty: Difficulty,
     pub mode: GameMode,
@@ -118,6 +124,7 @@ pub struct GameState {
     pub base_difficulty: Difficulty,
     pub base_mode: GameMode,
     pub pending_gen: Option<PendingGenerator>,
+    pub pending_hint: Option<PendingHint>,
     pub counted_game_id: u64,
 }
 
@@ -174,6 +181,7 @@ impl GameState {
             base_difficulty: settings.difficulty,
             base_mode: settings.mode,
             pending_gen: None,
+            pending_hint: None,
             counted_game_id: 0,
         }
     }
@@ -243,6 +251,7 @@ impl GameState {
         if let Some(pg) = self.pending_gen.take() {
             pg.cancel.store(true, Ordering::SeqCst);
         }
+        self.pending_hint = None;
         self.placing = false;
     }
 
@@ -760,7 +769,10 @@ impl GameState {
             if self.board[idx] == -1 {
                 for j in (i + 1)..q.len() {
                     let ji = q[j].0 * self.cols + q[j].1;
-                    if self.board[ji] != -1 {
+                    if self.board[ji] == -1 {
+                        // 连开同时踩中多颗雷时，恢复其余未爆雷的未翻开状态，确保 end_game 能统一播放显雷波浪。
+                        self.revealed[ji] = false;
+                    } else {
                         self.revealed_count += 1;
                     }
                 }
@@ -1064,6 +1076,7 @@ impl GameState {
                 }
             }
         }
+        let campaign_toast = self.toast_msg.as_ref().map(|(m, _)| m.clone());
 
         let mut unlocked_names = Vec::new();
         let now_ts = chrono::Utc::now().timestamp_millis();
@@ -1076,12 +1089,17 @@ impl GameState {
         storage::save_meta(meta);
         if !unlocked_names.is_empty() {
             audio.play(SoundEvent::Unlock, sound_enabled);
-            self.show_toast(format!("解锁成就：{}", unlocked_names.join("、")), 2600);
+            let ach_msg = format!("解锁成就：{}", unlocked_names.join("、"));
+            let combined = match campaign_toast {
+                Some(c) => format!("{c} · {ach_msg}"),
+                None => ach_msg,
+            };
+            self.show_toast(combined, 2800);
         }
         is_new_record
     }
 
-    pub fn request_hint(&mut self, settings: &Settings, audio: &mut AudioEngine, meta: &mut MetaData) {
+    pub fn request_hint(&mut self, _settings: &Settings, _audio: &mut AudioEngine, _meta: &mut MetaData) {
         if self.first_click {
             self.show_toast("先翻开一格再用提示", 1800);
             return;
@@ -1094,6 +1112,9 @@ impl GameState {
             self.show_toast("本局已结束", 1500);
             return;
         }
+        if self.pending_hint.is_some() {
+            return;
+        }
         for i in 0..(self.rows * self.cols) {
             if self.flagged[i] && self.board[i] != -1 {
                 self.cheated = true;
@@ -1102,25 +1123,72 @@ impl GameState {
                 return;
             }
         }
-        let deadline = Instant::now() + Duration::from_millis(2500);
-        let res = analyze(
-            &self.board,
-            &self.revealed,
-            &self.flagged,
-            self.rows,
-            self.cols,
-            40,
-            SOLVER_MAX_SOLUTIONS,
-            true,
-            true,
-            deadline,
-        );
+        let board = self.board.clone();
+        let revealed = self.revealed.clone();
+        let flagged = self.flagged.clone();
+        let rows = self.rows;
+        let cols = self.cols;
+        let game_id = self.game_id;
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_millis(2500);
+            let res = analyze(
+                &board,
+                &revealed,
+                &flagged,
+                rows,
+                cols,
+                40,
+                SOLVER_MAX_SOLUTIONS,
+                true,
+                true,
+                deadline,
+            );
+            let _ = tx.send(res);
+        });
+        self.pending_hint = Some(PendingHint {
+            rx,
+            game_id,
+            snapshot_clicks: self.useful_clicks,
+        });
+        self.show_toast("正在分析提示...", 1500);
+    }
+
+    pub fn poll_pending_hint(
+        &mut self,
+        settings: &Settings,
+        audio: &mut AudioEngine,
+        meta: &mut MetaData,
+    ) {
+        let Some(ph) = self.pending_hint.take() else {
+            return;
+        };
+        if ph.game_id != self.game_id || self.game_over || ph.snapshot_clicks != self.useful_clicks {
+            return;
+        }
+        let res = match ph.rx.try_recv() {
+            Ok(r) => r,
+            Err(mpsc::TryRecvError::Empty) => {
+                self.pending_hint = Some(ph);
+                return;
+            }
+            Err(mpsc::TryRecvError::Disconnected) => return,
+        };
         if res.invalid {
             self.show_toast("标记自相矛盾", 2400);
             return;
         }
-        if !res.safe.is_empty() {
-            let pick = res.safe[rand::random::<usize>() % res.safe.len()];
+        let valid_safe: Vec<(usize, usize)> = res
+            .safe
+            .iter()
+            .copied()
+            .filter(|&(r, c)| {
+                let idx = r * self.cols + c;
+                !self.revealed[idx] && !self.flagged[idx]
+            })
+            .collect();
+        if !valid_safe.is_empty() {
+            let pick = valid_safe[rand::random::<usize>() % valid_safe.len()];
             self.cheated = true;
             self.hints_used += 1;
             self.push_undo();
@@ -1131,8 +1199,17 @@ impl GameState {
             self.show_toast("已翻开一个安全格", 2200);
             return;
         }
-        if !res.mines.is_empty() {
-            let pick = res.mines[rand::random::<usize>() % res.mines.len()];
+        let valid_mines: Vec<(usize, usize)> = res
+            .mines
+            .iter()
+            .copied()
+            .filter(|&(r, c)| {
+                let idx = r * self.cols + c;
+                !self.revealed[idx] && !self.flagged[idx]
+            })
+            .collect();
+        if !valid_mines.is_empty() {
+            let pick = valid_mines[rand::random::<usize>() % valid_mines.len()];
             let idx = pick.0 * self.cols + pick.1;
             self.cheated = true;
             self.hints_used += 1;

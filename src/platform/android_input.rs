@@ -195,6 +195,7 @@ pub struct SafeInsets {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlatformState {
     pub active: bool,
+    pub visible: bool,
     /// Increments on focus / foreground transitions, including a round trip
     /// between rendered frames. Consumers must cancel stale pointer gestures.
     pub lifecycle_generation: u64,
@@ -207,6 +208,7 @@ pub struct PlatformState {
 
 static PLATFORM_STATE: Mutex<PlatformState> = Mutex::new(PlatformState {
     active: true,
+    visible: true,
     lifecycle_generation: 0,
     accumulated_inactive: Duration::ZERO,
     inactive_since: None,
@@ -253,6 +255,7 @@ pub extern "system" fn Java_com_minesweeper_game_MainActivity_onPlatformStateCha
     _env: jni::JNIEnv,
     _class: jni::objects::JClass,
     active: jni::sys::jboolean,
+    visible: jni::sys::jboolean,
     reduce_motion: jni::sys::jboolean,
     left: jni::sys::jint,
     top: jni::sys::jint,
@@ -262,6 +265,7 @@ pub extern "system" fn Java_com_minesweeper_game_MainActivity_onPlatformStateCha
     let changed = if let Ok(mut state) = PLATFORM_STATE.lock() {
         let mut next = *state;
         next.transition_activity(active != 0, Instant::now());
+        next.visible = visible != 0;
         next.reduce_motion = reduce_motion != 0;
         next.safe_insets_px = SafeInsets {
             left: left.max(0) as f32,
@@ -319,6 +323,7 @@ mod lifecycle_tests {
     fn inactive_round_trip_is_retained_between_frames() {
         let mut state = PlatformState {
             active: true,
+            visible: true,
             lifecycle_generation: 0,
             accumulated_inactive: Duration::ZERO,
             inactive_since: None,

@@ -1,6 +1,6 @@
 use std::f32::consts::{FRAC_PI_4, TAU};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 #[derive(Debug, Clone, Copy)]
 pub enum SoundEvent {
@@ -255,6 +255,7 @@ impl Voice {
 
 pub struct AudioEngine {
     voices: Arc<Mutex<Vec<Voice>>>,
+    voices_cv: Arc<Condvar>,
     started: bool,
     haptics_enabled: bool,
     stop_flag: Arc<AtomicBool>,
@@ -265,6 +266,7 @@ impl AudioEngine {
     pub fn new() -> Self {
         Self {
             voices: Arc::new(Mutex::new(Vec::new())),
+            voices_cv: Arc::new(Condvar::new()),
             started: false,
             haptics_enabled: true,
             stop_flag: Arc::new(AtomicBool::new(false)),
@@ -280,11 +282,12 @@ impl AudioEngine {
         #[cfg(target_os = "android")]
         {
             let voices = self.voices.clone();
+            let voices_cv = self.voices_cv.clone();
             let stop_flag = self.stop_flag.clone();
             if let Ok(handle) = std::thread::Builder::new()
                 .name("minesweeper-audio".to_string())
                 .spawn(move || {
-                    android_audio_loop(voices, stop_flag);
+                    android_audio_loop(voices, voices_cv, stop_flag);
                 })
             {
                 self.worker = Some(handle);
@@ -435,6 +438,7 @@ impl AudioEngine {
             if guard.len() < 64 {
                 guard.extend(new_voices);
             }
+            self.voices_cv.notify_one();
         }
     }
 }
@@ -443,6 +447,7 @@ impl AudioEngine {
 impl Drop for AudioEngine {
     fn drop(&mut self) {
         self.stop_flag.store(true, Ordering::SeqCst);
+        self.voices_cv.notify_all();
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
         }
@@ -496,83 +501,94 @@ fn trigger_haptic(event: SoundEvent) {
         SoundEvent::Unlock => (36, 170),
         _ => return,
     };
-    std::thread::spawn(move || {
-        if !super::android_input::is_active() {
-            return;
-        }
-        let ctx = ndk_context::android_context();
-        let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
-            return;
-        };
-        let Ok(mut env) = vm.attach_current_thread() else {
-            return;
-        };
-        let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
-        let Ok(svc_name) = env.new_string("vibrator") else {
-            return;
-        };
-        let vib_obj = match env
-            .call_method(
-                &activity,
-                "getSystemService",
-                "(Ljava/lang/String;)Ljava/lang/Object;",
-                &[(&svc_name).into()],
-            )
-            .and_then(|v| v.l())
-        {
-            Ok(obj) => obj,
-            Err(_) => {
-                super::android_input::clear_jni_exception(&mut env);
-                return;
-            }
-        };
-        if vib_obj.is_null() {
-            return;
-        }
-        let sdk_int = match env
-            .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
-            .and_then(|v| v.i())
-        {
-            Ok(v) => v,
-            Err(_) => {
-                super::android_input::clear_jni_exception(&mut env);
-                24
-            }
-        };
-        if sdk_int >= 26 {
-            match env.call_static_method(
-                "android/os/VibrationEffect",
-                "createOneShot",
-                "(JI)Landroid/os/VibrationEffect;",
-                &[ms.into(), amp.into()],
-            ) {
-                Ok(effect) => {
-                    if let Ok(eff_obj) = effect.l() {
-                        if env
-                            .call_method(
-                                &vib_obj,
-                                "vibrate",
-                                "(Landroid/os/VibrationEffect;)V",
-                                &[(&eff_obj).into()],
-                            )
-                            .is_err()
-                        {
-                            super::android_input::clear_jni_exception(&mut env);
-                        }
+    static HAPTIC_TX: std::sync::OnceLock<std::sync::mpsc::SyncSender<(i64, i32)>> =
+        std::sync::OnceLock::new();
+    let tx = HAPTIC_TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(i64, i32)>(8);
+        let _ = std::thread::Builder::new()
+            .name("minesweeper-haptic".to_string())
+            .spawn(move || {
+                let ctx = ndk_context::android_context();
+                let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
+                    return;
+                };
+                let Ok(mut env) = vm.attach_current_thread() else {
+                    return;
+                };
+                let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
+                let Ok(svc_name) = env.new_string("vibrator") else {
+                    super::android_input::clear_jni_exception(&mut env);
+                    return;
+                };
+                let vib_obj = match env
+                    .call_method(
+                        &activity,
+                        "getSystemService",
+                        "(Ljava/lang/String;)Ljava/lang/Object;",
+                        &[(&svc_name).into()],
+                    )
+                    .and_then(|v| v.l())
+                {
+                    Ok(obj) if !obj.is_null() => obj,
+                    Ok(_) => return,
+                    Err(_) => {
+                        super::android_input::clear_jni_exception(&mut env);
                         return;
                     }
+                };
+                let sdk_int = match env
+                    .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
+                    .and_then(|v| v.i())
+                {
+                    Ok(v) => v,
+                    Err(_) => {
+                        super::android_input::clear_jni_exception(&mut env);
+                        24
+                    }
+                };
+                while let Ok((ms, amp)) = rx.recv() {
+                    if !super::android_input::is_active() {
+                        continue;
+                    }
+                    if sdk_int >= 26 {
+                        match env.call_static_method(
+                            "android/os/VibrationEffect",
+                            "createOneShot",
+                            "(JI)Landroid/os/VibrationEffect;",
+                            &[ms.into(), amp.into()],
+                        ) {
+                            Ok(effect) => {
+                                if let Ok(eff_obj) = effect.l() {
+                                    if env
+                                        .call_method(
+                                            &vib_obj,
+                                            "vibrate",
+                                            "(Landroid/os/VibrationEffect;)V",
+                                            &[(&eff_obj).into()],
+                                        )
+                                        .is_err()
+                                    {
+                                        super::android_input::clear_jni_exception(&mut env);
+                                    }
+                                    let _ = env.delete_local_ref(eff_obj);
+                                    continue;
+                                }
+                            }
+                            Err(_) => super::android_input::clear_jni_exception(&mut env),
+                        }
+                    }
+                    if env.call_method(&vib_obj, "vibrate", "(J)V", &[ms.into()]).is_err() {
+                        super::android_input::clear_jni_exception(&mut env);
+                    }
                 }
-                Err(_) => super::android_input::clear_jni_exception(&mut env),
-            }
-        }
-        if env.call_method(&vib_obj, "vibrate", "(J)V", &[ms.into()]).is_err() {
-            super::android_input::clear_jni_exception(&mut env);
-        }
+            });
+        tx
     });
+    let _ = tx.try_send((ms, amp));
 }
 
 #[cfg(target_os = "android")]
-fn android_audio_loop(voices: Arc<Mutex<Vec<Voice>>>, stop_flag: Arc<AtomicBool>) {
+fn android_audio_loop(voices: Arc<Mutex<Vec<Voice>>>, voices_cv: Arc<Condvar>, stop_flag: Arc<AtomicBool>) {
     use jni::objects::JValue;
     let ctx = ndk_context::android_context();
     let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
@@ -682,6 +698,7 @@ fn android_audio_loop(voices: Arc<Mutex<Vec<Voice>>>, stop_flag: Arc<AtomicBool>
                 tail_frames = 2200; // 留出约 50ms 空间尾音
             }
             if guard.is_empty() && tail_frames == 0 {
+                let _ = voices_cv.wait_timeout(guard, std::time::Duration::from_millis(250));
                 false
             } else {
                 for frame in 0..CHUNK_FRAMES {
@@ -733,8 +750,6 @@ fn android_audio_loop(voices: Arc<Mutex<Vec<Voice>>>, stop_flag: Arc<AtomicBool>
             {
                 super::android_input::clear_jni_exception(&mut env);
             }
-        } else {
-            std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
     if env.call_method(&track, "pause", "()V", &[]).is_err() {

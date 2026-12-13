@@ -40,7 +40,7 @@ public class MainActivity extends NativeActivity {
     private static native boolean onSystemBackPressed();
     private static native void onFileImportResult(String content);
     private static native void onPlatformStateChanged(
-            boolean active, boolean reduceMotion, int left, int top, int right, int bottom);
+            boolean active, boolean visible, boolean reduceMotion, int left, int top, int right, int bottom);
 
     private boolean resumed;
     private boolean bridgeReady;
@@ -181,7 +181,7 @@ public class MainActivity extends NativeActivity {
             right = Math.max(0, right - (decor.getWidth() - x - content.getWidth()));
             bottom = Math.max(0, bottom - (decor.getHeight() - y - content.getHeight()));
         }
-        onPlatformStateChanged(resumed && hasWindowFocus(), reduceMotion, left, top, right, bottom);
+        onPlatformStateChanged(resumed && hasWindowFocus(), resumed, reduceMotion, left, top, right, bottom);
     }
 
 

@@ -89,9 +89,9 @@ fn draw_md3_switch(
     if anim > 0.0 && anim < 1.0 {
         ui.ctx().request_repaint();
     }
-    let track_bg = theme::mix_opaque(pal.surface4, pal.primary, anim);
-    let border = theme::mix_opaque(pal.outline, pal.primary, anim);
-    let knob_col = theme::mix_opaque(pal.outline, pal.on_primary, anim);
+    let track_bg = theme::mix_opaque(pal.primary, pal.surface4, anim);
+    let border = theme::mix_opaque(pal.primary, pal.outline, anim);
+    let knob_col = theme::mix_opaque(pal.on_primary, pal.outline, anim);
     p.rect_filled(sw, Rounding::same(999.0), track_bg);
     p.rect_stroke(sw, Rounding::same(999.0), Stroke::new(2.0_f32, border));
     let knob_x = sw.left() + 16.0 + 20.0 * anim;
@@ -658,15 +658,20 @@ pub fn draw_settings(
     y += rule_h + section_gap;
 
     // === 区块 3：偏好 ===
-    let pref_h = label_h + 54.0 + 51.0 * 6.0;
+    #[cfg(not(target_os = "android"))]
+    let bool_row_count = 5usize;
+    #[cfg(target_os = "android")]
+    let bool_row_count = 4usize;
+
+    let pref_h = label_h + 54.0 + 51.0 * (1 + bool_row_count) as f32;
     let sec3 = Rect::from_min_size(Pos2::new(content_rect.left(), y), Vec2::new(inner_w, pref_h));
     p.rect_filled(sec3, Rounding::same(24.0), pal.surface2);
     draw_section_header(p, content_rect.left(), y, "偏好", pal);
 
-    // `.toggle-row`：整宽，首行 54px（含“打开”按钮），其余 51px（32px 开关 + 上下 9.5 + 1px 分隔线）
+    // `.toggle-row`：整宽，首行 54px（含“打开”按钮），其余 51px（外观三态 + 开关）
     let toggle_list = Rect::from_min_size(
         Pos2::new(content_rect.left(), y + label_h),
-        Vec2::new(inner_w, 54.0 + 51.0 * 6.0),
+        Vec2::new(inner_w, 54.0 + 51.0 * (1 + bool_row_count) as f32),
     );
 
     // 行 0：主题与配色（右侧"打开"按钮）
@@ -712,22 +717,95 @@ pub fn draw_settings(
         );
     }
 
-    // 行 1..4：开关
+    // 行 1：外观模式（自动 / 浅色 / 深色三态，避免单向退出“跟随系统”）
+    {
+        let tr = Rect::from_min_size(
+            Pos2::new(toggle_list.left(), toggle_list.top() + 54.0),
+            Vec2::new(toggle_list.width(), 51.0),
+        );
+        p.text_w(
+            Pos2::new(tr.left() + 16.0, tr.center().y),
+            Align2::LEFT_CENTER,
+            "外观模式",
+            FontId::new(14.0, crate::ui::md3::wf(600)),
+            pal.on_bg,
+        );
+        let seg_w = (tr.width() - 120.0).min(156.0).max(120.0);
+        let sr = Rect::from_min_size(
+            Pos2::new(tr.right() - 16.0 - seg_w, tr.center().y - 17.0),
+            Vec2::new(seg_w, 34.0),
+        );
+        p.rect_filled(sr, Rounding::same(999.0), pal.surface3);
+        p.rect_stroke(
+            sr,
+            Rounding::same(999.0),
+            Stroke::new(1.0_f32, theme::mix_opaque(pal.border, pal.surface2, 0.70)),
+        );
+        let inner = sr.shrink(3.0);
+        let each = inner.width() / 3.0;
+        let opts = [
+            ("自动", AppearanceMode::Auto),
+            ("浅色", AppearanceMode::Light),
+            ("深色", AppearanceMode::Dark),
+        ];
+        for (idx, (lbl, mode)) in opts.iter().enumerate() {
+            let br = Rect::from_min_size(
+                Pos2::new(inner.left() + idx as f32 * each, inner.top()),
+                Vec2::new(each, inner.height()),
+            );
+            let resp = body.interact(br, body.id().with(("app_mode_seg", idx)), Sense::click());
+            let active = theme_state.appearance == *mode;
+            if active {
+                p.rect_filled(br, Rounding::same(999.0), pal.secondary_container);
+            }
+            p.text_w(
+                br.center(),
+                Align2::CENTER_CENTER,
+                *lbl,
+                FontId::new(11.5, crate::ui::md3::wf(600)),
+                if active { pal.on_secondary_container } else { pal.on_variant },
+            );
+            if resp.clicked() && !active {
+                theme_state.appearance = *mode;
+                act.changed = true;
+            }
+        }
+        p.hline(
+            tr.x_range(),
+            tr.bottom() - 0.5,
+            Stroke::new(1.0_f32, theme::mix_opaque(pal.border, pal.surface2, 0.45)),
+        );
+    }
+
+    // 行 2..：开关（Android 端已由 Manifest 固定全屏，不展示无效的桌面全屏开关）
+    #[cfg(not(target_os = "android"))]
     let is_fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+    #[cfg(not(target_os = "android"))]
     let mut toggle_states = [
-        pal.dark,
         settings.sound_enabled,
         settings.haptics_enabled,
         settings.reduce_motion,
         settings.question_mark_enabled,
         is_fullscreen,
     ];
-    let toggle_labels = ["深色模式", "音效", "触感反馈", "减少动画", "问号标记", "全屏显示"];
+    #[cfg(not(target_os = "android"))]
+    let toggle_labels = ["音效", "触感反馈", "减少动画", "问号标记", "全屏显示"];
+
+    #[cfg(target_os = "android")]
+    let mut toggle_states = [
+        settings.sound_enabled,
+        settings.haptics_enabled,
+        settings.reduce_motion,
+        settings.question_mark_enabled,
+    ];
+    #[cfg(target_os = "android")]
+    let toggle_labels = ["音效", "触感反馈", "减少动画", "问号标记"];
+
     for i in 0..toggle_labels.len() {
         let label = toggle_labels[i];
         let on = toggle_states[i];
         let tr = Rect::from_min_size(
-            Pos2::new(toggle_list.left(), toggle_list.top() + 54.0 + i as f32 * 51.0),
+            Pos2::new(toggle_list.left(), toggle_list.top() + 54.0 + (i + 1) as f32 * 51.0),
             Vec2::new(toggle_list.width(), 51.0),
         );
         p.text_w(
@@ -742,21 +820,15 @@ pub fn draw_settings(
             Pos2::new(tr.right() - 16.0 - 52.0, tr.top() + 10.0),
             Vec2::new(52.0, 32.0),
         );
-        if draw_md3_switch(&body, p, sw, tr, ("toggle", i), on, pal) {
+        if draw_md3_switch(&body, p, sw, tr, ("toggle", i + 1), on, pal) {
             toggle_states[i] = !on;
             match i {
-                0 => {
-                    theme_state.appearance = if toggle_states[0] {
-                        AppearanceMode::Dark
-                    } else {
-                        AppearanceMode::Light
-                    };
-                }
-                1 => settings.sound_enabled = toggle_states[1],
-                2 => settings.haptics_enabled = toggle_states[2],
-                3 => settings.reduce_motion = toggle_states[3],
-                4 => settings.question_mark_enabled = toggle_states[4],
-                5 => ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(toggle_states[5])),
+                0 => settings.sound_enabled = toggle_states[0],
+                1 => settings.haptics_enabled = toggle_states[1],
+                2 => settings.reduce_motion = toggle_states[2],
+                3 => settings.question_mark_enabled = toggle_states[3],
+                #[cfg(not(target_os = "android"))]
+                4 => ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(toggle_states[4])),
                 _ => {}
             }
             act.changed = true;

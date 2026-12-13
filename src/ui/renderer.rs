@@ -213,7 +213,10 @@ pub fn draw_flag(
     let rad = rot_deg.to_radians();
     let (sin_r, cos_r) = rad.sin_cos();
 
-    let mut pts: Vec<Pos2> = Vec::with_capacity(FLAG_POLY.len());
+    const FLAG_INDICES: [u32; 24] = [
+        0, 1, 2, 2, 3, 4, 0, 2, 4, 4, 5, 6, 0, 4, 6, 0, 6, 7, 9, 0, 7, 7, 8, 9,
+    ];
+    let mut mesh = egui::Mesh::with_texture(egui::TextureId::default());
     for (px, py) in FLAG_POLY {
         // 单位坐标 → 以中心为原点
         let x = (px - 0.5) * size * scale;
@@ -221,11 +224,10 @@ pub fn draw_flag(
         // 绕中心旋转
         let rx = x * cos_r - y * sin_r;
         let ry = x * sin_r + y * cos_r;
-        pts.push(Pos2::new(cx + rx, cy + ry));
+        mesh.colored_vertex(Pos2::new(cx + rx, cy + ry), color);
     }
-
-    // 凹多边形填充：用 earcut 三角化
-    paint_polygon(painter, &pts, color);
+    mesh.indices.extend_from_slice(&FLAG_INDICES);
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// 用 earcut 填充任意（可凹）多边形。

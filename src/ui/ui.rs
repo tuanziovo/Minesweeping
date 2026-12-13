@@ -839,8 +839,23 @@ impl MinesweeperApp {
     // 网页版 `#home` 是**整屏** overlay（`background:var(--bg)`），
     // 不是居中弹窗。结构见 `ui_pages::draw_home`。
 
+    fn can_continue_matching_settings(&self) -> bool {
+        if !self.game.can_continue() || self.settings.difficulty != self.game.difficulty {
+            return false;
+        }
+        if self.game.active_run.is_none() && self.settings.mode != self.game.mode {
+            return false;
+        }
+        if self.settings.difficulty == Difficulty::Custom {
+            return self.settings.custom_rows == self.game.rows
+                && self.settings.custom_cols == self.game.cols
+                && self.settings.custom_mines == self.game.mines;
+        }
+        true
+    }
+
     fn page_home(&mut self, ctx: &egui::Context, pal: &Palette) {
-        let can_continue = self.game.can_continue() && self.settings.difficulty == self.game.difficulty;
+        let can_continue = self.can_continue_matching_settings();
         let hint = if self.settings.difficulty == Difficulty::Screen {
             "按屏幕尺寸自适应".to_string()
         } else {
@@ -1044,7 +1059,7 @@ impl MinesweeperApp {
         let _ = crate::ui::ui_pages::draw_home(
             ctx,
             pal,
-            self.game.can_continue(),
+            self.can_continue_matching_settings(),
             self.settings.difficulty,
             &hint,
             &mut self.home_scroll,
@@ -1383,6 +1398,7 @@ impl eframe::App for MinesweeperApp {
         self.audio.set_haptics_enabled(self.settings.haptics_enabled);
         md3::set_reduce_motion(ctx, self.settings.reduce_motion || platform.reduce_motion);
         self.view.reduce_motion = md3::reduce_motion(ctx);
+        let visible = platform.visible && ctx.input(|i| !i.viewport().minimized.unwrap_or(false));
         let active = platform.active && ctx.input(|i| i.raw.focused && !i.viewport().minimized.unwrap_or(false));
         let inactive_delta = platform.accumulated_inactive.saturating_sub(self.inactive_total);
         self.inactive_total = platform.accumulated_inactive;
@@ -1405,6 +1421,8 @@ impl eframe::App for MinesweeperApp {
         }
         if !active {
             self.flush_pending_saves(None, None);
+        }
+        if !visible {
             return;
         }
         self.flush_pending_saves(Some(now), Some(ctx));
@@ -1434,13 +1452,20 @@ impl eframe::App for MinesweeperApp {
 
         self.game
             .poll_pending_gen(&self.settings, &mut self.audio, &mut self.meta);
+        self.game
+            .poll_pending_hint(&self.settings, &mut self.audio, &mut self.meta);
+        if self.game.pending_hint.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
         if self.overlay != ActiveOverlay::None {
             // A worker can finish while Settings/Home is open; its first reveal must
             // not silently resume a paused game behind that page.
             self.game.stop_timer();
         }
         if let Some(at) = self.game.pending_modal_at {
-            if now >= at {
+            if self.overlay != ActiveOverlay::None {
+                self.game.pending_modal_at = None;
+            } else if now >= at {
                 self.game.pending_modal_at = None;
                 self.overlay = ActiveOverlay::EndModal;
             } else {
@@ -1464,7 +1489,9 @@ impl eframe::App for MinesweeperApp {
                 self.step_back();
             }
         }
-        self.handle_keyboard(ctx);
+        if active {
+            self.handle_keyboard(ctx);
+        }
         crate::platform::android_input::set_can_handle_back(
             self.overlay != ActiveOverlay::Home
                 || crate::ui::ui_settings::is_number_keypad_open(ctx)
@@ -1546,7 +1573,9 @@ impl eframe::App for MinesweeperApp {
                 self.last_board_area = area;
                 let resp = ui.allocate_rect(area, Sense::click_and_drag());
 
-                self.handle_board_input(ui, &resp);
+                if active {
+                    self.handle_board_input(ui, &resp);
+                }
                 let hover_idx = if self.overlay == ActiveOverlay::None {
                     resp.hover_pos().and_then(|pos| {
                         let (cs, step, board) = compute_board_geometry(area, self.game.rows, self.game.cols, self.view.scale, self.view.offset);
