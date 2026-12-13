@@ -555,39 +555,40 @@ pub fn draw_x_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Colo
     painter.line_segment([to(6.0, 6.0), to(18.0, 18.0)], Stroke::new(w, color));
 }
 
-/// 问号 —— 对应网页版 `P_Q = "M9 9a3 3 0 1 1 5.12 2.13C13.38 12 12 13 12 14"`
-/// 加底部圆点 `arc(12, 18, 1)`，线宽 2.2。
+/// 问号 —— 用连续贝塞尔曲线绘制，避免圆弧与折线连接处产生破碎形状。
 pub fn draw_question_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
     let s = size / 24.0;
     let ox = center.x - size * 0.5;
     let oy = center.y - size * 0.5;
     let to = |x: f32, y: f32| Pos2::new(ox + x * s, oy + y * s);
-    let w = 2.2 * s;
+    let stroke = Stroke::new(2.2 * s, color);
 
-    // 圆弧部分：从 (9,9) 画半径 3 的弧到接近 (14.12, 11.13)，再连到 (12,14)
-    // 用折线近似：圆心 (12,9)，半径 3，从 180° 到约 0°（上半圆偏右）
-    let cx = 12.0;
-    let cy = 9.0;
-    let r = 3.0;
-    let mut pts = Vec::new();
-    // 起始角 180°（对应 x=9,y=9）
-    let start = std::f32::consts::PI;
-    // 结束角：约 -17°（对应 x≈14.87,y≈8.1），
-    // 再用三次贝塞尔拉到 (12,14)
-    let end = -0.3f32;
-    let steps = 16;
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        let a = start + (end - start) * t;
-        pts.push(to(cx + r * a.cos(), cy + r * a.sin()));
+    // M9 9 C9 5.1 15 5.1 15 9 C15 11.2 12 11.6 12 14
+    let cubic = |p0: Pos2, p1: Pos2, p2: Pos2, p3: Pos2| {
+        let mut pts = Vec::with_capacity(17);
+        for i in 0..=16 {
+            let t = i as f32 / 16.0;
+            let u = 1.0 - t;
+            pts.push(Pos2::new(
+                u * u * u * p0.x
+                    + 3.0 * u * u * t * p1.x
+                    + 3.0 * u * t * t * p2.x
+                    + t * t * t * p3.x,
+                u * u * u * p0.y
+                    + 3.0 * u * u * t * p1.y
+                    + 3.0 * u * t * t * p2.y
+                    + t * t * t * p3.y,
+            ));
+        }
+        pts
+    };
+    let first = cubic(to(9.0, 9.0), to(9.0, 5.1), to(15.0, 5.1), to(15.0, 9.0));
+    let second = cubic(to(15.0, 9.0), to(15.0, 11.2), to(12.0, 11.6), to(12.0, 14.0));
+    for pts in [first, second] {
+        for pair in pts.windows(2) {
+            painter.line_segment([pair[0], pair[1]], stroke);
+        }
     }
-    // 弧末端 → (12,14) 的直线（近似 C 曲线）
-    pts.push(to(12.0, 14.0));
-
-    for w2 in pts.windows(2) {
-        painter.line_segment([w2[0], w2[1]], Stroke::new(w, color));
-    }
-    // 底部圆点 r=1
     painter.circle_filled(to(12.0, 18.0), 1.0 * s, color);
 }
 
