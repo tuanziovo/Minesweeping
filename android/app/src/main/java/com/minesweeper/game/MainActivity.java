@@ -19,11 +19,18 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
+import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends NativeActivity {
@@ -45,7 +52,10 @@ public class MainActivity extends NativeActivity {
     private boolean resumed;
     private boolean bridgeReady;
     private boolean reduceMotion;
-    private String pendingExportJson;
+    private static final String PENDING_EXPORT = "pending-export.json";
+    private static final int MAX_JSON_BYTES = 16 * 1024 * 1024;
+    // 进程级单线程：文件读写不占 UI 线程，Activity 重建也不会中断。
+    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private ContentObserver animationObserver;
     private final ViewTreeObserver.OnGlobalLayoutListener layoutListener =
             new ViewTreeObserver.OnGlobalLayoutListener() {
@@ -237,20 +247,32 @@ public class MainActivity extends NativeActivity {
         if (jsonContent == null) {
             return;
         }
-        runOnUiThread(new Runnable() {
+        IO.execute(new Runnable() {
             @Override
             public void run() {
-                try {
-                    pendingExportJson = jsonContent;
-                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("application/json");
-                    intent.putExtra(Intent.EXTRA_TITLE,
-                            suggestedName != null ? suggestedName : "minesweeper-backup.json");
-                    startActivityForResult(intent, REQ_EXPORT_JSON);
-                } catch (Throwable ignored) {
-                    pendingExportJson = null;
+                // 先落盘：选择器打开期间进程被回收也不丢内容。
+                try (OutputStream os = new FileOutputStream(pendingExportFile())) {
+                    os.write(jsonContent.getBytes(StandardCharsets.UTF_8));
+                } catch (Throwable e) {
+                    showToast("导出失败：无法写入缓存");
+                    return;
                 }
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                            intent.addCategory(Intent.CATEGORY_OPENABLE);
+                            intent.setType("application/json");
+                            intent.putExtra(Intent.EXTRA_TITLE,
+                                    suggestedName != null ? suggestedName : "minesweeper-backup.json");
+                            startActivityForResult(intent, REQ_EXPORT_JSON);
+                        } catch (Throwable e) {
+                            pendingExportFile().delete();
+                            showToast("无法打开文件选择器");
+                        }
+                    }
+                });
             }
         });
     }
@@ -266,7 +288,8 @@ public class MainActivity extends NativeActivity {
                     intent.putExtra(Intent.EXTRA_MIME_TYPES,
                             new String[] { "application/json", "text/plain", "application/octet-stream" });
                     startActivityForResult(intent, REQ_IMPORT_JSON);
-                } catch (Throwable ignored) {
+                } catch (Throwable e) {
+                    showToast("无法打开文件选择器");
                 }
             }
         });
@@ -275,53 +298,80 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != Activity.RESULT_OK || data == null) {
-            if (requestCode == REQ_EXPORT_JSON) {
-                pendingExportJson = null;
-            }
+        if (requestCode != REQ_EXPORT_JSON && requestCode != REQ_IMPORT_JSON) {
             return;
         }
-        Uri uri = data.getData();
-        if (uri == null) {
-            if (requestCode == REQ_EXPORT_JSON) {
-                pendingExportJson = null;
-            }
-            return;
-        }
-        if (requestCode == REQ_EXPORT_JSON) {
-            String payload = pendingExportJson;
-            pendingExportJson = null;
-            if (payload != null) {
-                try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
-                    if (os != null) {
-                        os.write(payload.getBytes(StandardCharsets.UTF_8));
-                        os.flush();
-                    }
-                } catch (Throwable ignored) {
+        final boolean export = requestCode == REQ_EXPORT_JSON;
+        final Uri uri = resultCode == Activity.RESULT_OK && data != null ? data.getData() : null;
+        IO.execute(new Runnable() {
+            @Override
+            public void run() {
+                if (export) {
+                    writeExport(uri);
+                } else if (uri != null) {
+                    readImport(uri);
                 }
             }
-        } else if (requestCode == REQ_IMPORT_JSON && bridgeReady) {
-            try (InputStream is = getContentResolver().openInputStream(uri)) {
-                if (is != null) {
-                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                    byte[] buf = new byte[8192];
-                    int n;
-                    int total = 0;
-                    final int maxBytes = 16 * 1024 * 1024;
-                    while ((n = is.read(buf)) > 0) {
-                        total += n;
-                        if (total > maxBytes) {
-                            break;
-                        }
-                        bos.write(buf, 0, n);
-                    }
-                    if (total <= maxBytes) {
-                        onFileImportResult(new String(bos.toByteArray(), StandardCharsets.UTF_8));
-                    }
-                }
-            } catch (Throwable ignored) {
+        });
+    }
+
+    private File pendingExportFile() {
+        return new File(getCacheDir(), PENDING_EXPORT);
+    }
+
+    private void writeExport(Uri uri) {
+        File source = pendingExportFile();
+        try {
+            if (uri == null) {
+                return; // 用户取消
             }
+            try (InputStream is = new FileInputStream(source);
+                    OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
+                if (os == null) {
+                    throw new IOException("no output stream");
+                }
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = is.read(buf)) > 0) {
+                    os.write(buf, 0, n);
+                }
+            }
+            showToast("导出成功");
+        } catch (Throwable e) {
+            showToast("导出失败");
+        } finally {
+            source.delete();
         }
+    }
+
+    private void readImport(Uri uri) {
+        try (InputStream is = getContentResolver().openInputStream(uri)) {
+            if (is == null) {
+                throw new IOException("no input stream");
+            }
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                if (bos.size() + n > MAX_JSON_BYTES) {
+                    showToast("导入失败：文件超过 16MB");
+                    return;
+                }
+                bos.write(buf, 0, n);
+            }
+            onFileImportResult(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+        } catch (Throwable e) {
+            showToast("导入失败：无法读取文件");
+        }
+    }
+
+    private void showToast(final String message) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Toast.makeText(getApplicationContext(), message, Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     @Override

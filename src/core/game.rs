@@ -12,6 +12,7 @@ use crate::platform::storage;
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
+use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
 #[derive(Clone)]
@@ -42,6 +43,40 @@ pub struct ActiveRun {
     pub daily_date: String,
     pub campaign_level: usize,
     pub seed: Option<u32>,
+}
+
+/// 未完成对局自动存档结构（轻量快照，损坏或越界时安全丢弃）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedActiveRun {
+    pub is_daily: bool,
+    pub is_campaign: bool,
+    pub daily_date: String,
+    pub campaign_level: usize,
+    pub seed: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedGame {
+    pub v: u32,
+    pub difficulty: Difficulty,
+    pub mode: GameMode,
+    pub base_difficulty: Difficulty,
+    pub base_mode: GameMode,
+    pub rows: usize,
+    pub cols: usize,
+    pub mines: usize,
+    pub board: Vec<i8>,
+    pub revealed: Vec<bool>,
+    pub flagged: Vec<bool>,
+    pub questioned: Vec<bool>,
+    pub time_ms: u64,
+    pub cheated: bool,
+    pub undo_used: bool,
+    pub noguess_fallback: bool,
+    pub hints_used: usize,
+    pub bv3: usize,
+    pub useful_clicks: usize,
+    pub active_run: Option<SavedActiveRun>,
 }
 
 pub struct WaveItem {
@@ -369,6 +404,179 @@ impl GameState {
 
     pub fn can_continue(&self) -> bool {
         !self.first_click && !self.game_over && !self.placing
+    }
+
+    pub fn save_fingerprint(&self) -> u64 {
+        let mut h: u64 = 0xcbf29ce484222325;
+        let mut mix = |v: u64| {
+            h ^= v;
+            h = h.wrapping_mul(0x100000001b3);
+        };
+        mix(self.game_id);
+        mix(self.rows as u64);
+        mix(self.cols as u64);
+        mix(self.mines as u64);
+        mix(self.hints_used as u64);
+        mix(self.useful_clicks as u64);
+        mix(self.cheated as u64);
+        mix(self.undo_used as u64);
+        mix(self.noguess_fallback as u64);
+        mix(self.game_over as u64);
+        for (&r, (&f, &q)) in self
+            .revealed
+            .iter()
+            .zip(self.flagged.iter().zip(self.questioned.iter()))
+        {
+            let byte = (r as u64) | ((f as u64) << 1) | ((q as u64) << 2);
+            mix(byte);
+        }
+        h
+    }
+
+    pub fn to_saved_game(&self) -> Option<SavedGame> {
+        if !self.can_continue() {
+            return None;
+        }
+        let n = self.rows.checked_mul(self.cols)?;
+        if self.board.len() != n
+            || self.revealed.len() != n
+            || self.flagged.len() != n
+            || self.questioned.len() != n
+        {
+            return None;
+        }
+        Some(SavedGame {
+            v: 1,
+            difficulty: self.difficulty,
+            mode: self.mode,
+            base_difficulty: self.base_difficulty,
+            base_mode: self.base_mode,
+            rows: self.rows,
+            cols: self.cols,
+            mines: self.mines,
+            board: self.board.clone(),
+            revealed: self.revealed.clone(),
+            flagged: self.flagged.clone(),
+            questioned: self.questioned.clone(),
+            time_ms: self.current_time_ms(),
+            cheated: self.cheated,
+            undo_used: self.undo_used,
+            noguess_fallback: self.noguess_fallback,
+            hints_used: self.hints_used,
+            bv3: self.bv3,
+            useful_clicks: self.useful_clicks,
+            active_run: self.active_run.as_ref().map(|r| SavedActiveRun {
+                is_daily: r.is_daily,
+                is_campaign: r.is_campaign,
+                daily_date: r.daily_date.clone(),
+                campaign_level: r.campaign_level,
+                seed: r.seed,
+            }),
+        })
+    }
+
+    pub fn from_saved_game(saved: SavedGame) -> Option<Self> {
+        if saved.v != 1 || !(5..=100).contains(&saved.rows) || !(5..=100).contains(&saved.cols) {
+            return None;
+        }
+        let n = saved.rows.checked_mul(saved.cols)?;
+        if saved.board.len() != n
+            || saved.revealed.len() != n
+            || saved.flagged.len() != n
+            || saved.questioned.len() != n
+        {
+            return None;
+        }
+        let actual_mines = saved.board.iter().filter(|&&v| v == -1).count();
+        if actual_mines == 0 || actual_mines >= n || actual_mines != saved.mines {
+            return None;
+        }
+        if saved.board.iter().any(|&v| !(-1..=8).contains(&v)) {
+            return None;
+        }
+        let mut revealed = saved.revealed;
+        let mut flagged = saved.flagged;
+        let mut questioned = saved.questioned;
+        for i in 0..n {
+            if revealed[i] {
+                if saved.board[i] == -1 {
+                    return None;
+                }
+                flagged[i] = false;
+                questioned[i] = false;
+            } else if flagged[i] {
+                questioned[i] = false;
+            }
+        }
+        if let Some(ref r) = saved.active_run {
+            if r.is_campaign && r.campaign_level >= CAMPAIGN_LEVELS.len() {
+                return None;
+            }
+        }
+        let revealed_count = revealed.iter().filter(|&&x| x).count();
+        let flag_count = flagged.iter().filter(|&&x| x).count();
+        let non_mine_count = n.saturating_sub(actual_mines);
+        if revealed_count == 0 || revealed_count >= non_mine_count {
+            return None;
+        }
+        Some(Self {
+            difficulty: saved.difficulty,
+            mode: saved.mode,
+            rows: saved.rows,
+            cols: saved.cols,
+            mines: actual_mines,
+            board: saved.board,
+            revealed,
+            flagged,
+            questioned,
+            flag_count,
+            revealed_count,
+            non_mine_count,
+            first_click: false,
+            placing: false,
+            game_over: false,
+            timer_running: false,
+            time_ms: saved.time_ms.min(9_999_000),
+            timer_anchor: None,
+            game_id: 1,
+            undo: Vec::new(),
+            settlement: None,
+            cheated: saved.cheated,
+            undo_used: saved.undo_used,
+            noguess_fallback: saved.noguess_fallback,
+            hints_used: saved.hints_used,
+            bv3: saved.bv3,
+            useful_clicks: saved.useful_clicks,
+            kb_row: -1,
+            kb_col: -1,
+            exploded_idx: None,
+            wrong_flags: vec![false; n],
+            explode_anim_start: None,
+            hint_flash: None,
+            cell_anim_start: vec![None; n],
+            flag_anim_start: vec![None; n],
+            wave_queue: VecDeque::new(),
+            wave_origin_time: None,
+            pending_modal_at: None,
+            warning_msg: None,
+            toast_msg: None,
+            undo_confirm_at: None,
+            replay_steps: Vec::new(),
+            replay_track: Vec::new(),
+            replay_last_state: vec![0; n],
+            active_run: saved.active_run.map(|r| ActiveRun {
+                is_daily: r.is_daily,
+                is_campaign: r.is_campaign,
+                daily_date: r.daily_date,
+                campaign_level: r.campaign_level,
+                seed: r.seed,
+            }),
+            base_difficulty: saved.base_difficulty,
+            base_mode: saved.base_mode,
+            pending_gen: None,
+            pending_hint: None,
+            counted_game_id: 0,
+        })
     }
 
     pub fn can_undo(&self) -> bool {
@@ -809,9 +1017,9 @@ impl GameState {
         }
     }
 
-    fn enqueue_wave(&mut self, coords: &[(usize, usize, usize)], ox: usize, oy: usize, kind: WaveAnimKind) {
+    fn enqueue_wave(&mut self, coords: &[(usize, usize, usize)], ox: usize, oy: usize, kind: WaveAnimKind) -> f32 {
         if coords.is_empty() {
-            return;
+            return 0.0;
         }
         // 对应网页版 runWave（index.html:1362-1376）：
         //   item.depth = d ?? hypot(r-ox, c-oy)   —— 调用方已带 BFS depth 时用之，
@@ -843,12 +1051,12 @@ impl GameState {
                 } else if r == ox && c == oy {
                     0.0
                 } else {
-                    ((rf - oyf).hypot(cf - oxf)).min(60.0)
+                    ((rf - oxf).hypot(cf - oyf)).min(60.0)
                 };
                 Item {
                     idx: r * self.cols + c,
                     depth,
-                    angle: (rf - oyf).atan2(cf - oxf),
+                    angle: (rf - oxf).atan2(cf - oyf),
                     order,
                 }
             })
@@ -894,6 +1102,7 @@ impl GameState {
             };
             self.cell_anim_start[it.idx] = Some((now + Duration::from_secs_f32(delay / 1000.0), kind));
         }
+        dur_ms
     }
 
     pub fn flush_wave(&mut self) {
@@ -927,8 +1136,9 @@ impl GameState {
                 }
             }
             self.capture_replay_step("胜利结算", true, None);
-            self.enqueue_wave(&flags, self.rows / 2, self.cols / 2, WaveAnimKind::FlagReveal);
-            self.pending_modal_at = Some(Instant::now() + Duration::from_millis(320));
+            let dur_ms = self.enqueue_wave(&flags, self.rows / 2, self.cols / 2, WaveAnimKind::FlagReveal);
+            let wait_ms = if settings.reduce_motion { 0 } else { (dur_ms + 180.0 + 250.0).round() as u64 };
+            self.pending_modal_at = Some(Instant::now() + Duration::from_millis(wait_ms));
         } else {
             let mut mines = Vec::new();
             for r in 0..self.rows {
@@ -951,11 +1161,13 @@ impl GameState {
                 // 对应网页版 anim-explode 冲击波：0.6s 扩散环
                 self.explode_anim_start = Some((br * self.cols + bc, Instant::now()));
                 self.capture_replay_step("失败结算", true, Some((br, bc)));
-                self.enqueue_wave(&mines, br, bc, WaveAnimKind::MineReveal);
+                let dur_ms = self.enqueue_wave(&mines, br, bc, WaveAnimKind::MineReveal);
+                let wait_ms = if settings.reduce_motion { 0 } else { (dur_ms + 120.0).round() as u64 };
+                self.pending_modal_at = Some(Instant::now() + Duration::from_millis(wait_ms));
             } else {
                 self.capture_replay_step("失败结算", true, None);
+                self.pending_modal_at = Some(Instant::now() + Duration::from_millis(if settings.reduce_motion { 0 } else { 240 }));
             }
-            self.pending_modal_at = Some(Instant::now() + Duration::from_millis(240));
         }
 
         let new_rec = self.record_settlement(win, meta, audio, settings.sound_enabled);

@@ -68,6 +68,7 @@ pub struct MinesweeperApp {
     inactive_total: Duration,
     pending_settings_save_at: Option<Instant>,
     pending_theme_save_at: Option<Instant>,
+    last_saved_game_fp: Option<u64>,
 }
 
 #[derive(Default)]
@@ -166,7 +167,14 @@ impl MinesweeperApp {
         let settings = storage::load_settings();
         let theme_state = storage::load_theme();
         let meta = storage::load_meta();
-        let game = GameState::new(&settings);
+        let restored = storage::load_active_game();
+        let (game, last_saved_game_fp) = match restored {
+            Some(g) => {
+                let fp = g.save_fingerprint();
+                (g, Some(fp))
+            }
+            None => (GameState::new(&settings), None),
+        };
         let mut audio = AudioEngine::new();
         audio.set_haptics_enabled(settings.haptics_enabled);
         let custom_hex_input = theme_state
@@ -201,6 +209,7 @@ impl MinesweeperApp {
             inactive_total: Duration::ZERO,
             pending_settings_save_at: None,
             pending_theme_save_at: None,
+            last_saved_game_fp,
         }
     }
 
@@ -225,6 +234,33 @@ impl MinesweeperApp {
                 self.pending_theme_save_at = None;
             } else if let (Some(n), Some(c)) = (now, ctx) {
                 c.request_repaint_after(at.saturating_duration_since(n));
+            }
+        }
+        // 自动保存/清理未完成对局：前台仅在操作状态变化时落盘，切后台时强制更新最新用时
+        if now.is_none()
+            || self.game.game_over
+            || self.game.can_continue()
+            || self.last_saved_game_fp.is_some()
+        {
+            self.sync_active_game_save(now.is_none());
+        }
+    }
+
+    fn sync_active_game_save(&mut self, force: bool) {
+        if self.game.game_over || !self.game.can_continue() {
+            if self.last_saved_game_fp.is_some() {
+                storage::clear_active_game();
+                self.last_saved_game_fp = None;
+            }
+            return;
+        }
+        let fp = self.game.save_fingerprint();
+        if !force && self.last_saved_game_fp == Some(fp) {
+            return;
+        }
+        if let Some(saved) = self.game.to_saved_game() {
+            if storage::save_active_game(&saved) {
+                self.last_saved_game_fp = Some(fp);
             }
         }
     }
@@ -840,10 +876,13 @@ impl MinesweeperApp {
     // 不是居中弹窗。结构见 `ui_pages::draw_home`。
 
     fn can_continue_matching_settings(&self) -> bool {
-        if !self.game.can_continue() || self.settings.difficulty != self.game.difficulty {
+        if !self.game.can_continue() {
             return false;
         }
-        if self.game.active_run.is_none() && self.settings.mode != self.game.mode {
+        if self.game.active_run.is_some() {
+            return true;
+        }
+        if self.settings.difficulty != self.game.difficulty || self.settings.mode != self.game.mode {
             return false;
         }
         if self.settings.difficulty == Difficulty::Custom {
@@ -854,26 +893,39 @@ impl MinesweeperApp {
         true
     }
 
-    fn page_home(&mut self, ctx: &egui::Context, pal: &Palette) {
-        let can_continue = self.can_continue_matching_settings();
-        let hint = if self.settings.difficulty == Difficulty::Screen {
-            "按屏幕尺寸自适应".to_string()
+    fn home_hint_text(&self) -> String {
+        let best_map = match self.settings.mode {
+            GameMode::NoGuess => &self.meta.best_ng,
+            GameMode::Traditional => &self.meta.best,
+        };
+        let best_str = best_map
+            .get(self.settings.difficulty.as_str())
+            .copied()
+            .map(crate::core::models::fmt_ms)
+            .unwrap_or_else(|| "暂无".to_string());
+        if self.settings.difficulty == Difficulty::Screen {
+            format!("按屏幕尺寸自适应 · 最佳 {best_str}")
         } else {
-            match GameState::config_for(
+            let cfg = GameState::config_for(
                 self.settings.difficulty,
                 &self.settings,
                 self.screen_dims(),
-            ) {
-                cfg => format!("{}×{} · {} 雷", cfg.rows, cfg.cols, cfg.mines),
-            }
-        };
+            );
+            format!("{}×{} · {} 雷 · 最佳 {}", cfg.rows, cfg.cols, cfg.mines, best_str)
+        }
+    }
 
-        let res = crate::ui::ui_pages::draw_home(
+    fn page_home(&mut self, ctx: &egui::Context, pal: &Palette) {
+        let can_continue = self.can_continue_matching_settings();
+        let hint = self.home_hint_text();
+
+        let res = crate::ui::ui_pages::draw_home_with_campaign(
             ctx,
             pal,
             can_continue,
             self.settings.difficulty,
             &hint,
+            Some(self.meta.camp),
             &mut self.home_scroll,
         );
 
@@ -1050,18 +1102,14 @@ impl MinesweeperApp {
     // ------------------------------------------------------------ 设置面板
 
     fn page_home_backdrop(&mut self, ctx: &egui::Context, pal: &Palette) {
-        let hint = if self.settings.difficulty == Difficulty::Screen {
-            "按屏幕尺寸自适应".to_string()
-        } else {
-            let cfg = GameState::config_for(self.settings.difficulty, &self.settings, self.screen_dims());
-            format!("{}×{} · {} 雷", cfg.rows, cfg.cols, cfg.mines)
-        };
-        let _ = crate::ui::ui_pages::draw_home(
+        let hint = self.home_hint_text();
+        let _ = crate::ui::ui_pages::draw_home_with_campaign(
             ctx,
             pal,
             self.can_continue_matching_settings(),
             self.settings.difficulty,
             &hint,
+            Some(self.meta.camp),
             &mut self.home_scroll,
         );
     }
@@ -1465,7 +1513,7 @@ impl eframe::App for MinesweeperApp {
         if let Some(at) = self.game.pending_modal_at {
             if self.overlay != ActiveOverlay::None {
                 self.game.pending_modal_at = None;
-            } else if now >= at {
+            } else if self.view.reduce_motion || now >= at {
                 self.game.pending_modal_at = None;
                 self.overlay = ActiveOverlay::EndModal;
             } else {
@@ -1598,6 +1646,9 @@ impl eframe::App for MinesweeperApp {
                 crate::ui::ui_settings::close_number_keypad(ctx);
                 crate::ui::ui_settings::close_data_import_modal(ctx);
             }
+            if self.prev_overlay == ActiveOverlay::Theme {
+                crate::ui::ui_settings::close_color_picker(ctx);
+            }
             for key in ["modal_enter", "modal_icon_pop", "settings_enter", "sub_enter"] {
                 crate::ui::md3::reset_enter_anim(ctx, key);
             }
@@ -1611,7 +1662,7 @@ impl eframe::App for MinesweeperApp {
             ctx,
             egui::Id::new("toast_vis_anim"),
             self.game.toast_msg.is_some(),
-            0.18,
+            0.20,
         );
         if toast_anim > 0.0 && toast_anim < 1.0 {
             ctx.request_repaint();
@@ -1621,11 +1672,12 @@ impl eframe::App for MinesweeperApp {
                 ctx.request_repaint_after(exp.saturating_duration_since(now));
             }
             let screen = ctx.screen_rect();
+            let bottom_inset = (screen.bottom() - md3::safe_content_rect(ctx).bottom()).max(0.0);
             let ease = crate::ui::md3::ease_out_cubic(toast_anim);
-            let y_off = -14.0 - 14.0 * ease;
+            let y_off = -bottom_inset - 14.0 - 14.0 * ease;
             egui::Area::new(egui::Id::new("toast"))
                 .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, y_off))
-                .order(egui::Order::Tooltip)
+                .order(egui::Order::Debug)
                 .show(ctx, |ui| {
                     let max_w = (screen.width() - 32.0).max(160.0);
                     let a = (255.0 * ease) as u8;
@@ -1775,6 +1827,44 @@ mod lifecycle_tests {
 /// 返回 (字节, ttc 内的字体序号)。`NotoSansCJK-Regular.ttc` 里的顺序是
 /// JP, KR, SC, TC, HK —— 序号 0 是日文字形，会让简体字的部分字形变成日式写法，
 /// 所以 `.ttc` 要选 SC（序号 2）。
+fn find_cjk_bold_font() -> Option<(Vec<u8>, u32)> {
+    let known: &[(&str, u32)] = &[
+        ("/system/fonts/NotoSansSC-Bold.ttf", 0),
+        ("/system/fonts/NotoSansCJKsc-Bold.otf", 0),
+        ("/system/fonts/SysSans-Hans-Bold.ttf", 0),
+        ("/system/fonts/HarmonyOS_Sans_SC_Bold.ttf", 0),
+        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 2),
+        ("/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc", 2),
+        ("C:\\Windows\\Fonts\\msyhbd.ttc", 0),
+    ];
+    for (path, idx) in known {
+        if let Ok(bytes) = std::fs::read(path) {
+            return Some((bytes, *idx));
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir("/system/fonts") {
+        let mut names: Vec<String> = rd
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| {
+                let l = n.to_lowercase();
+                (l.ends_with(".ttf") || l.ends_with(".otf") || l.ends_with(".ttc"))
+                    && (l.contains("cjk") || l.contains("-sc") || l.contains("hans") || l.contains("sc-"))
+                    && !l.contains("serif")
+                    && l.contains("bold")
+            })
+            .collect();
+        names.sort();
+        for n in names {
+            if let Ok(bytes) = std::fs::read(format!("/system/fonts/{n}")) {
+                let idx = if n.to_lowercase().ends_with(".ttc") { 2 } else { 0 };
+                return Some((bytes, idx));
+            }
+        }
+    }
+    None
+}
+
 fn find_cjk_font() -> Option<(Vec<u8>, u32)> {
     // (路径, ttc 序号)
     let known: [(&str, u32); 14] = [
@@ -1863,6 +1953,17 @@ fn load_cjk_fonts(ctx: &egui::Context) {
         .get(&FontFamily::Proportional)
         .cloned()
         .unwrap_or_default();
+    if let Some((bytes, index)) = find_cjk_bold_font() {
+        let mut data = FontData::from_owned(bytes);
+        data.index = index;
+        fonts.font_data.insert("cjk_bold".to_owned(), data.into());
+        let mut bold_chain = base.clone();
+        bold_chain.retain(|n| n != "cjk");
+        // 将 cjk_bold 置于链首，避免棋盘数字(1-8)与“16×16 / 350 ms”被前面的常规拉丁字体截胡而变细
+        bold_chain.insert(0, "cjk_bold".to_owned());
+        fonts.families.insert(FontFamily::Name("cjk_bold".into()), bold_chain);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("has_cjk_bold"), true));
+    }
     for w in [400u16, 500, 600, 650, 700, 800] {
         fonts.families.insert(crate::ui::md3::wf(w), base.clone());
     }

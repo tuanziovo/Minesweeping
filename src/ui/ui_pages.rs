@@ -67,7 +67,21 @@ pub fn full_screen_layer(
     (screen, painter)
 }
 
-/// 取得 `Foreground` 层的 painter，并**按调用顺序**登记层级。
+/// 按层级分档。egui 每帧结束时会把“本帧未显示”的层排到同档的最底部，
+/// 再次显示时**不会**回到上面，因此凡是会同时出现的页面/弹窗，
+/// 上下关系不能依赖登记先后，必须用不同的 `Order` 固定下来：
+/// 首页（可能垫在设置页下面）< 普通页面与面板 < 弹窗。Toast 用 `Debug` 压在最上。
+fn layer_order(id: &str) -> egui::Order {
+    if id.starts_with("home_") {
+        egui::Order::Middle
+    } else if ["nk_", "imp_", "cp_"].iter().any(|p| id.starts_with(p)) {
+        egui::Order::Tooltip
+    } else {
+        egui::Order::Foreground
+    }
+}
+
+/// 取得指定层的 painter，并**按调用顺序**登记层级。
 ///
 /// egui 对没有登记到 area 顺序表里的 painter 层，是按 HashMap 迭代顺序绘制的，
 /// 即同一帧里“先创建的层”不一定在下面。旧版本因此出现过：
@@ -75,7 +89,7 @@ pub fn full_screen_layer(
 /// `move_to_top` 把层登记进顺序表，之后每帧稳定地按首次登记顺序叠放，
 /// 绘制顺序与命中测试顺序也保持一致。
 pub fn ordered_layer(ctx: &egui::Context, id: &str) -> egui::LayerId {
-    let layer_id = egui::LayerId::new(egui::Order::Foreground, egui::Id::new(id));
+    let layer_id = egui::LayerId::new(layer_order(id), egui::Id::new(id));
     ctx.move_to_top(layer_id);
     layer_id
 }
@@ -114,7 +128,7 @@ pub fn layer_ui_over(ctx: &egui::Context, id: &str, rect: Rect) -> egui::Ui {
     // does not populate Areas, so rect_contains_pointer (and wheel scrolling)
     // otherwise sees the background layer even while buttons can receive clicks.
     egui::Area::new(egui::Id::new(id))
-        .order(egui::Order::Foreground)
+        .order(layer_order(id))
         .fixed_pos(rect.min)
         .constrain(false)
         .movable(false)
@@ -338,7 +352,7 @@ pub fn draw_end_modal(
         let bw = painter
             .layout_no_wrap(
                 b.to_string(),
-                FontId::new(11.0, FontFamily::Proportional),
+                FontId::new(12.0, FontFamily::Proportional),
                 Color32::WHITE,
             )
             .size()
@@ -350,7 +364,7 @@ pub fn draw_end_modal(
             br.center(),
             Align2::CENTER_CENTER,
             b,
-            FontId::new(11.0, crate::ui::md3::wf(800)),
+            FontId::new(12.0, crate::ui::md3::wf(800)),
             pal.on_bg,
         );
         y += 22.0 + 8.0;
@@ -407,7 +421,7 @@ pub fn draw_end_modal(
             let kw = painter
                 .layout_no_wrap(
                     k.to_string(),
-                    FontId::new(10.0, FontFamily::Proportional),
+                    FontId::new(12.0, FontFamily::Proportional),
                     Color32::WHITE,
                 )
                 .size()
@@ -424,7 +438,7 @@ pub fn draw_end_modal(
                 Pos2::new(qx - vw - 7.0, qy + 9.5),
                 Align2::RIGHT_CENTER,
                 k,
-                FontId::new(10.0, crate::ui::md3::wf(600)),
+                FontId::new(12.0, crate::ui::md3::wf(600)),
                 pal.on_variant,
             );
             let _ = kw;
@@ -446,7 +460,7 @@ pub fn draw_end_modal(
             Pos2::new(cr.center().x, cr.top() + 13.0),
             Align2::CENTER_CENTER,
             "用时",
-            FontId::new(11.0, crate::ui::md3::wf(600)),
+            FontId::new(12.0, crate::ui::md3::wf(600)),
             pal.on_variant,
         );
         let sec = d.ms / 1000;
@@ -477,7 +491,7 @@ pub fn draw_end_modal(
             painter
                 .layout_no_wrap(
                     unit.to_string(),
-                    FontId::new(11.0, FontFamily::Proportional),
+                    FontId::new(12.0, FontFamily::Proportional),
                     Color32::WHITE,
                 )
                 .size()
@@ -504,7 +518,7 @@ pub fn draw_end_modal(
                 Pos2::new(sx + mw + fw, cr.bottom() - 14.0),
                 Align2::LEFT_CENTER,
                 unit,
-                FontId::new(11.0, crate::ui::md3::wf(600)),
+                FontId::new(12.0, crate::ui::md3::wf(600)),
                 pal.on_variant,
             );
         }
@@ -528,7 +542,7 @@ pub fn draw_end_modal(
             Pos2::new(cr.center().x, cr.top() + 13.0),
             Align2::CENTER_CENTER,
             *label,
-            FontId::new(11.0, crate::ui::md3::wf(600)),
+            FontId::new(12.0, crate::ui::md3::wf(600)),
             pal.on_variant,
         );
         let vw = painter
@@ -542,7 +556,7 @@ pub fn draw_end_modal(
         let uw = painter
             .layout_no_wrap(
                 format!(" {}", unit),
-                FontId::new(11.0, FontFamily::Proportional),
+                FontId::new(12.0, FontFamily::Proportional),
                 Color32::WHITE,
             )
             .size()
@@ -559,7 +573,7 @@ pub fn draw_end_modal(
             Pos2::new(sx + vw, cr.bottom() - 14.0),
             Align2::LEFT_CENTER,
             format!(" {}", unit),
-            FontId::new(11.0, crate::ui::md3::wf(600)),
+            FontId::new(12.0, crate::ui::md3::wf(600)),
             pal.on_variant,
         );
     }
@@ -598,7 +612,7 @@ pub fn draw_end_modal(
             } else {
                 crate::ui::theme::mix_opaque(pal.outline, pal.surface1, 0.38)
             };
-            if resp.hovered() && *enabled {
+            if (resp.hovered() || resp.is_pointer_button_down_on()) && *enabled {
                 painter.rect_filled(
                     br,
                     Rounding::same(999.0),
@@ -645,6 +659,7 @@ pub fn centered_panel_rect(screen: Rect, max_w: f32, max_h_ratio: f32) -> Rect {
 pub struct ModeDef {
     pub icon: fn() -> &'static crate::ui::svg::LazyIcon,
     pub title: &'static str,
+    pub subtitle: &'static str,
     /// 点击后要做的事。
     pub action: ModeAction,
 }
@@ -664,26 +679,31 @@ pub fn mode_defs() -> [ModeDef; 5] {
         ModeDef {
             icon: || &icons::MODE_CLASSIC,
             title: "经典模式",
+            subtitle: "随机布雷",
             action: ModeAction::StartTraditional,
         },
         ModeDef {
             icon: || &icons::MODE_NOGUESS,
             title: "无猜模式",
+            subtitle: "纯逻辑可解",
             action: ModeAction::StartNoGuess,
         },
         ModeDef {
             icon: || &icons::MODE_CUSTOM,
             title: "自定义棋盘",
+            subtitle: "自由设雷数",
             action: ModeAction::OpenCustom,
         },
         ModeDef {
             icon: || &icons::MODE_DAILY,
             title: "每日挑战",
+            subtitle: "每日固定局",
             action: ModeAction::Daily,
         },
         ModeDef {
             icon: || &icons::MODE_CAMPAIGN,
             title: "战役闯关",
+            subtitle: "逐关挑战进阶",
             action: ModeAction::Campaign,
         },
     ]
@@ -746,6 +766,18 @@ pub fn draw_home(
     can_continue: bool,
     difficulty: Difficulty,
     hint_text: &str,
+    scroll_y: &mut f32,
+) -> HomeResult {
+    draw_home_with_campaign(ctx, pal, can_continue, difficulty, hint_text, None, scroll_y)
+}
+
+pub fn draw_home_with_campaign(
+    ctx: &egui::Context,
+    pal: &Palette,
+    can_continue: bool,
+    difficulty: Difficulty,
+    hint_text: &str,
+    campaign_passed: Option<usize>,
     scroll_y: &mut f32,
 ) -> HomeResult {
     let screen = md3::safe_content_rect(ctx);
@@ -875,6 +907,23 @@ pub fn draw_home(
                 let r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(content_w, 50.0));
                 let inner = r.shrink(1.0);
                 let each = inner.width() / 3.0;
+                if active_idx < 3 {
+                    let anim_dur = if md3::reduce_motion(ctx) { 0.0 } else { 0.18 };
+                    let pill_pos = ctx.animate_value_with_time(
+                        egui::Id::new("home_diff_pill_x"),
+                        active_idx as f32,
+                        anim_dur,
+                    );
+                    let px = inner.left() + pill_pos * each;
+                    let pill_r = Rect::from_min_size(Pos2::new(px, inner.top()), Vec2::new(each, inner.height()));
+                    let pill_rnd = Rounding {
+                        nw: if pill_pos < 0.5 { 23.0 } else { 0.0 },
+                        sw: if pill_pos < 0.5 { 23.0 } else { 0.0 },
+                        ne: if pill_pos > 1.5 { 23.0 } else { 0.0 },
+                        se: if pill_pos > 1.5 { 23.0 } else { 0.0 },
+                    };
+                    painter.rect_filled(pill_r, pill_rnd, pal.secondary_container);
+                }
                 for i in 0..3 {
                     let cr = Rect::from_min_size(
                         Pos2::new(inner.left() + i as f32 * each, inner.top()),
@@ -888,9 +937,7 @@ pub fn draw_home(
                         ne: if i == 2 { 20.0 } else { 0.0 },
                         se: if i == 2 { 20.0 } else { 0.0 },
                     };
-                    if i == active_idx {
-                        painter.rect_filled(cr, rnd, pal.secondary_container);
-                    } else if resp.is_pointer_button_down_on() || resp.hovered() {
+                    if i != active_idx && (resp.is_pointer_button_down_on() || resp.hovered()) {
                         painter.rect_filled(
                             cr,
                             rnd,
@@ -936,7 +983,7 @@ pub fn draw_home(
                     let x = inner.left() + i as f32 * each;
                     painter.vline(x, inner.y_range(), Stroke::new(1.0_f32, pal.outline));
                 }
-                painter.rect_stroke(r, Rounding::same(21.0), Stroke::new(1.0_f32, pal.outline));
+                painter.rect_stroke(r, Rounding::same(24.0), Stroke::new(1.0_f32, pal.outline));
             }
             y += 50.0 + 12.0;
 
@@ -964,24 +1011,50 @@ pub fn draw_home(
             y += 19.0 + 12.0;
 
             // `.home-grid{grid-template-columns:1fr 1fr; gap:10px}`（≥640px 时 3 列）
+            // 战役卡自动通栏/补齐末行，避免落单半行卡片。
             let cols = if screen.width() >= 640.0 { 3 } else { 2 };
             let gap = 10.0;
             let card_w = (content_w - gap * (cols as f32 - 1.0)) / cols as f32;
             let stacked = card_w < 190.0;
-            let card_h = if stacked { 100.0 } else { 70.0 };
+            let card_h = if stacked { 100.0 } else { 72.0 };
+            let full_row_h = 72.0;
             let defs = mode_defs();
             for (i, m) in defs.iter().enumerate() {
-                let col = i % cols;
-                let row = i / cols;
-                let cr = Rect::from_min_size(
-                    Pos2::new(
-                        left + col as f32 * (card_w + gap),
-                        y + row as f32 * (card_h + gap),
-                    ),
-                    Vec2::new(card_w, card_h),
-                );
+                let is_campaign = m.action == ModeAction::Campaign;
+                let (cr, card_stacked) = if is_campaign && cols == 2 {
+                    let row = 2_f32;
+                    (
+                        Rect::from_min_size(
+                            Pos2::new(left, y + row * (card_h + gap)),
+                            Vec2::new(content_w, full_row_h),
+                        ),
+                        false,
+                    )
+                } else if is_campaign && cols == 3 {
+                    let span_w = card_w * 2.0 + gap;
+                    (
+                        Rect::from_min_size(
+                            Pos2::new(left + (card_w + gap), y + (card_h + gap)),
+                            Vec2::new(span_w, card_h),
+                        ),
+                        false,
+                    )
+                } else {
+                    let col = i % cols;
+                    let row = i / cols;
+                    (
+                        Rect::from_min_size(
+                            Pos2::new(
+                                left + col as f32 * (card_w + gap),
+                                y + row as f32 * (card_h + gap),
+                            ),
+                            Vec2::new(card_w, card_h),
+                        ),
+                        stacked,
+                    )
+                };
                 let resp = ui.interact(cr, ui.id().with(("mode_card", i)), Sense::click());
-                let bg = if resp.hovered() {
+                let bg = if resp.hovered() || resp.is_pointer_button_down_on() {
                     pal.surface4
                 } else {
                     pal.surface3
@@ -989,34 +1062,69 @@ pub fn draw_home(
                 painter.rect_filled(cr, Rounding::same(16.0), bg);
                 // `.mc-icon{width:40px;height:40px;border-radius:12px;background:var(--sc)}`
                 let icon_box = Rect::from_min_size(
-                    if stacked { Pos2::new(cr.center().x - 20.0, cr.top() + 10.0) }
-                    else { Pos2::new(cr.left() + 15.0, cr.center().y - 20.0) },
+                    if card_stacked {
+                        Pos2::new(cr.center().x - 20.0, cr.top() + 10.0)
+                    } else {
+                        Pos2::new(cr.left() + 15.0, cr.center().y - 20.0)
+                    },
                     Vec2::splat(40.0),
                 );
-                painter.rect_filled(icon_box, Rounding::same(12.0), pal.secondary_container);
+                painter.rect_filled(icon_box, Rounding::same(16.0), pal.secondary_container);
                 (m.icon)().draw(
                     &painter,
                     icon_box.center(),
                     24.0,
                     pal.on_secondary_container,
                 );
-                if stacked {
+                let sub = if is_campaign {
+                    if let Some(passed) = campaign_passed {
+                        format!("已通过 {} / {} 关", passed, crate::core::models::CAMPAIGN_LEVELS.len())
+                    } else {
+                        m.subtitle.to_string()
+                    }
+                } else {
+                    m.subtitle.to_string()
+                };
+                if card_stacked {
                     painter.text_w(
-                        Pos2::new(cr.center().x, cr.bottom() - 24.0), Align2::CENTER_CENTER,
-                        m.title, FontId::new(15.0, md3::wf(600)), pal.on_bg,
+                        Pos2::new(cr.center().x, cr.bottom() - 31.0),
+                        Align2::CENTER_CENTER,
+                        m.title,
+                        FontId::new(15.0, md3::wf(600)),
+                        pal.on_bg,
+                    );
+                    painter.text_w(
+                        Pos2::new(cr.center().x, cr.bottom() - 14.0),
+                        Align2::CENTER_CENTER,
+                        &sub,
+                        FontId::new(12.0, md3::wf(400)),
+                        pal.on_variant,
                     );
                 } else {
                     painter.text_w(
-                        Pos2::new(icon_box.right() + 12.0, cr.center().y), Align2::LEFT_CENTER,
-                        m.title, FontId::new(15.0, md3::wf(600)), pal.on_bg,
+                        Pos2::new(icon_box.right() + 12.0, cr.center().y - 9.0),
+                        Align2::LEFT_CENTER,
+                        m.title,
+                        FontId::new(15.0, md3::wf(600)),
+                        pal.on_bg,
+                    );
+                    painter.text_w(
+                        Pos2::new(icon_box.right() + 12.0, cr.center().y + 11.0),
+                        Align2::LEFT_CENTER,
+                        &sub,
+                        FontId::new(12.0, md3::wf(400)),
+                        pal.on_variant,
                     );
                 }
                 if resp.clicked() {
                     res.mode_action = Some(m.action);
                 }
             }
-            let rows = (defs.len() + cols - 1) / cols;
-            y += rows as f32 * card_h + (rows as f32 - 1.0).max(0.0) * gap + 12.0;
+            if cols == 2 {
+                y += 2.0 * (card_h + gap) + full_row_h + 12.0;
+            } else {
+                y += 2.0 * card_h + gap + 12.0;
+            }
 
             // `.home-keys`（桌面端才显示）—— 移动端隐藏，这里省略
 
@@ -1096,7 +1204,7 @@ pub fn draw_sub_shell(
     head_ui.horizontal(|ui| {
         // `.btn-close{width:32px;height:32px}` 内含 22px 返回箭头
         let (r, resp) = ui.allocate_exact_size(Vec2::splat(TOUCH_TARGET), Sense::click());
-        if resp.hovered() {
+        if resp.hovered() || resp.is_pointer_button_down_on() {
             ui.painter().rect_filled(
                 r,
                 Rounding::same(999.0),
@@ -1125,7 +1233,7 @@ pub fn draw_sub_shell(
     );
     let mut body_ui2 = layer_ui_over(ctx, "sub_body", body_rect);
     // painter 也要裁剪到正文区域，否则滚动出去的内容会画到标题栏上。
-    let painter = painter.with_clip_rect(body_rect.expand2(Vec2::new(pad_x, 0.0)));
+    let painter = painter.with_clip_rect(body_rect.expand2(Vec2::new(pad_x, 2.0)));
     // 正文用 painter 绝对定位绘制，ScrollArea 自己不知道内容多高。
     // 做法：以滚动区内容原点（已含滚动偏移）为起点交给 `body`；
     // 事后统计这次 `body` 往图层里新增的图元的底边，据此 allocate_space，
@@ -1227,6 +1335,6 @@ pub fn outline_seg(
         let x = inner.left() + i as f32 * each;
         painter.vline(x, inner.y_range(), Stroke::new(1.0_f32, pal.outline));
     }
-    painter.rect_stroke(r, Rounding::same(21.0), Stroke::new(1.0_f32, pal.outline));
+    painter.rect_stroke(r, Rounding::same(24.0), Stroke::new(1.0_f32, pal.outline));
     clicked
 }

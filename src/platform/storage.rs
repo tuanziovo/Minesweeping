@@ -167,6 +167,31 @@ pub fn save_meta(m: &MetaData) -> bool {
     save_json("meta.json", m)
 }
 
+pub fn save_active_game(g: &crate::core::game::SavedGame) -> bool {
+    save_json("active_game.json", g)
+}
+
+pub fn load_active_game() -> Option<crate::core::game::GameState> {
+    let path = base_dir().join("active_game.json");
+    for p in [path.clone(), path.with_extension("bak")] {
+        if let Ok(s) = fs::read_to_string(&p) {
+            if let Ok(v) = serde_json::from_str::<crate::core::game::SavedGame>(&s) {
+                if let Some(g) = crate::core::game::GameState::from_saved_game(v) {
+                    return Some(g);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn clear_active_game() {
+    let dir = base_dir();
+    let p = dir.join("active_game.json");
+    let _ = fs::remove_file(&p);
+    let _ = fs::remove_file(p.with_extension("bak"));
+}
+
 pub fn remove_settings_and_theme() {
     let dir = base_dir();
     for name in ["settings.json", "theme.json"] {

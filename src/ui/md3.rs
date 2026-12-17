@@ -137,12 +137,20 @@ impl PainterW for egui::Painter {
         color: Color32,
     ) -> Rect {
         let w = weight_of(&font.family);
+        let has_real_bold = self.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("has_cjk_bold")).unwrap_or(false));
+        if w > 550 && has_real_bold {
+            let bold_fam = FontFamily::Name("cjk_bold".into());
+            let galley = self.layout_no_wrap(text.to_string(), FontId::new(font.size, bold_fam), color);
+            let rect = anchor.anchor_size(pos, galley.size());
+            self.galley(rect.min, galley, color);
+            return rect;
+        }
         let base = FontId::new(font.size, FontFamily::Proportional);
         let galley = self.layout_no_wrap(text.to_string(), base, color);
         let rect = anchor.anchor_size(pos, galley.size());
         // 设备像素 → 逻辑点
         let px = 1.0 / self.ctx().pixels_per_point().max(1.0);
-        // 额外叠画的偏移（单位：设备像素）。600≈+1px，700≈+1.5px，800≈+2px。
+        // 无系统粗体字库时兜底叠画（单位：设备像素）。600≈+1px，700≈+1.5px，800≈+2px。
         let offs: &[f32] = match w {
             0..=550 => &[],
             551..=650 => &[1.0],
@@ -350,7 +358,7 @@ pub fn nav_icon_button(
         Pos2::new(rect.center().x, rect.top() + 13.0),
         Vec2::new(56.0, 26.0),
     );
-    painter.rect_filled(icon_rect, Rounding::same(13.0), pal.secondary_container);
+    painter.rect_filled(icon_rect, Rounding::same(16.0), pal.secondary_container);
     icon.draw(&painter, icon_rect.center(), 24.0, pal.on_secondary_container);
     painter.text_w(
         Pos2::new(rect.center().x, rect.bottom() - 8.0),
@@ -384,7 +392,7 @@ pub fn stat_item(
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 40.0), Sense::click());
     let painter = ui.painter();
 
-    painter.rect_filled(rect, Rounding::same(12.0), pal.surface2);
+    painter.rect_filled(rect, Rounding::same(16.0), pal.surface2);
 
     // 数值行：图标 + 数值
     let icon_size = 12.0;
@@ -614,7 +622,7 @@ pub fn mode_card(
         Pos2::new(rect.left() + 14.0, rect.center().y - 20.0),
         Vec2::splat(40.0),
     );
-    painter.rect_filled(icon_box, Rounding::same(12.0), pal.secondary_container);
+    painter.rect_filled(icon_box, Rounding::same(16.0), pal.secondary_container);
     icon.draw(&painter, icon_box.center(), 24.0, pal.on_secondary_container);
 
     // 标题
@@ -651,7 +659,7 @@ pub fn achievement_row(
 
     // 未解锁整体 opacity:.6 —— 背景和文字、图标都向页面底色混合
     let dim = |c: Color32| if unlocked { c } else { crate::ui::theme::mix_opaque(c, pal.bg, 0.6) };
-    painter.rect_filled(rect, Rounding::same(20.0), dim(pal.surface3));
+    painter.rect_filled(rect, Rounding::same(24.0), dim(pal.surface3));
 
     let icon_box = Rect::from_min_size(
         Pos2::new(rect.left() + 16.0, rect.center().y - 22.0),
@@ -662,7 +670,7 @@ pub fn achievement_row(
     } else {
         (pal.surface4, pal.on_variant)
     };
-    painter.rect_filled(icon_box, Rounding::same(14.0), dim(icon_bg));
+    painter.rect_filled(icon_box, Rounding::same(16.0), dim(icon_bg));
     icon.draw(&painter, icon_box.center(), 22.0, dim(icon_fg));
 
     let tx = icon_box.right() + 14.0;
@@ -687,15 +695,15 @@ pub fn achievement_row(
             Pos2::new(tx, rect.top() + 60.0),
             Vec2::new(rect.right() - tx - 16.0, 4.0),
         );
-        painter.rect_filled(bar_rect, Rounding::same(2.0), dim(pal.surface4));
+        painter.rect_filled(bar_rect, Rounding::same(8.0), dim(pal.surface4));
         let ratio = if total == 0 { 0.0 } else { (cur as f32 / total as f32).clamp(0.0, 1.0) };
         let fill = Rect::from_min_size(bar_rect.min, Vec2::new(bar_rect.width() * ratio, 4.0));
-        painter.rect_filled(fill, Rounding::same(2.0), dim(pal.primary));
+        painter.rect_filled(fill, Rounding::same(8.0), dim(pal.primary));
         painter.text_w(
             Pos2::new(tx, rect.top() + 74.5),
             egui::Align2::LEFT_CENTER,
             format!("{}/{}", cur.min(total), total),
-            FontId::new(11.0, crate::ui::md3::wf(400)),
+            FontId::new(12.0, crate::ui::md3::wf(400)),
             dim(pal.on_variant),
         );
     }
@@ -766,7 +774,7 @@ pub fn history_row(
     let (rect, _resp) = ui.allocate_exact_size(egui::vec2(w, 58.0), Sense::hover());
     let painter = ui.painter();
 
-    painter.rect_filled(rect, Rounding::same(18.0), pal.surface3);
+    painter.rect_filled(rect, Rounding::same(16.0), pal.surface3);
 
     // 徽章
     let badge_box = Rect::from_min_size(
@@ -778,7 +786,7 @@ pub fn history_row(
     } else {
         (pal.error_container, pal.on_error_container)
     };
-    painter.rect_filled(badge_box, Rounding::same(11.0), bbg);
+    painter.rect_filled(badge_box, Rounding::same(16.0), bbg);
     painter.text_w(
         badge_box.center(),
         ALIGN2_CENTER,
@@ -820,7 +828,7 @@ pub fn stat_card(ui: &mut Ui, title: &str, pal: &Palette) -> Response {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 96.0), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, Rounding::same(20.0), pal.surface3);
+    painter.rect_filled(rect, Rounding::same(24.0), pal.surface3);
     painter.text_w(
         Pos2::new(rect.left() + 16.0, rect.top() + 16.0),
         egui::Align2::LEFT_CENTER,
@@ -855,9 +863,9 @@ pub fn theme_card(
     } else {
         pal.surface1
     };
-    painter.rect_filled(rect, Rounding::same(18.0), bg);
+    painter.rect_filled(rect, Rounding::same(16.0), bg);
     if active {
-        painter.rect_stroke(rect, Rounding::same(18.0), Stroke::new(2.0_f32, pal.primary));
+        painter.rect_stroke(rect, Rounding::same(16.0), Stroke::new(2.0_f32, pal.primary));
     }
 
     // 圆形双色渐变（用两个半圆近似）
@@ -1057,7 +1065,7 @@ pub fn nav_button(
         egui::vec2(56.0, 26.0),
     );
     if resp.is_pointer_button_down_on() {
-        painter.rect_filled(icon_rect, Rounding::same(13.0), pal.secondary_container);
+        painter.rect_filled(icon_rect, Rounding::same(16.0), pal.secondary_container);
     }
     let fg = if resp.is_pointer_button_down_on() { pal.on_secondary_container } else { pal.on_variant };
     icon.draw(&painter, icon_rect.center(), 24.0, fg);
@@ -1088,7 +1096,7 @@ pub fn range_row(
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 74.0), Sense::hover());
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, Rounding::same(20.0), pal.surface3);
+    painter.rect_filled(rect, Rounding::same(24.0), pal.surface3);
 
     // 标题行
     painter.text_w(
@@ -1180,7 +1188,7 @@ pub fn stat_item_sized(
 ) -> Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
     let painter = ui.painter();
-    painter.rect_filled(rect, Rounding::same(12.0), pal.surface2);
+    painter.rect_filled(rect, Rounding::same(16.0), pal.surface2);
 
     let value_size = font_size::STAT_VALUE;
     let icon_size = 13.0;
@@ -1245,7 +1253,7 @@ pub fn stat_item_timer(
 ) -> Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
     let painter = ui.painter();
-    painter.rect_filled(rect, Rounding::same(12.0), pal.surface2);
+    painter.rect_filled(rect, Rounding::same(16.0), pal.surface2);
 
     let value_size = font_size::STAT_VALUE;
     let icon_size = 12.0;

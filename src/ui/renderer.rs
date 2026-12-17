@@ -340,7 +340,10 @@ pub fn draw_cell(
 ) {
     let cs = geo.cs;
     let radius = geo.radius;
-    let (sc, al, f_sc, f_rot) = anim.resolve();
+    let (mut sc, al, f_sc, f_rot) = anim.resolve();
+    if vis.pressing {
+        sc *= 0.92;
+    }
 
     let mid = Pos2::new(origin.x + cs * 0.5, origin.y + cs * 0.5);
 
@@ -431,7 +434,7 @@ pub fn draw_cell(
             painter,
             mid.x,
             mid.y,
-            cs * 0.6,
+            cs * 0.6 * sc,
             apply_alpha(pal.flag),
             f_sc,
             f_rot,
@@ -441,10 +444,10 @@ pub fn draw_cell(
 
     if vis.wrong_flag {
         // 错误旗标：红色 X
-        draw_x_icon(painter, mid, cs * 0.66, apply_alpha(pal.error));
+        draw_x_icon(painter, mid, cs * 0.66 * sc, apply_alpha(pal.error));
     } else if vis.questioned && !vis.flagged {
         // 问号：0.6*cs，线宽 2.2
-        draw_question_icon(painter, mid, cs * 0.6, apply_alpha(pal.accent));
+        draw_question_icon(painter, mid, cs * 0.6 * sc, apply_alpha(pal.accent));
     } else if vis.mine_show {
         // 地雷：0.63*cs
         let fg = if vis.exploded {
@@ -452,7 +455,7 @@ pub fn draw_cell(
         } else {
             pal.mine_fg
         };
-        draw_mine_icon(painter, mid, cs * 0.63, apply_alpha(fg));
+        draw_mine_icon(painter, mid, cs * 0.63 * sc, apply_alpha(fg));
     } else if vis.revealed && vis.num > 0 {
         // 数字：不随格子缩放（抵消缩放）
         let num = vis.num.min(8) as usize;
@@ -989,24 +992,42 @@ fn to_visuals(
         }
 
         if let Some(Some((start, kind))) = game.cell_anim_start.get(i) {
-            let elapsed = now.saturating_duration_since(*start).as_secs_f32();
-            match kind {
-                WaveAnimKind::Reveal => {
-                    let p = (elapsed / REVEAL_DUR).min(1.0);
-                    if p < 1.0 {
-                        anims[i].reveal = Some(p);
+            if !reduce_motion && now < *start {
+                // 波浪尚未到达该格：保持展开前的外观，避免提前出现空白洞或瞬间露雷/亮旗底
+                match kind {
+                    WaveAnimKind::Reveal => {
+                        v.revealed = false;
+                        v.mine_show = false;
+                        v.num = 0;
+                    }
+                    WaveAnimKind::MineReveal => {
+                        v.revealed = false;
+                        v.mine_show = false;
+                    }
+                    WaveAnimKind::FlagReveal => {
+                        v.flagged = false;
                     }
                 }
-                WaveAnimKind::MineReveal => {
-                    let p = (elapsed / MINE_REVEAL_DUR).min(1.0);
-                    if p < 1.0 {
-                        anims[i].mine_reveal = Some(p);
+            } else {
+                let elapsed = now.saturating_duration_since(*start).as_secs_f32();
+                match kind {
+                    WaveAnimKind::Reveal => {
+                        let p = (elapsed / REVEAL_DUR).min(1.0);
+                        if p < 1.0 {
+                            anims[i].reveal = Some(p);
+                        }
                     }
-                }
-                WaveAnimKind::FlagReveal => {
-                    let p = (elapsed / FLAG_ANIM_DUR).min(1.0);
-                    if p < 1.0 {
-                        anims[i].flag = Some(p);
+                    WaveAnimKind::MineReveal => {
+                        let p = (elapsed / MINE_REVEAL_DUR).min(1.0);
+                        if p < 1.0 {
+                            anims[i].mine_reveal = Some(p);
+                        }
+                    }
+                    WaveAnimKind::FlagReveal => {
+                        let p = (elapsed / FLAG_ANIM_DUR).min(1.0);
+                        if p < 1.0 {
+                            anims[i].flag = Some(p);
+                        }
                     }
                 }
             }
@@ -1046,8 +1067,18 @@ pub fn render_game_board(
     hover_idx: Option<usize>,
     now: Instant,
 ) -> (f32, f32, Rect, bool) {
-    let (cs, step, board_rect) =
+    let (cs, step, mut board_rect) =
         compute_board_geometry(area, game.rows, game.cols, view.scale, view.offset);
+    if !view.reduce_motion {
+        if let Some((_, boom_at)) = game.explode_anim_start {
+            let elapsed = now.saturating_duration_since(boom_at).as_secs_f32();
+            if elapsed < 0.28 {
+                let p = elapsed / 0.28;
+                let dx = (1.0 - p).powi(2) * 5.0 * (elapsed * 55.0).sin();
+                board_rect = board_rect.translate(Vec2::new(dx, 0.0));
+            }
+        }
+    }
     let painter = ui.painter_at(area);
 
     // 棋盘外框（对应网页版 #board-wrapper）
@@ -1060,7 +1091,7 @@ pub fn render_game_board(
         // 下移 1px、模糊 2px 的紧贴阴影
         painter.rect_filled(
             wrapper.translate(Vec2::new(0.0, 1.0)).expand(1.0),
-            Rounding::same(13.0),
+            Rounding::same(16.0),
             Color32::from_black_alpha(0x59),
         );
         // 大范围柔和阴影（8px 下移、24px 扩散）
@@ -1069,7 +1100,7 @@ pub fn render_game_board(
             let a = (0x47 as f32 / 10.0 * (11 - i) as f32 * 0.55) as u8;
             painter.rect_filled(
                 wrapper.translate(Vec2::new(0.0, 8.0)).expand(grow),
-                Rounding::same(12.0 + grow),
+                Rounding::same(16.0 + grow),
                 Color32::from_black_alpha(a),
             );
         }
@@ -1080,15 +1111,15 @@ pub fn render_game_board(
             let a = (0x1f as f32 / 4.0 * (5 - i) as f32) as u8;
             painter.rect_filled(
                 wrapper.translate(Vec2::new(0.0, 1.0)).expand(grow),
-                Rounding::same(12.0 + grow),
+                Rounding::same(16.0 + grow),
                 Color32::from_black_alpha(a),
             );
         }
     }
-    painter.rect_filled(wrapper, Rounding::same(12.0), pal.surface1);
+    painter.rect_filled(wrapper, Rounding::same(16.0), pal.surface1);
     painter.rect_stroke(
         wrapper,
-        Rounding::same(12.0),
+        Rounding::same(16.0),
         Stroke::new(1.0_f32, pal.border),
     );
 
@@ -1152,13 +1183,20 @@ pub fn render_game_board(
         pal,
     );
 
-    let animating = anims.iter().any(|a| {
-        a.reveal.is_some()
-            || a.mine_reveal.is_some()
-            || a.flag.is_some()
-            || a.unflag.is_some()
-            || a.explode.is_some()
-    }) || overlays.iter().any(|o| o.hint_flash.is_some() || o.explode_ring.is_some());
+    let pending_wave = !view.reduce_motion
+        && game
+            .cell_anim_start
+            .iter()
+            .any(|s| matches!(s, Some((t, _)) if now < *t));
+    let animating = pending_wave
+        || anims.iter().any(|a| {
+            a.reveal.is_some()
+                || a.mine_reveal.is_some()
+                || a.flag.is_some()
+                || a.unflag.is_some()
+                || a.explode.is_some()
+        })
+        || overlays.iter().any(|o| o.hint_flash.is_some() || o.explode_ring.is_some());
 
     (cs, step, board_rect, animating)
 }
@@ -1226,10 +1264,10 @@ pub fn render_replay_board(
     let painter = ui.painter_at(area);
 
     let wrapper = board_rect.expand(8.0);
-    painter.rect_filled(wrapper, Rounding::same(12.0), pal.surface1);
+    painter.rect_filled(wrapper, Rounding::same(16.0), pal.surface1);
     painter.rect_stroke(
         wrapper,
-        Rounding::same(12.0),
+        Rounding::same(16.0),
         Stroke::new(1.0_f32, pal.border),
     );
 

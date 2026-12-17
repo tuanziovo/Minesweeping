@@ -164,7 +164,7 @@ pub fn draw_settings(
             Vec2::splat(TOUCH_TARGET),
         );
         let close_resp = ui.interact(close_r, ui.id().with("settings_close"), Sense::click());
-        if close_resp.hovered() {
+        if close_resp.hovered() || close_resp.is_pointer_button_down_on() {
             painter.rect_filled(
                 close_r,
                 Rounding::same(999.0),
@@ -201,7 +201,7 @@ pub fn draw_settings(
     let base_y = content_top - scroll;
     let mut y = base_y;
     // 画笔裁剪到内容区（左右多留一点给分组圆角）
-    let clipped = painter.with_clip_rect(content_rect.expand2(Vec2::new(8.0, 0.0)));
+    let clipped = painter.with_clip_rect(content_rect.expand2(Vec2::new(8.0, 2.0)));
     let p = &clipped;
 
     // === 返回主页按钮 ===
@@ -212,7 +212,7 @@ pub fn draw_settings(
             Vec2::new(inner_w, TOUCH_TARGET),
         );
         let resp = body.interact(br, body.id().with("go_home"), Sense::click());
-        if resp.hovered() {
+        if resp.hovered() || resp.is_pointer_button_down_on() {
             p.rect_filled(
                 br,
                 Rounding::same(999.0),
@@ -285,10 +285,10 @@ pub fn draw_settings(
         Pos2::new(content_rect.left() + 12.0, y + label_h),
         Vec2::new(inner_w - 24.0, 48.0 * 5.0),
     );
-    p.rect_filled(list_rect, Rounding::same(18.0), pal.surface3);
+    p.rect_filled(list_rect, Rounding::same(16.0), pal.surface3);
     p.rect_stroke(
         list_rect,
-        Rounding::same(18.0),
+        Rounding::same(16.0),
         Stroke::new(1.0_f32, theme::mix_opaque(pal.border, pal.surface3, 0.55)),
     );
     for (i, (title, sub, d)) in diff_items.iter().enumerate() {
@@ -321,7 +321,7 @@ pub fn draw_settings(
                 },
                 pal.secondary_container,
             );
-        } else if resp.hovered() {
+        } else if resp.hovered() || resp.is_pointer_button_down_on() {
             p.rect_filled(
                 ir,
                 Rounding::ZERO,
@@ -357,7 +357,7 @@ pub fn draw_settings(
             Pos2::new(ir.right() - 12.0, ir.center().y),
             Align2::RIGHT_CENTER,
             *sub,
-            FontId::new(10.0, crate::ui::md3::wf(500)),
+            FontId::new(12.0, crate::ui::md3::wf(500)),
             sub_fg,
         );
         if resp.clicked() {
@@ -374,7 +374,7 @@ pub fn draw_settings(
         );
         p.rect_filled(
             cf_rect,
-            Rounding::same(20.0),
+            Rounding::same(24.0),
             theme::mix_opaque(pal.surface3, pal.surface2, 0.82),
         );
         // `.custom-form{grid-template-columns:repeat(3,1fr); gap:8px}`
@@ -461,7 +461,7 @@ pub fn draw_settings(
                 Pos2::new(cf_rect.left() + 10.0, cf_rect.top() + 88.0),
                 Vec2::new(cf_rect.width() - 20.0, 44.0),
             );
-            p.rect_filled(hr, Rounding::same(14.0), bg);
+            p.rect_filled(hr, Rounding::same(16.0), bg);
             wrapped_text(p, hr.min + Vec2::new(10.0, 6.0), msg, 12.0, fg, hr.width() - 20.0);
         }
 
@@ -554,7 +554,7 @@ pub fn draw_settings(
             Pos2::new(content_rect.left() + 12.0, y + label_h + 70.0),
             Vec2::new(inner_w - 24.0, 88.0),
         );
-        p.rect_filled(rr, Rounding::same(20.0), pal.surface3);
+        p.rect_filled(rr, Rounding::same(24.0), pal.surface3);
         p.text_w(
             Pos2::new(rr.left() + 10.0, rr.top() + 20.5),
             Align2::LEFT_CENTER,
@@ -615,8 +615,11 @@ pub fn draw_settings(
             if resp.dragged() || resp.clicked() {
                 let t = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0);
                 let v = 100.0 + t * 900.0;
-                settings.long_press_delay_ms = ((v / 50.0).round() * 50.0) as u64;
-                act.changed = true;
+                let ms = ((v / 50.0).round() * 50.0) as u64;
+                if ms != settings.long_press_delay_ms {
+                    settings.long_press_delay_ms = ms;
+                    act.changed = true;
+                }
             }
         }
     }
@@ -627,7 +630,7 @@ pub fn draw_settings(
             Pos2::new(content_rect.left() + 12.0, y + label_h + 168.0),
             Vec2::new(inner_w - 24.0, 56.0),
         );
-        p.rect_filled(nr, Rounding::same(20.0), pal.surface3);
+        p.rect_filled(nr, Rounding::same(24.0), pal.surface3);
         p.text_w(
             Pos2::new(nr.left() + 10.0, nr.center().y),
             Align2::LEFT_CENTER,
@@ -692,7 +695,7 @@ pub fn draw_settings(
             Vec2::new(52.0, TOUCH_TARGET),
         );
         let resp = body.interact(br, body.id().with("open_theme"), Sense::click());
-        if resp.hovered() {
+        if resp.hovered() || resp.is_pointer_button_down_on() {
             p.rect_filled(
                 br,
                 Rounding::same(999.0),
@@ -762,7 +765,7 @@ pub fn draw_settings(
                 br.center(),
                 Align2::CENTER_CENTER,
                 *lbl,
-                FontId::new(11.5, crate::ui::md3::wf(600)),
+                FontId::new(12.0, crate::ui::md3::wf(600)),
                 if active { pal.on_secondary_container } else { pal.on_variant },
             );
             if resp.clicked() && !active {
@@ -901,7 +904,7 @@ pub fn draw_settings(
     let mut include_replays: bool = ctx.data(|d| d.get_temp(replay_inc_key)).unwrap_or(false);
     act.export_include_replays = include_replays;
 
-    let mut other_h = label_h + 44.0 + TOUCH_TARGET + 10.0 + TOUCH_TARGET + 10.0 + TOUCH_TARGET + 34.0;
+    let mut other_h = label_h + 44.0 + TOUCH_TARGET + 10.0 + TOUCH_TARGET + 24.0 + TOUCH_TARGET + 34.0;
     if has_crash {
         other_h += TOUCH_TARGET + 10.0;
     }
@@ -935,7 +938,7 @@ pub fn draw_settings(
         let exp_file_resp = body.interact(exp_file_r, body.id().with("export_file"), Sense::click());
         let exp_clip_resp = body.interact(exp_clip_r, body.id().with("export_data"), Sense::click());
         for (r, resp, lbl) in [(exp_file_r, &exp_file_resp, "导出文件"), (exp_clip_r, &exp_clip_resp, "复制 JSON")] {
-            if resp.hovered() {
+            if resp.hovered() || resp.is_pointer_button_down_on() {
                 p.rect_filled(r, Rounding::same(999.0), theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08));
             }
             p.rect_stroke(r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
@@ -951,7 +954,7 @@ pub fn draw_settings(
 
         let imp_r = Rect::from_min_size(Pos2::new(content_rect.left() + 16.0, oy), Vec2::new(row_w, TOUCH_TARGET));
         let imp_resp = body.interact(imp_r, body.id().with("import_data"), Sense::click());
-        if imp_resp.hovered() {
+        if imp_resp.hovered() || imp_resp.is_pointer_button_down_on() {
             p.rect_filled(imp_r, Rounding::same(999.0), theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08));
         }
         p.rect_stroke(imp_r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
@@ -964,7 +967,7 @@ pub fn draw_settings(
         if has_crash {
             let cr_r = Rect::from_min_size(Pos2::new(content_rect.left() + 16.0, oy), Vec2::new(row_w, TOUCH_TARGET));
             let cr_resp = body.interact(cr_r, body.id().with("export_crash_log"), Sense::click());
-            if cr_resp.hovered() {
+            if cr_resp.hovered() || cr_resp.is_pointer_button_down_on() {
                 p.rect_filled(cr_r, Rounding::same(999.0), theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08));
             }
             p.rect_stroke(cr_r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
@@ -975,10 +978,12 @@ pub fn draw_settings(
             oy += TOUCH_TARGET + 10.0;
         }
 
+        // 危险操作与导出/导入/日志按钮之间保持至少 24dp 间距
+        oy += 14.0;
         // `color:var(--err); border-color:var(--err)` 全宽按钮
         let br = Rect::from_min_size(Pos2::new(content_rect.left() + 16.0, oy), Vec2::new(row_w, TOUCH_TARGET));
         let resp = body.interact(br, body.id().with("reset_settings"), Sense::click());
-        if resp.hovered() {
+        if resp.hovered() || resp.is_pointer_button_down_on() {
             p.rect_filled(br, Rounding::same(999.0), theme::mix_opaque(pal.error, Color32::TRANSPARENT, 0.08));
         }
         p.rect_stroke(br, Rounding::same(999.0), Stroke::new(1.0_f32, pal.error));
@@ -991,8 +996,8 @@ pub fn draw_settings(
         p.text_w(
             Pos2::new(content_rect.left() + inner_w * 0.5, oy + 8.0),
             Align2::CENTER_CENTER,
-            &format!("v{} · 点按翻开 · 长按插旗 · 双指缩放 · 双击复位", env!("CARGO_PKG_VERSION")),
-            FontId::new(11.0, crate::ui::md3::wf(500)),
+            &format!("v{} · 点按翻开 · 长按插旗 · 双指缩放", env!("CARGO_PKG_VERSION")),
+            FontId::new(12.0, crate::ui::md3::wf(500)),
             pal.on_variant,
         );
     }
@@ -1037,6 +1042,7 @@ pub fn is_number_keypad_open(ctx: &egui::Context) -> bool {
 /// 关闭并清理内置数字键盘弹窗状态（离开设置页时调用）。
 pub fn close_number_keypad(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<NumberKeypadState>(egui::Id::new(NUMBER_KEYPAD_KEY)));
+    crate::ui::md3::reset_enter_anim(ctx, "nk_enter");
 }
 
 pub fn open_number_keypad(
@@ -1131,8 +1137,8 @@ fn draw_number_input_box(
     text_color: Color32,
     allow_decimal: bool,
 ) {
-    p.rect_filled(rect, Rounding::same(14.0), pal.surface0);
-    p.rect_stroke(rect, Rounding::same(14.0), Stroke::new(1.0_f32, pal.border));
+    p.rect_filled(rect, Rounding::same(16.0), pal.surface0);
+    p.rect_stroke(rect, Rounding::same(16.0), Stroke::new(1.0_f32, pal.border));
     p.text_w(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -1234,7 +1240,8 @@ fn draw_number_keypad_modal(
     let key_h = ((max_ph - fixed_h) / 4.0).clamp(30.0, 48.0);
     let needed_h = fixed_h + 4.0 * key_h;
     let ph = needed_h.min(max_ph);
-    let pr = Rect::from_center_size(screen.center(), Vec2::new(pw, ph));
+    let enter_t = crate::ui::md3::ease_out_cubic(crate::ui::md3::enter_anim_t(ctx, "nk_enter", 0.20));
+    let pr = Rect::from_center_size(screen.center() + Vec2::new(0.0, 16.0 * (1.0 - enter_t)), Vec2::new(pw, ph));
     if backdrop_click_outside(ctx, "nk", pr) {
         cancel = true;
     }
@@ -1279,8 +1286,8 @@ fn draw_number_keypad_modal(
 
     // 数值显示框
     let disp_r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(inner_w, disp_h));
-    p.rect_filled(disp_r, Rounding::same(14.0), pal.surface0);
-    p.rect_stroke(disp_r, Rounding::same(14.0), Stroke::new(1.5_f32, pal.primary));
+    p.rect_filled(disp_r, Rounding::same(16.0), pal.surface0);
+    p.rect_stroke(disp_r, Rounding::same(16.0), Stroke::new(1.5_f32, pal.primary));
     let shown_buf = if st.buf.is_empty() { "0" } else { st.buf.as_str() };
     p.text_w(
         disp_r.center(),
@@ -1316,7 +1323,7 @@ fn draw_number_keypad_modal(
             } else {
                 pal.surface3
             };
-            p.rect_filled(kr, Rounding::same(14.0), bg);
+            p.rect_filled(kr, Rounding::same(16.0), bg);
             p.text_w(
                 kr.center(),
                 Align2::CENTER_CENTER,
@@ -1409,6 +1416,8 @@ pub fn close_data_import_modal(ctx: &egui::Context) {
         d.remove::<DataImportModalState>(egui::Id::new(DATA_IMPORT_KEY));
         d.remove::<DataImportConfirmState>(egui::Id::new(DATA_IMPORT_CONFIRM_KEY));
     });
+    crate::ui::md3::reset_enter_anim(ctx, "imp_enter");
+    crate::ui::md3::reset_enter_anim(ctx, "imp_cfm_enter");
 }
 
 /// 解析成功后打开导入确认弹窗（提供合并/覆盖/取消）。
@@ -1455,7 +1464,8 @@ fn draw_data_import_modal(ctx: &egui::Context, pal: &Palette) -> (Option<String>
     let screen = crate::ui::md3::safe_content_rect(ctx);
     let pw = (screen.width() - 32.0).min(380.0).max(220.0);
     let ph = (screen.height() - 24.0).min(368.0).max(240.0);
-    let pr = Rect::from_center_size(screen.center(), Vec2::new(pw, ph));
+    let enter_t = crate::ui::md3::ease_out_cubic(crate::ui::md3::enter_anim_t(ctx, "imp_enter", 0.20));
+    let pr = Rect::from_center_size(screen.center() + Vec2::new(0.0, 16.0 * (1.0 - enter_t)), Vec2::new(pw, ph));
     if backdrop_click_outside(ctx, "imp", pr) {
         cancel = true;
     }
@@ -1485,7 +1495,7 @@ fn draw_data_import_modal(ctx: &egui::Context, pal: &Palette) -> (Option<String>
     let file_resp = ui.interact(file_r, ui.id().with("imp_pick_file"), Sense::click());
     let clip_resp = ui.interact(clip_r, ui.id().with("imp_read_clip"), Sense::click());
     for (r, resp, lbl) in [(file_r, &file_resp, "从文件选择"), (clip_r, &clip_resp, "粘贴剪贴板")] {
-        if resp.hovered() {
+        if resp.hovered() || resp.is_pointer_button_down_on() {
             p.rect_filled(r, Rounding::same(999.0), theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.08));
         }
         p.rect_stroke(r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
@@ -1511,8 +1521,8 @@ fn draw_data_import_modal(ctx: &egui::Context, pal: &Palette) -> (Option<String>
     let err_h = if st.err.is_some() { 24.0 } else { 0.0 };
     let box_h = (pr.bottom() - 18.0 - TOUCH_TARGET - 12.0 - err_h - y).max(68.0);
     let box_r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(inner_w, box_h));
-    p.rect_filled(box_r, Rounding::same(14.0), pal.surface0);
-    p.rect_stroke(box_r, Rounding::same(14.0), Stroke::new(1.0_f32, pal.border));
+    p.rect_filled(box_r, Rounding::same(16.0), pal.surface0);
+    p.rect_stroke(box_r, Rounding::same(16.0), Stroke::new(1.0_f32, pal.border));
     let mut edit_ui = ui.new_child(egui::UiBuilder::new().max_rect(box_r.shrink(8.0)));
     egui::ScrollArea::vertical()
         .id_salt("imp_scroll")
@@ -1590,7 +1600,8 @@ fn draw_data_import_confirm_modal(ctx: &egui::Context, pal: &Palette) -> Option<
     let screen = crate::ui::md3::safe_content_rect(ctx);
     let pw = (screen.width() - 32.0).min(360.0).max(220.0);
     let ph = (screen.height() - 24.0).min(278.0).max(210.0);
-    let pr = Rect::from_center_size(screen.center(), Vec2::new(pw, ph));
+    let enter_t = crate::ui::md3::ease_out_cubic(crate::ui::md3::enter_anim_t(ctx, "imp_cfm_enter", 0.20));
+    let pr = Rect::from_center_size(screen.center() + Vec2::new(0.0, 16.0 * (1.0 - enter_t)), Vec2::new(pw, ph));
     if backdrop_click_outside(ctx, "imp_cfm", pr) {
         cancel = true;
     }
@@ -1698,7 +1709,7 @@ pub fn draw_achievements(
             let r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(content_w, h));
             // 未解锁整体 `opacity:.6`
             let dim = |c: Color32| if ok { c } else { theme::mix_color(c, pal.bg, 0.6) };
-            p.rect_filled(r, Rounding::same(20.0), dim(pal.surface3));
+            p.rect_filled(r, Rounding::same(24.0), dim(pal.surface3));
 
             // `.ach-ic{width:44px; height:44px; border-radius:14px}`，垂直居中
             let ic = Rect::from_min_size(
@@ -1710,7 +1721,7 @@ pub fn draw_achievements(
             } else {
                 (pal.surface4, pal.on_variant)
             };
-            p.rect_filled(ic, Rounding::same(14.0), dim(ic_bg));
+            p.rect_filled(ic, Rounding::same(16.0), dim(ic_bg));
             let icon = if ok { &icons::CUP } else { &icons::TROPHY_LOCKED };
             icon.draw(p, ic.center(), 22.0, dim(ic_fg));
 
@@ -1725,18 +1736,18 @@ pub fn draw_achievements(
                     Pos2::new(tx, progress_y),
                     Vec2::new(r.right() - tx - 16.0, 4.0),
                 );
-                p.rect_filled(br, Rounding::same(2.0), dim(pal.surface4));
+                p.rect_filled(br, Rounding::same(8.0), dim(pal.surface4));
                 let ratio = (cur as f32 / target as f32).clamp(0.0, 1.0);
                 p.rect_filled(
                     Rect::from_min_size(br.min, Vec2::new(br.width() * ratio, 4.0)),
-                    Rounding::same(2.0),
+                    Rounding::same(8.0),
                     dim(pal.primary),
                 );
                 p.text_w(
                     Pos2::new(tx, progress_y + 16.0),
                     Align2::LEFT_CENTER,
                     format!("{}/{}", cur.min(target), target),
-                    FontId::new(11.0, crate::ui::md3::wf(400)),
+                    FontId::new(12.0, crate::ui::md3::wf(400)),
                     dim(pal.on_variant),
                 );
             }
@@ -1824,7 +1835,7 @@ pub fn draw_campaign(
                     Pos2::new(cr.center().x, cr.bottom() - 20.0),
                     Align2::CENTER_CENTER,
                     format!("{}×{}{}", r, c, if ng { " 无猜" } else { "" }),
-                    FontId::new(11.0, crate::ui::md3::wf(500)),
+                    FontId::new(12.0, crate::ui::md3::wf(500)),
                     if enabled { pal.on_variant } else { fg },
                 );
                 if resp.clicked() && enabled {
@@ -1900,7 +1911,7 @@ pub fn draw_stats(
                         // `.st-card{padding:14px 16px; border-radius:20px; background:var(--s3)}`
                         let cr =
                             Rect::from_min_size(Pos2::new(left, y), Vec2::new(content_w, 139.0));
-                        p.rect_filled(cr, Rounding::same(20.0), pal.surface3);
+                        p.rect_filled(cr, Rounding::same(24.0), pal.surface3);
                         p.text_w(
                             Pos2::new(cr.left() + 16.0, cr.top() + 24.5),
                             Align2::LEFT_CENTER,
@@ -1932,12 +1943,12 @@ pub fn draw_stats(
                                 Pos2::new(cr.left() + 16.0 + k as f32 * (bw + bg), cr.top() + 74.0),
                                 Vec2::new(bw, 51.0),
                             );
-                            p.rect_filled(br, Rounding::same(12.0), pal.surface4);
+                            p.rect_filled(br, Rounding::same(16.0), pal.surface4);
                             p.text_w(
                                 Pos2::new(br.center().x, br.top() + 16.0),
                                 Align2::CENTER_CENTER,
                                 *label,
-                                FontId::new(11.5, crate::ui::md3::wf(400)),
+                                FontId::new(12.0, crate::ui::md3::wf(400)),
                                 pal.on_variant,
                             );
                             let val = best.get(*key).map_or("—".to_string(), |&v| fmt_ms(v));
@@ -1993,7 +2004,7 @@ pub fn draw_stats(
                         let sub_g = p.layout(sub, FontId::proportional(12.0), pal.on_variant, text_w);
                         let row_h = (title_g.size().y + sub_g.size().y + 56.0).max(92.0);
                         let r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(content_w, row_h));
-                        p.rect_filled(r, Rounding::same(18.0), pal.surface3);
+                        p.rect_filled(r, Rounding::same(16.0), pal.surface3);
                         let tx = r.left() + 14.0;
                         p.galley(Pos2::new(tx, r.top() + 12.0), title_g.clone(), pal.on_bg);
                         let sub_y = r.top() + 18.0 + title_g.size().y;
@@ -2015,7 +2026,7 @@ pub fn draw_stats(
                         p.text_w(
                             Pos2::new(left + 4.0, y + 8.0),
                             Align2::LEFT_CENTER,
-                            "还没有记录",
+                            "还没有对局记录，去首页开一局吧",
                             FontId::new(13.0, crate::ui::md3::wf(400)),
                             pal.on_variant,
                         );
@@ -2099,7 +2110,7 @@ pub fn draw_theme(
                     Pos2::new(left, y),
                     Vec2::new(content_w, grid_h + 32.0), // padding 12 + `.dg{margin:4px 0}` ×2
                 );
-                p.rect_filled(cr, Rounding::same(20.0), pal.surface1);
+                p.rect_filled(cr, Rounding::same(24.0), pal.surface1);
                 let gx = cr.center().x - grid_w * 0.5;
                 let gy = cr.top() + 16.0;
                 // demo = [["1","2","F"],["?","3","?"],["?","?","?"]]
@@ -2114,15 +2125,15 @@ pub fn draw_theme(
                     match *v {
                         "?" => {
                             // `.dg .c.u{background:var(--hidden)}`
-                            p.rect_filled(cell, Rounding::same(6.0), pal.hidden);
+                            p.rect_filled(cell, Rounding::same(8.0), pal.hidden);
                         }
                         "F" => {
                             // `.dg .c{background:var(--s0)}` + 旗帜图标 `color:var(--flag)`
-                            p.rect_filled(cell, Rounding::same(6.0), pal.surface0);
+                            p.rect_filled(cell, Rounding::same(8.0), pal.surface0);
                             icons::FLAG.draw(p, cell.center(), 18.0, pal.flag);
                         }
                         n => {
-                            p.rect_filled(cell, Rounding::same(6.0), pal.surface0);
+                            p.rect_filled(cell, Rounding::same(8.0), pal.surface0);
                             let num: usize = n.parse().unwrap_or(1);
                             p.text_w(
                                 cell.center(),
@@ -2187,16 +2198,16 @@ pub fn draw_theme(
                         state.custom_hex.is_none() && state.preset == id.to_string();
                     let bg = if active {
                         pal.secondary_container
-                    } else if resp.hovered() {
+                    } else if resp.hovered() || resp.is_pointer_button_down_on() {
                         pal.surface4
                     } else {
                         pal.surface1
                     };
-                    p.rect_filled(cr, Rounding::same(18.0), bg);
+                    p.rect_filled(cr, Rounding::same(16.0), bg);
                     if active {
                         p.rect_stroke(
                             cr,
-                            Rounding::same(18.0),
+                            Rounding::same(16.0),
                             Stroke::new(2.0_f32, pal.primary),
                         );
                     }
@@ -2250,10 +2261,10 @@ pub fn draw_theme(
                 let rgb = crate::ui::theme::parse_hex(&cur_hex).unwrap_or([103, 80, 164]);
                 p.rect_filled(
                     sw_rect,
-                    Rounding::same(12.0),
+                    Rounding::same(16.0),
                     Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
                 );
-                p.rect_stroke(sw_rect, Rounding::same(12.0), Stroke::new(2.0_f32, pal.border));
+                p.rect_stroke(sw_rect, Rounding::same(16.0), Stroke::new(2.0_f32, pal.border));
                 let sw_resp = ui.interact(sw_rect, ui.id().with("th_color_swatch"), Sense::click());
                 if sw_resp.clicked() {
                     open_color_picker(ctx, rgb);
@@ -2264,7 +2275,7 @@ pub fn draw_theme(
                     Vec2::new(90.0, TOUCH_TARGET),
                 );
                 let resp = ui.interact(rand_r, ui.id().with("rand_color"), Sense::click());
-                if resp.hovered() {
+                if resp.hovered() || resp.is_pointer_button_down_on() {
                     p.rect_filled(
                         rand_r,
                         Rounding::same(999.0),
@@ -2363,7 +2374,7 @@ pub fn draw_theme(
             {
                 let br = Rect::from_min_size(Pos2::new(left, y), Vec2::new(content_w, TOUCH_TARGET));
                 let resp = ui.interact(br, ui.id().with("th_reset"), Sense::click());
-                if resp.hovered() {
+                if resp.hovered() || resp.is_pointer_button_down_on() {
                     p.rect_filled(
                         br,
                         Rounding::same(999.0),
@@ -2487,7 +2498,7 @@ pub fn draw_replay(
                 Pos2::new(x, bar.top() + if compact_bar { 64.0 } else { 12.0 }),
                 Vec2::new(w, 40.0),
             );
-            painter.rect_filled(r, Rounding::same(12.0), pal.surface2);
+            painter.rect_filled(r, Rounding::same(16.0), pal.surface2);
             // 数值行
             let vs = 16.0;
             let tw = painter
@@ -2521,7 +2532,7 @@ pub fn draw_replay(
                 Pos2::new(r.center().x, r.bottom() - 9.0),
                 Align2::CENTER_CENTER,
                 label,
-                FontId::new(10.0, crate::ui::md3::wf(400)),
+                FontId::new(12.0, crate::ui::md3::wf(400)),
                 pal.on_variant,
             );
             x += w + gap;
@@ -2753,6 +2764,7 @@ pub fn is_color_picker_open(ctx: &egui::Context) -> bool {
 /// 关闭并清理自定义主色选择器弹窗状态。
 pub fn close_color_picker(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<ColorPickerState>(egui::Id::new(COLOR_PICKER_KEY)));
+    crate::ui::md3::reset_enter_anim(ctx, "cp_enter");
 }
 
 fn open_color_picker(ctx: &egui::Context, rgb: [u8; 3]) {
@@ -2789,7 +2801,8 @@ fn draw_color_picker_modal(
     let screen = crate::ui::md3::safe_content_rect(ctx);
     let pw = (screen.width() - 32.0).min(320.0);
     let ph = 344.0;
-    let pr = Rect::from_center_size(screen.center(), Vec2::new(pw, ph));
+    let enter_t = crate::ui::md3::ease_out_cubic(crate::ui::md3::enter_anim_t(ctx, "cp_enter", 0.20));
+    let pr = Rect::from_center_size(screen.center() + Vec2::new(0.0, 16.0 * (1.0 - enter_t)), Vec2::new(pw, ph));
     if backdrop_click_outside(ctx, "cp", pr) {
         cancel = true;
     }
@@ -2824,8 +2837,8 @@ fn draw_color_picker_modal(
 
     // 预览色块
     let pv_r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(inner_w, 38.0));
-    p.rect_filled(pv_r, Rounding::same(14.0), preview_col);
-    p.rect_stroke(pv_r, Rounding::same(14.0), Stroke::new(1.0_f32, pal.border));
+    p.rect_filled(pv_r, Rounding::same(16.0), preview_col);
+    p.rect_stroke(pv_r, Rounding::same(16.0), Stroke::new(1.0_f32, pal.border));
     y += 38.0 + 14.0;
 
     // 3 条滑杆：色相 H / 饱和度 S / 亮度 L
