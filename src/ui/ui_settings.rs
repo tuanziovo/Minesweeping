@@ -1103,6 +1103,8 @@ pub fn open_number_keypad(
             },
         );
     });
+    // 每次打开都从头播放入场动画，避免沿用上次未完成的进度导致弹窗位置漂移。
+    crate::ui::md3::reset_enter_anim(ctx, "nk_enter");
 }
 
 /// 将字符串结果应用到对应设置项，并在行/列改变后立即重夹雷数。
