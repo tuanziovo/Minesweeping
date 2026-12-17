@@ -50,13 +50,32 @@ fn number_keypad_reopens_and_stays_clickable() {
         hn.s.difficulty = Difficulty::Custom;
         for i in 0..9 {
             let sh = hn.settle();
-            hn.tap(find(&sh, &hn.s.custom_rows.to_string()));
+            let row_pos = find(&sh, &hn.s.custom_rows.to_string());
+            if w == 412.0 && i >= 1 {
+                let scroll = hn.ctx.data(|d| d.get_temp::<(f32, f32)>(egui::Id::new("settings_scroll_state")));
+                let vel = hn.ctx.data(|d| d.get_temp::<f32>(egui::Id::new("settings_scroll_vel")));
+                eprintln!("before open {i}: pos={row_pos:?} open={} scroll={scroll:?} vel={vel:?}", us::is_number_keypad_open(&hn.ctx));
+            }
+            hn.tap(row_pos);
+            if w == 412.0 && i >= 1 {
+                let scroll = hn.ctx.data(|d| d.get_temp::<(f32, f32)>(egui::Id::new("settings_scroll_state")));
+                let vel = hn.ctx.data(|d| d.get_temp::<f32>(egui::Id::new("settings_scroll_vel")));
+                eprintln!("after tap {i}: open={} scroll={scroll:?} vel={vel:?}", us::is_number_keypad_open(&hn.ctx));
+            }
             let sh = hn.settle();
+            if w == 412.0 && i >= 1 {
+                let scroll = hn.ctx.data(|d| d.get_temp::<(f32, f32)>(egui::Id::new("settings_scroll_state")));
+                let vel = hn.ctx.data(|d| d.get_temp::<f32>(egui::Id::new("settings_scroll_vel")));
+                eprintln!("after settle {i}: open={} scroll={scroll:?} vel={vel:?}", us::is_number_keypad_open(&hn.ctx));
+            }
             assert!(us::is_number_keypad_open(&hn.ctx), "open #{i} {w}x{h}");
             match i % 3 {
                 0 => hn.tap(find(&sh, "取消")),
                 1 => hn.tap(find(&sh, "确定")),
                 _ => hn.tap(egui::pos2(3.0, 3.0)),
+            }
+            if w == 412.0 && i >= 1 {
+                eprintln!("after close tap {i}: open={}", us::is_number_keypad_open(&hn.ctx));
             }
             hn.settle();
             assert!(!us::is_number_keypad_open(&hn.ctx), "close #{i} {w}x{h}");
