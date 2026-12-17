@@ -173,6 +173,7 @@ pub fn draw_settings(
         }
         crate::ui::md3::draw_x(&painter, close_r.center(), 5.5, 1.8, pal.on_variant);
         if close_resp.clicked() {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("settings_scroll_vel"), 0.0_f32));
             act.close = true;
         }
     }
@@ -187,17 +188,31 @@ pub fn draw_settings(
     let mut body = crate::ui::ui_pages::layer_ui_over(ctx, "settings_content", content_rect);
     body.set_clip_rect(content_rect);
 
-    // ---- 滚动：设置面板内容比面板高，网页版 `.settings-content{overflow:auto}` ----
+    // ---- 滚动：拖动 / 滚轮及松手后的平滑惯性 ----
     let scroll_id = egui::Id::new("settings_scroll_state");
+    let vel_id = egui::Id::new("settings_scroll_vel");
     let (mut scroll, last_total): (f32, f32) =
         ctx.data(|d| d.get_temp(scroll_id)).unwrap_or((0.0, 0.0));
+    let mut vel: f32 = ctx.data(|d| d.get_temp(vel_id)).unwrap_or(0.0);
     let drag = body.interact(content_rect, body.id().with("scroll_drag"), Sense::drag());
-    scroll -= drag.drag_delta().y;
-    if body.rect_contains_pointer(content_rect) {
-        scroll -= ctx.input(|i| i.smooth_scroll_delta.y);
-    }
+    let wheel_dy = if body.rect_contains_pointer(content_rect) {
+        ctx.input(|i| i.smooth_scroll_delta.y)
+    } else {
+        0.0
+    };
+    let pressed_inside =
+        body.rect_contains_pointer(content_rect) && ctx.input(|i| i.pointer.any_down());
     let max_scroll = (last_total - content_rect.height()).max(0.0);
-    scroll = scroll.clamp(0.0, max_scroll);
+    inertial_scroll_step(
+        ctx,
+        &drag,
+        wheel_dy,
+        pressed_inside,
+        &mut scroll,
+        &mut vel,
+        max_scroll,
+    );
+    ctx.data_mut(|d| d.insert_temp(vel_id, vel));
     let base_y = content_top - scroll;
     let mut y = base_y;
     // 画笔裁剪到内容区（左右多留一点给分组圆角）
@@ -1254,6 +1269,7 @@ fn draw_number_keypad_modal(
     let mut ui = crate::ui::ui_pages::layer_ui_over(ctx, "nk_ui", clip_r);
     ui.set_clip_rect(clip_r);
     let nk_scroll_id = egui::Id::new("nk_modal_scroll");
+    let nk_vel_id = egui::Id::new("nk_modal_scroll_vel");
     let max_scroll = (needed_h - ph).max(0.0);
     let mut nk_scroll: f32 = if max_scroll > 0.0 {
         ctx.data(|d| d.get_temp(nk_scroll_id)).unwrap_or(0.0)
@@ -1261,13 +1277,27 @@ fn draw_number_keypad_modal(
         0.0
     };
     if max_scroll > 0.0 {
+        let mut nk_vel: f32 = ctx.data(|d| d.get_temp(nk_vel_id)).unwrap_or(0.0);
         let drag = ui.interact(clip_r, ui.id().with("nk_drag"), Sense::drag());
-        nk_scroll -= drag.drag_delta().y;
-        if ui.rect_contains_pointer(clip_r) {
-            nk_scroll -= ctx.input(|i| i.smooth_scroll_delta.y);
-        }
-        nk_scroll = nk_scroll.clamp(0.0, max_scroll);
-        ctx.data_mut(|d| d.insert_temp(nk_scroll_id, nk_scroll));
+        let wheel_dy = if ui.rect_contains_pointer(clip_r) {
+            ctx.input(|i| i.smooth_scroll_delta.y)
+        } else {
+            0.0
+        };
+        let pressed_inside = ui.rect_contains_pointer(clip_r) && ctx.input(|i| i.pointer.any_down());
+        inertial_scroll_step(
+            ctx,
+            &drag,
+            wheel_dy,
+            pressed_inside,
+            &mut nk_scroll,
+            &mut nk_vel,
+            max_scroll,
+        );
+        ctx.data_mut(|d| {
+            d.insert_temp(nk_scroll_id, nk_scroll);
+            d.insert_temp(nk_vel_id, nk_vel);
+        });
     }
 
     let p = p_full.with_clip_rect(clip_r);
@@ -2935,6 +2965,137 @@ fn draw_color_picker_modal(
     false
 }
 
+
+/// Advance touch/mouse-wheel scrolling and the post-release inertial glide.
+/// Keep the last drag velocity on release: egui may clear pointer history then.
+fn inertial_scroll_step(
+    ctx: &egui::Context,
+    drag: &egui::Response,
+    wheel_dy: f32,
+    pressed_inside: bool,
+    scroll: &mut f32,
+    vel: &mut f32,
+    max_scroll: f32,
+) {
+    const MAX_VEL: f32 = 6000.0;
+    let dt = ctx.input(|i| i.stable_dt).clamp(1.0 / 240.0, 0.05);
+    if drag.dragged() {
+        let dy = drag.drag_delta().y;
+        *scroll -= dy;
+        let inst = (-dy / dt).clamp(-MAX_VEL, MAX_VEL);
+        let pointer_vel = ctx.input(|i| -i.pointer.velocity().y).clamp(-MAX_VEL, MAX_VEL);
+        let estimate = if pointer_vel.abs() > 1.0 {
+            pointer_vel
+        } else {
+            inst
+        };
+        *vel = *vel * 0.3 + estimate * 0.7;
+    } else if wheel_dy.abs() > 0.01 {
+        *scroll -= wheel_dy;
+        *vel = 0.0;
+    } else if pressed_inside {
+        // Stop a glide as soon as a touch begins, before a drag is recognized.
+        *vel = 0.0;
+    } else if crate::ui::md3::reduce_motion(ctx) {
+        *vel = 0.0;
+    } else if vel.abs() > 8.0 {
+        *scroll += *vel * dt;
+        *vel *= (-3.6 * dt).exp();
+        ctx.request_repaint();
+    } else {
+        *vel = 0.0;
+    }
+
+    if *scroll <= 0.0 {
+        *scroll = 0.0;
+        if *vel < 0.0 {
+            *vel = 0.0;
+        }
+    } else if *scroll >= max_scroll {
+        *scroll = max_scroll;
+        if *vel > 0.0 {
+            *vel = 0.0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod inertial_scroll_tests {
+    use super::*;
+
+    fn drag_response(ctx: &egui::Context) -> egui::Response {
+        let mut response = None;
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0))),
+            ..Default::default()
+        };
+        ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                response = Some(ui.interact(
+                    ui.max_rect(),
+                    egui::Id::new("inertial_scroll_test"),
+                    Sense::drag(),
+                ));
+            });
+        });
+        response.expect("drag response should be created")
+    }
+
+    #[test]
+    fn pressing_inside_stops_the_glide_before_it_moves_content() {
+        let ctx = egui::Context::default();
+        let drag = drag_response(&ctx);
+        let (mut scroll, mut velocity) = (50.0, 900.0);
+        inertial_scroll_step(
+            &ctx,
+            &drag,
+            0.0,
+            true,
+            &mut scroll,
+            &mut velocity,
+            200.0,
+        );
+        assert_eq!(scroll, 50.0);
+        assert_eq!(velocity, 0.0);
+    }
+
+    #[test]
+    fn reduced_motion_disables_the_glide() {
+        let ctx = egui::Context::default();
+        crate::ui::md3::set_reduce_motion(&ctx, true);
+        let drag = drag_response(&ctx);
+        let (mut scroll, mut velocity) = (50.0, 900.0);
+        inertial_scroll_step(
+            &ctx,
+            &drag,
+            0.0,
+            false,
+            &mut scroll,
+            &mut velocity,
+            200.0,
+        );
+        assert_eq!(scroll, 50.0);
+        assert_eq!(velocity, 0.0);
+    }
+
+    #[test]
+    fn glide_stops_at_the_scroll_boundary() {
+        let ctx = egui::Context::default();
+        let drag = drag_response(&ctx);
+        let (mut scroll, mut velocity) = (199.0, 6000.0);
+        inertial_scroll_step(
+            &ctx,
+            &drag,
+            0.0,
+            false,
+            &mut scroll,
+            &mut velocity,
+            200.0,
+        );
+        assert_eq!(scroll, 200.0);
+        assert_eq!(velocity, 0.0);
+    }
+}
 
 #[cfg(test)]
 mod keypad_tests {
