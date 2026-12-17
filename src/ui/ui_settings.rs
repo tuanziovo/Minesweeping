@@ -1089,6 +1089,9 @@ pub fn open_number_keypad(
     allow_decimal: bool,
 ) {
     ctx.data_mut(|d| {
+        // 每次打开都从顶部开始，避免上一次的惯性滚动位置残留影响点击命中。
+        d.remove::<f32>(egui::Id::new("nk_modal_scroll"));
+        d.remove::<f32>(egui::Id::new("nk_modal_scroll_vel"));
         d.insert_temp(
             egui::Id::new(NUMBER_KEYPAD_KEY),
             NumberKeypadState {
