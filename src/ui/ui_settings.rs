@@ -173,7 +173,6 @@ pub fn draw_settings(
         }
         crate::ui::md3::draw_x(&painter, close_r.center(), 5.5, 1.8, pal.on_variant);
         if close_resp.clicked() {
-            ctx.data_mut(|d| d.insert_temp(egui::Id::new("settings_scroll_vel"), 0.0_f32));
             act.close = true;
         }
     }
@@ -188,52 +187,17 @@ pub fn draw_settings(
     let mut body = crate::ui::ui_pages::layer_ui_over(ctx, "settings_content", content_rect);
     body.set_clip_rect(content_rect);
 
-    // ---- 滚动：带惯性阻尼衰减，松手后平滑减速 ----
+    // ---- 滚动：设置面板内容比面板高，网页版 `.settings-content{overflow:auto}` ----
     let scroll_id = egui::Id::new("settings_scroll_state");
-    let vel_id = egui::Id::new("settings_scroll_vel");
     let (mut scroll, last_total): (f32, f32) =
         ctx.data(|d| d.get_temp(scroll_id)).unwrap_or((0.0, 0.0));
-    let mut vel: f32 = ctx.data(|d| d.get_temp(vel_id)).unwrap_or(0.0);
-    let dt = ctx.input(|i| i.stable_dt).clamp(1.0 / 240.0, 0.05);
     let drag = body.interact(content_rect, body.id().with("scroll_drag"), Sense::drag());
-    let wheel_dy = if body.rect_contains_pointer(content_rect) {
-        ctx.input(|i| i.smooth_scroll_delta.y)
-    } else {
-        0.0
-    };
-    if drag.drag_started() {
-        vel = 0.0;
-    }
-    if drag.dragged() {
-        let dy = drag.drag_delta().y;
-        scroll -= dy;
-        let inst_vel = (-dy / dt).clamp(-2600.0, 2600.0);
-        vel = vel * 0.35 + inst_vel * 0.65;
-    } else if wheel_dy.abs() > 0.01 {
-        scroll -= wheel_dy;
-        vel = 0.0;
-    } else if crate::ui::md3::reduce_motion(ctx) {
-        vel = 0.0;
-    } else if vel.abs() > 8.0 {
-        scroll += vel * dt;
-        vel *= (-4.8 * dt).exp();
-        ctx.request_repaint();
-    } else {
-        vel = 0.0;
+    scroll -= drag.drag_delta().y;
+    if body.rect_contains_pointer(content_rect) {
+        scroll -= ctx.input(|i| i.smooth_scroll_delta.y);
     }
     let max_scroll = (last_total - content_rect.height()).max(0.0);
-    if scroll <= 0.0 {
-        scroll = 0.0;
-        if vel < 0.0 {
-            vel = 0.0;
-        }
-    } else if scroll >= max_scroll {
-        scroll = max_scroll;
-        if vel > 0.0 {
-            vel = 0.0;
-        }
-    }
-    ctx.data_mut(|d| d.insert_temp(vel_id, vel));
+    scroll = scroll.clamp(0.0, max_scroll);
     let base_y = content_top - scroll;
     let mut y = base_y;
     // 画笔裁剪到内容区（左右多留一点给分组圆角）
@@ -1089,9 +1053,6 @@ pub fn open_number_keypad(
     allow_decimal: bool,
 ) {
     ctx.data_mut(|d| {
-        // 每次打开都从顶部开始，避免上一次的惯性滚动位置残留影响点击命中。
-        d.remove::<f32>(egui::Id::new("nk_modal_scroll"));
-        d.remove::<f32>(egui::Id::new("nk_modal_scroll_vel"));
         d.insert_temp(
             egui::Id::new(NUMBER_KEYPAD_KEY),
             NumberKeypadState {
@@ -1103,8 +1064,6 @@ pub fn open_number_keypad(
             },
         );
     });
-    // 每次打开都从头播放入场动画，避免沿用上次未完成的进度导致弹窗位置漂移。
-    crate::ui::md3::reset_enter_anim(ctx, "nk_enter");
 }
 
 /// 将字符串结果应用到对应设置项，并在行/列改变后立即重夹雷数。
@@ -1295,7 +1254,6 @@ fn draw_number_keypad_modal(
     let mut ui = crate::ui::ui_pages::layer_ui_over(ctx, "nk_ui", clip_r);
     ui.set_clip_rect(clip_r);
     let nk_scroll_id = egui::Id::new("nk_modal_scroll");
-    let nk_vel_id = egui::Id::new("nk_modal_scroll_vel");
     let max_scroll = (needed_h - ph).max(0.0);
     let mut nk_scroll: f32 = if max_scroll > 0.0 {
         ctx.data(|d| d.get_temp(nk_scroll_id)).unwrap_or(0.0)
@@ -1303,49 +1261,13 @@ fn draw_number_keypad_modal(
         0.0
     };
     if max_scroll > 0.0 {
-        let mut nk_vel: f32 = ctx.data(|d| d.get_temp(nk_vel_id)).unwrap_or(0.0);
-        let dt = ctx.input(|i| i.stable_dt).clamp(1.0 / 240.0, 0.05);
         let drag = ui.interact(clip_r, ui.id().with("nk_drag"), Sense::drag());
-        let wheel_dy = if ui.rect_contains_pointer(clip_r) {
-            ctx.input(|i| i.smooth_scroll_delta.y)
-        } else {
-            0.0
-        };
-        if drag.drag_started() {
-            nk_vel = 0.0;
+        nk_scroll -= drag.drag_delta().y;
+        if ui.rect_contains_pointer(clip_r) {
+            nk_scroll -= ctx.input(|i| i.smooth_scroll_delta.y);
         }
-        if drag.dragged() {
-            let dy = drag.drag_delta().y;
-            nk_scroll -= dy;
-            let inst_vel = (-dy / dt).clamp(-2600.0, 2600.0);
-            nk_vel = nk_vel * 0.35 + inst_vel * 0.65;
-        } else if wheel_dy.abs() > 0.01 {
-            nk_scroll -= wheel_dy;
-            nk_vel = 0.0;
-        } else if crate::ui::md3::reduce_motion(ctx) {
-            nk_vel = 0.0;
-        } else if nk_vel.abs() > 8.0 {
-            nk_scroll += nk_vel * dt;
-            nk_vel *= (-4.8 * dt).exp();
-            ctx.request_repaint();
-        } else {
-            nk_vel = 0.0;
-        }
-        if nk_scroll <= 0.0 {
-            nk_scroll = 0.0;
-            if nk_vel < 0.0 {
-                nk_vel = 0.0;
-            }
-        } else if nk_scroll >= max_scroll {
-            nk_scroll = max_scroll;
-            if nk_vel > 0.0 {
-                nk_vel = 0.0;
-            }
-        }
-        ctx.data_mut(|d| {
-            d.insert_temp(nk_scroll_id, nk_scroll);
-            d.insert_temp(nk_vel_id, nk_vel);
-        });
+        nk_scroll = nk_scroll.clamp(0.0, max_scroll);
+        ctx.data_mut(|d| d.insert_temp(nk_scroll_id, nk_scroll));
     }
 
     let p = p_full.with_clip_rect(clip_r);
