@@ -3003,14 +3003,21 @@ fn inertial_scroll_step(
     if drag.dragged() {
         let dy = drag.drag_delta().y;
         *scroll -= dy;
-        let inst = (-dy / dt).clamp(-MAX_VEL, MAX_VEL);
-        let pointer_vel = ctx.input(|i| -i.pointer.velocity().y).clamp(-MAX_VEL, MAX_VEL);
-        let estimate = if pointer_vel.abs() > 1.0 {
-            pointer_vel
+        if dy.abs() > 0.1 {
+            // Ignore smoothed pointer velocity unless this frame actually moved
+            // vertically while dragging; otherwise a tap's hover movement can
+            // be misread as a fling.
+            let inst = (-dy / dt).clamp(-MAX_VEL, MAX_VEL);
+            let pointer_vel = ctx.input(|i| -i.pointer.velocity().y).clamp(-MAX_VEL, MAX_VEL);
+            let estimate = if pointer_vel.abs() > 1.0 {
+                pointer_vel
+            } else {
+                inst
+            };
+            *vel = *vel * 0.3 + estimate * 0.7;
         } else {
-            inst
-        };
-        *vel = *vel * 0.3 + estimate * 0.7;
+            *vel = 0.0;
+        }
     } else if wheel_dy.abs() > 0.01 {
         *scroll -= wheel_dy;
         *vel = 0.0;
