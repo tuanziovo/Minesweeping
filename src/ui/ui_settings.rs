@@ -203,15 +203,22 @@ pub fn draw_settings(
     let pressed_inside =
         body.rect_contains_pointer(content_rect) && ctx.input(|i| i.pointer.any_down());
     let max_scroll = (last_total - content_rect.height()).max(0.0);
-    inertial_scroll_step(
-        ctx,
-        &drag,
-        wheel_dy,
-        pressed_inside,
-        &mut scroll,
-        &mut vel,
-        max_scroll,
-    );
+    if is_number_keypad_open(ctx) {
+        // The settings panel is behind the keypad; keep its controls stationary
+        // until the modal closes so the next tap cannot hit a moving row.
+        vel = 0.0;
+        scroll = scroll.clamp(0.0, max_scroll);
+    } else {
+        inertial_scroll_step(
+            ctx,
+            &drag,
+            wheel_dy,
+            pressed_inside,
+            &mut scroll,
+            &mut vel,
+            max_scroll,
+        );
+    }
     ctx.data_mut(|d| d.insert_temp(vel_id, vel));
     let base_y = content_top - scroll;
     let mut y = base_y;
@@ -1056,7 +1063,11 @@ pub fn is_number_keypad_open(ctx: &egui::Context) -> bool {
 
 /// 关闭并清理内置数字键盘弹窗状态（离开设置页时调用）。
 pub fn close_number_keypad(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.remove::<NumberKeypadState>(egui::Id::new(NUMBER_KEYPAD_KEY)));
+    ctx.data_mut(|d| {
+        d.remove::<NumberKeypadState>(egui::Id::new(NUMBER_KEYPAD_KEY));
+        d.insert_temp(egui::Id::new("settings_scroll_vel"), 0.0_f32);
+        d.insert_temp(egui::Id::new("nk_modal_scroll_vel"), 0.0_f32);
+    });
     crate::ui::md3::reset_enter_anim(ctx, "nk_enter");
 }
 
@@ -1068,6 +1079,10 @@ pub fn open_number_keypad(
     allow_decimal: bool,
 ) {
     ctx.data_mut(|d| {
+        // Opening a modal must not inherit a glide from the underlying settings page
+        // or a previous keypad session.
+        d.insert_temp(egui::Id::new("settings_scroll_vel"), 0.0_f32);
+        d.insert_temp(egui::Id::new("nk_modal_scroll_vel"), 0.0_f32);
         d.insert_temp(
             egui::Id::new(NUMBER_KEYPAD_KEY),
             NumberKeypadState {
@@ -1400,12 +1415,18 @@ fn draw_number_keypad_modal(
     if okr.clicked() { confirm = true; }
 
     if cancel {
-        ctx.data_mut(|d| d.remove::<NumberKeypadState>(id));
+        ctx.data_mut(|d| {
+            d.remove::<NumberKeypadState>(id);
+            d.insert_temp(egui::Id::new("nk_modal_scroll_vel"), 0.0_f32);
+        });
         return false;
     }
     if confirm {
         let changed = apply_number_field_str(settings, st.field, &st.buf);
-        ctx.data_mut(|d| d.remove::<NumberKeypadState>(id));
+        ctx.data_mut(|d| {
+            d.remove::<NumberKeypadState>(id);
+            d.insert_temp(egui::Id::new("nk_modal_scroll_vel"), 0.0_f32);
+        });
         return changed;
     }
     ctx.data_mut(|d| d.insert_temp(id, st));
