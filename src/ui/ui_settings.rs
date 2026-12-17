@@ -432,7 +432,7 @@ pub fn draw_settings(
 
         // `.density-hint` —— 对应网页版 `updateDensityHint()`：
         //   ratio > 0.5                       → `.error`（mine-bg / mine-fg）「雷密度 N%，过高」
-        //   cells <= 30 且 mines > 0.3*cells  → `.warn`（warn-soft）「格子较少（N格），建议降低雷数」
+        //   cells <= 30 且 mines > 0.3*cells  → `.warn`（warn-soft）「棋盘较小（N 格），雷数偏多」
         let cells = settings.custom_rows * settings.custom_cols;
         let ratio = if cells > 0 {
             settings.custom_mines as f32 / cells as f32

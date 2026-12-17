@@ -137,7 +137,7 @@ fn settings_custom_density_hint_and_noguess_render_cleanly() {
     let shapes = run(360.0, 780.0, |c| {
         us::draw_settings(c, &pal, &mut settings, &mut ts, true);
     });
-    assert!(index_of_text(&shapes, "格子较少（25格），建议降低雷数").is_some());
+    assert!(index_of_text(&shapes, "棋盘较小（25 格），雷数偏多").is_some());
     assert!(index_of_text(&shapes, "应用并重开").is_some());
     assert!(index_of_text(&shapes, "6.0 秒").is_some());
 }
