@@ -211,13 +211,6 @@ pub fn remove_settings_and_theme() {
 /// 另加 `v` 版本号与 `app` 标识便于未来扩展；网页版的
 /// `minesweeper_theme` 值可直接作为导入内容（字段名对齐，缺省自动补全）。
 pub fn export_theme(state: &ThemeState) -> String {
-    #[derive(Serialize)]
-    #[serde(rename_all = "lowercase")]
-    struct NumsWire<'a> {
-        #[serde(rename = "nums")]
-        kind: &'a str,
-    }
-    let _ = NumsWire { kind: "" };
     let nums = match state.nums {
         crate::core::models::NumberPaletteKind::Classic => "classic",
         crate::core::models::NumberPaletteKind::Colorblind => "cb",

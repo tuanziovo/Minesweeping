@@ -173,6 +173,7 @@ pub fn draw_settings(
         }
         crate::ui::md3::draw_x(&painter, close_r.center(), 5.5, 1.8, pal.on_variant);
         if close_resp.clicked() {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("settings_scroll_vel"), 0.0_f32));
             act.close = true;
         }
     }
@@ -187,17 +188,52 @@ pub fn draw_settings(
     let mut body = crate::ui::ui_pages::layer_ui_over(ctx, "settings_content", content_rect);
     body.set_clip_rect(content_rect);
 
-    // ---- 滚动：设置面板内容比面板高，网页版 `.settings-content{overflow:auto}` ----
+    // ---- 滚动：带惯性阻尼衰减，松手后平滑减速 ----
     let scroll_id = egui::Id::new("settings_scroll_state");
+    let vel_id = egui::Id::new("settings_scroll_vel");
     let (mut scroll, last_total): (f32, f32) =
         ctx.data(|d| d.get_temp(scroll_id)).unwrap_or((0.0, 0.0));
+    let mut vel: f32 = ctx.data(|d| d.get_temp(vel_id)).unwrap_or(0.0);
+    let dt = ctx.input(|i| i.stable_dt).clamp(1.0 / 240.0, 0.05);
     let drag = body.interact(content_rect, body.id().with("scroll_drag"), Sense::drag());
-    scroll -= drag.drag_delta().y;
-    if body.rect_contains_pointer(content_rect) {
-        scroll -= ctx.input(|i| i.smooth_scroll_delta.y);
+    let wheel_dy = if body.rect_contains_pointer(content_rect) {
+        ctx.input(|i| i.smooth_scroll_delta.y)
+    } else {
+        0.0
+    };
+    if drag.drag_started() {
+        vel = 0.0;
+    }
+    if drag.dragged() {
+        let dy = drag.drag_delta().y;
+        scroll -= dy;
+        let inst_vel = (-dy / dt).clamp(-2600.0, 2600.0);
+        vel = vel * 0.35 + inst_vel * 0.65;
+    } else if wheel_dy.abs() > 0.01 {
+        scroll -= wheel_dy;
+        vel = 0.0;
+    } else if crate::ui::md3::reduce_motion(ctx) {
+        vel = 0.0;
+    } else if vel.abs() > 8.0 {
+        scroll += vel * dt;
+        vel *= (-4.8 * dt).exp();
+        ctx.request_repaint();
+    } else {
+        vel = 0.0;
     }
     let max_scroll = (last_total - content_rect.height()).max(0.0);
-    scroll = scroll.clamp(0.0, max_scroll);
+    if scroll <= 0.0 {
+        scroll = 0.0;
+        if vel < 0.0 {
+            vel = 0.0;
+        }
+    } else if scroll >= max_scroll {
+        scroll = max_scroll;
+        if vel > 0.0 {
+            vel = 0.0;
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(vel_id, vel));
     let base_y = content_top - scroll;
     let mut y = base_y;
     // 画笔裁剪到内容区（左右多留一点给分组圆角）
@@ -407,9 +443,9 @@ pub fn draw_settings(
                 _ => crate::platform::android_input::NumberField::CustomMines,
             };
             let dialog_title = match i {
-                0 => "自定义行数（5 ~ 100）".to_string(),
-                1 => "自定义列数（5 ~ 100）".to_string(),
-                _ => format!("自定义雷数（1 ~ {}）", max_mines),
+                0 => "行数（5–100）".to_string(),
+                1 => "列数（5–100）".to_string(),
+                _ => format!("雷数（1–{}）", max_mines),
             };
             draw_number_input_box(
                 ctx,
@@ -443,13 +479,13 @@ pub fn draw_settings(
             None
         } else if ratio > 0.5 {
             Some((
-                format!("雷密度 {}%，过高", (ratio * 100.0).round() as i32),
+                format!("雷占比 {}%，偏高", (ratio * 100.0).round() as i32),
                 pal.mine_bg,
                 pal.mine_fg,
             ))
         } else if cells <= 30 && settings.custom_mines as f32 > 0.3 * cells as f32 {
             Some((
-                format!("格子较少（{}格），建议降低雷数", cells),
+                format!("棋盘较小（{} 格），雷数偏多", cells),
                 pal.warn_soft,
                 theme::mix_opaque(pal.warn, pal.on_bg, 0.5),
             ))
@@ -651,7 +687,7 @@ pub fn draw_settings(
             pal,
             box_r,
             crate::platform::android_input::NumberField::NoGuessTime,
-            "无猜生成时限（0.1 ~ 30.0 秒）",
+            "无猜时限（0.1–30.0 秒）",
             &disp_str,
             &init_str,
             pal.primary,
@@ -920,7 +956,7 @@ pub fn draw_settings(
         p.text_w(
             Pos2::new(inc_r.left() + 4.0, inc_r.center().y),
             Align2::LEFT_CENTER,
-            "导出包含回放（体积较大）",
+            "含回放（文件更大）",
             FontId::new(13.0, crate::ui::md3::wf(600)),
             pal.on_bg,
         );
@@ -1254,6 +1290,7 @@ fn draw_number_keypad_modal(
     let mut ui = crate::ui::ui_pages::layer_ui_over(ctx, "nk_ui", clip_r);
     ui.set_clip_rect(clip_r);
     let nk_scroll_id = egui::Id::new("nk_modal_scroll");
+    let nk_vel_id = egui::Id::new("nk_modal_scroll_vel");
     let max_scroll = (needed_h - ph).max(0.0);
     let mut nk_scroll: f32 = if max_scroll > 0.0 {
         ctx.data(|d| d.get_temp(nk_scroll_id)).unwrap_or(0.0)
@@ -1261,13 +1298,49 @@ fn draw_number_keypad_modal(
         0.0
     };
     if max_scroll > 0.0 {
+        let mut nk_vel: f32 = ctx.data(|d| d.get_temp(nk_vel_id)).unwrap_or(0.0);
+        let dt = ctx.input(|i| i.stable_dt).clamp(1.0 / 240.0, 0.05);
         let drag = ui.interact(clip_r, ui.id().with("nk_drag"), Sense::drag());
-        nk_scroll -= drag.drag_delta().y;
-        if ui.rect_contains_pointer(clip_r) {
-            nk_scroll -= ctx.input(|i| i.smooth_scroll_delta.y);
+        let wheel_dy = if ui.rect_contains_pointer(clip_r) {
+            ctx.input(|i| i.smooth_scroll_delta.y)
+        } else {
+            0.0
+        };
+        if drag.drag_started() {
+            nk_vel = 0.0;
         }
-        nk_scroll = nk_scroll.clamp(0.0, max_scroll);
-        ctx.data_mut(|d| d.insert_temp(nk_scroll_id, nk_scroll));
+        if drag.dragged() {
+            let dy = drag.drag_delta().y;
+            nk_scroll -= dy;
+            let inst_vel = (-dy / dt).clamp(-2600.0, 2600.0);
+            nk_vel = nk_vel * 0.35 + inst_vel * 0.65;
+        } else if wheel_dy.abs() > 0.01 {
+            nk_scroll -= wheel_dy;
+            nk_vel = 0.0;
+        } else if crate::ui::md3::reduce_motion(ctx) {
+            nk_vel = 0.0;
+        } else if nk_vel.abs() > 8.0 {
+            nk_scroll += nk_vel * dt;
+            nk_vel *= (-4.8 * dt).exp();
+            ctx.request_repaint();
+        } else {
+            nk_vel = 0.0;
+        }
+        if nk_scroll <= 0.0 {
+            nk_scroll = 0.0;
+            if nk_vel < 0.0 {
+                nk_vel = 0.0;
+            }
+        } else if nk_scroll >= max_scroll {
+            nk_scroll = max_scroll;
+            if nk_vel > 0.0 {
+                nk_vel = 0.0;
+            }
+        }
+        ctx.data_mut(|d| {
+            d.insert_temp(nk_scroll_id, nk_scroll);
+            d.insert_temp(nk_vel_id, nk_vel);
+        });
     }
 
     let p = p_full.with_clip_rect(clip_r);
@@ -1507,13 +1580,13 @@ fn draw_data_import_modal(ctx: &egui::Context, pal: &Palette) -> (Option<String>
     if clip_resp.clicked() {
         if let Some(txt) = crate::platform::android_input::read_clipboard_android() {
             if txt.trim().is_empty() {
-                st.err = Some("系统剪贴板为空".to_string());
+                st.err = Some("剪贴板为空".to_string());
             } else {
                 st.buf = txt;
                 st.err = None;
             }
         } else {
-            st.err = Some("请直接在下方输入框按 Ctrl+V 粘贴，或点击「从文件选择」".to_string());
+            st.err = Some("粘贴 JSON 到下方，或从文件选择".to_string());
         }
     }
     y += 48.0;
@@ -1531,7 +1604,7 @@ fn draw_data_import_modal(ctx: &egui::Context, pal: &Palette) -> (Option<String>
             let te = egui::TextEdit::multiline(&mut st.buf)
                 .desired_width(f32::INFINITY)
                 .frame(false)
-                .hint_text("粘贴导出的 JSON，或网页版设置/战绩/主题 JSON");
+                .hint_text("粘贴导出的 JSON（兼容网页版）");
             if eui.add(te).changed() {
                 st.err = None;
             }
@@ -1574,7 +1647,7 @@ fn draw_data_import_modal(ctx: &egui::Context, pal: &Palette) -> (Option<String>
     }
     if submit {
         if st.buf.trim().is_empty() {
-            st.err = Some("请先读取剪贴板、选择文件或粘贴 JSON".to_string());
+            st.err = Some("请先导入文件或粘贴 JSON".to_string());
             ctx.data_mut(|d| d.insert_temp(id, st));
             return (None, false);
         }
@@ -1626,15 +1699,15 @@ fn draw_data_import_confirm_modal(ctx: &egui::Context, pal: &Palette) -> Option<
 
     let mut parts: Vec<String> = Vec::new();
     if st.settings.is_some() {
-        parts.push("• 游戏设置".to_string());
+        parts.push("游戏设置".to_string());
     }
     if let Some(m) = &st.meta {
-        parts.push(format!("• 战绩（{} 局 / {} 条历史）", m.played, m.hist.len()));
+        parts.push(format!("战绩（{} 局 / {} 条记录）", m.played, m.hist.len()));
     }
     if st.theme.is_some() {
-        parts.push("• 主题配色".to_string());
+        parts.push("主题配色".to_string());
     }
-    parts.push("导入前会自动备份当前本地数据（.pre_import.bak）。".to_string());
+    parts.push("导入前自动备份当前数据".to_string());
     let summary = parts.join("\n");
     y = wrapped_text(&p, Pos2::new(left, y), summary, 13.0, pal.on_variant, inner_w).bottom() + 14.0;
 
@@ -1650,9 +1723,9 @@ fn draw_data_import_confirm_modal(ctx: &egui::Context, pal: &Palette) -> Option<
     let cr = ui.interact(cancel_r, ui.id().with("imp_cfm_cancel"), Sense::click());
 
     p.rect_filled(merge_r, Rounding::same(999.0), pal.primary);
-    p.text_w(merge_r.center(), Align2::CENTER_CENTER, "合并战绩并导入", FontId::new(13.0, crate::ui::md3::wf(700)), pal.on_primary);
+    p.text_w(merge_r.center(), Align2::CENTER_CENTER, "合并导入", FontId::new(13.0, crate::ui::md3::wf(700)), pal.on_primary);
     p.rect_stroke(over_r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.error));
-    p.text_w(over_r.center(), Align2::CENTER_CENTER, "覆盖本地数据", FontId::new(13.0, crate::ui::md3::wf(600)), pal.error);
+    p.text_w(over_r.center(), Align2::CENTER_CENTER, "覆盖导入", FontId::new(13.0, crate::ui::md3::wf(600)), pal.error);
     p.rect_stroke(cancel_r, Rounding::same(999.0), Stroke::new(1.0_f32, pal.outline));
     p.text_w(cancel_r.center(), Align2::CENTER_CENTER, "取消", FontId::new(13.0, crate::ui::md3::wf(600)), pal.primary);
 
@@ -1695,7 +1768,7 @@ pub fn draw_achievements(
             .filter(|a| meta.ach.contains_key(a.name))
             .count();
         y = wrapped_text(p, Pos2::new(left + 4.0, y), format!(
-            "已解锁 {} / {}，共 {} 局，赢 {} 局", unlocked, ACHIEVEMENTS.len(), meta.played, meta.wins,
+            "已解锁 {}/{} · 共 {} 局 · 胜 {} 局", unlocked, ACHIEVEMENTS.len(), meta.played, meta.wins,
         ), 13.0, pal.on_variant, content_w - 8.0).bottom() + 14.0;
 
         // `.ach{display:flex; gap:14px; padding:14px 16px; border-radius:20px;
@@ -1783,7 +1856,7 @@ pub fn draw_campaign(
             let content_w = ui.max_rect().width();
             let mut y = top;
             y = wrapped_text(p, Pos2::new(left + 4.0, y), format!(
-                "已通过 {} / {} 关，用了提示的对局不计入", camp_done, CAMPAIGN_LEVELS.len(),
+                "已过 {}/{} 关 · 提示局不计入", camp_done, CAMPAIGN_LEVELS.len(),
             ), 13.0, pal.on_variant, content_w - 8.0).bottom() + 14.0;
 
             // `.lv-grid{grid-template-columns:repeat(4,1fr); gap:10px}`
@@ -2026,7 +2099,7 @@ pub fn draw_stats(
                         p.text_w(
                             Pos2::new(left + 4.0, y + 8.0),
                             Align2::LEFT_CENTER,
-                            "还没有对局记录，去首页开一局吧",
+                            "暂无对局记录",
                             FontId::new(13.0, crate::ui::md3::wf(400)),
                             pal.on_variant,
                         );
@@ -2304,7 +2377,7 @@ pub fn draw_theme(
                         state.custom_hex.clone().unwrap_or_default().to_uppercase()
                     )
                 } else {
-                    "选个颜色，整套界面会跟着变".to_string()
+                    "自定义主色".to_string()
                 };
                 p.text_w(
                     Pos2::new(left, y + 64.0),

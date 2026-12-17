@@ -10,7 +10,6 @@
 //! | `.btn-close` | `close_button()` —— 32×32 无边框圆形按钮 |
 //! | `.stat-item` | `stat_item()` —— 圆角 12px 卡片，数值 16px/800 |
 //! | `.setting-option` | `setting_option()` —— 44px 高的列表项 |
-//! | `.toggle-switch` | `toggle_switch()` —— 52×32 开关 |
 //! | `.seg` | `segmented()` —— 胶囊分段控件 |
 //! | `.mode-card` | `mode_card()` —— 圆角 16px 图标+文字卡片 |
 //! | `.th-card` | `theme_card()` —— 圆角 18px 主题卡 |
@@ -43,21 +42,13 @@ pub mod font_size {
     /// `.btn` 13px / 600
     pub const BUTTON: f32 = 13.0;
     /// `.modal-text-section h2` 28px / 800
-    pub const TITLE: f32 = 28.0;
     /// `.modal-text-section p` 16px
-    pub const BODY: f32 = 16.0;
     /// `.modal-stat-label` 11px / 600
-    pub const STAT_LABEL_IN_MODAL: f32 = 11.0;
     /// `.modal-stat-value` 18px / 800
-    pub const STAT_VALUE_IN_MODAL: f32 = 18.0;
     /// `.quick-stat-label` 10px / 600
-    pub const QUICK_LABEL: f32 = 10.0;
     /// `.quick-stat-value` 15px / 800
-    pub const QUICK_VALUE: f32 = 15.0;
     /// `.home-hero h1` 30px / 700
-    pub const HERO: f32 = 30.0;
     /// `.home-label` 13px / 600
-    pub const SECTION_LABEL: f32 = 13.0;
     /// `.mode-card b` 15px / 600
     pub const CARD_TITLE: f32 = 15.0;
     /// `.home-hint` 12px
@@ -67,11 +58,8 @@ pub mod font_size {
     /// `.setting-option small` 10px / 500
     pub const OPTION_SMALL: f32 = 10.0;
     /// `.settings-header h3` 22px / 700
-    pub const PANEL_TITLE: f32 = 22.0;
     /// `.settings-label` 13px / 800
-    pub const GROUP_LABEL: f32 = 13.0;
     /// `.toggle-row label` 14px / 650
-    pub const TOGGLE: f32 = 14.0;
     /// `.ach-tx b` 15px / 600
     pub const ACH_TITLE: f32 = 15.0;
     /// `.ach-tx small` 12.5px
@@ -83,7 +71,6 @@ pub mod font_size {
     /// `.st-card h4` 15px
     pub const CARD_H4: f32 = 15.0;
     /// `.st-sub` 12.5px
-    pub const CARD_SUB: f32 = 12.5;
     /// `.hs-tx` 14px
     pub const HISTORY: f32 = 14.0;
     /// `.hs-time` 14px / 700
@@ -199,13 +186,6 @@ pub fn button_primary(ui: &mut Ui, label: &str, pal: &Palette) -> Response {
         Sense::click(),
     );
     draw_filled_button(ui.painter(), &resp, rect, label, pal, true);
-    resp
-}
-
-/// 自定义宽度的按钮。
-pub fn button_sized(ui: &mut Ui, label: &str, width: f32, height: f32, pal: &Palette) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
-    draw_outline_button(ui.painter(), &resp, rect, label, pal, false);
     resp
 }
 
@@ -342,32 +322,6 @@ pub fn draw_x(painter: &egui::Painter, c: Pos2, half: f32, width: f32, color: Co
     let s = egui::Stroke::new(width, color);
     painter.line_segment([Pos2::new(c.x - half, c.y - half), Pos2::new(c.x + half, c.y + half)], s);
     painter.line_segment([Pos2::new(c.x - half, c.y + half), Pos2::new(c.x + half, c.y - half)], s);
-}
-
-/// 圆形图标按钮（主页导航用）—— 对应网页版 `.home-nav button i`。
-pub fn nav_icon_button(
-    ui: &mut Ui,
-    icon: &crate::ui::svg::LazyIcon,
-    label: &str,
-    pal: &Palette,
-) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(56.0, 46.0), Sense::click());
-    let painter = ui.painter();
-    // 选中态背景：`.home-nav button i{width:56px;height:26px;border-radius:13px}`
-    let icon_rect = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.top() + 13.0),
-        Vec2::new(56.0, 26.0),
-    );
-    painter.rect_filled(icon_rect, Rounding::same(16.0), pal.secondary_container);
-    icon.draw(&painter, icon_rect.center(), 24.0, pal.on_secondary_container);
-    painter.text_w(
-        Pos2::new(rect.center().x, rect.bottom() - 8.0),
-        ALIGN2_CENTER,
-        label,
-        FontId::new(12.0, crate::ui::md3::wf(600)),
-        pal.on_variant,
-    );
-    resp
 }
 
 // ============================================================================
@@ -537,57 +491,6 @@ pub fn segmented(
         }
     });
     out
-}
-
-/// 开关 —— 对应网页版 `.toggle-switch`。
-///
-/// 规格：`width:52px; height:32px; border-radius:99px;`
-/// 轨道：`background:var(--s4); border:2px solid var(--out)`
-/// 滑块：20px 圆，`background:var(--out)`，选中时 `translate(20px)` 且为 `var(--onp)`
-pub fn toggle_switch(ui: &mut Ui, on: bool, pal: &Palette) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(52.0, 32.0), Sense::click());
-    let painter = ui.painter();
-
-    let track = Rect::from_min_size(rect.min, Vec2::new(52.0, 32.0));
-    let (track_bg, track_border) = if on {
-        (pal.primary, pal.primary)
-    } else {
-        (pal.surface4, pal.outline)
-    };
-    painter.rect_filled(track, Rounding::same(999.0), track_bg);
-    painter.rect_stroke(track, Rounding::same(999.0), Stroke::new(2.0_f32, track_border));
-
-    // 滑块
-    let knob_x = if on { track.left() + 24.0 } else { track.left() + 14.0 };
-    let knob_color = if on { pal.on_primary } else { pal.outline };
-    painter.circle_filled(
-        Pos2::new(knob_x, track.center().y),
-        10.0,
-        knob_color,
-    );
-
-    resp
-}
-
-/// 带文字标签的开关行 —— 对应网页版 `.toggle-row`。
-pub fn toggle_row(ui: &mut Ui, label: &str, on: &mut bool, pal: &Palette) {
-    let avail: f32 = ui.available_width();
-    ui.horizontal(|ui| {
-        // 左侧文字占满剩余宽度
-        let label_w = (avail - 68.0).max(60.0);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(label_w, 32.0), Sense::hover());
-        ui.painter().text_w(
-            Pos2::new(rect.left(), rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            FontId::new(font_size::TOGGLE, crate::ui::md3::wf(600)),
-            pal.on_bg,
-        );
-        let resp = toggle_switch(ui, *on, pal);
-        if resp.clicked() {
-            *on = !*on;
-        }
-    });
 }
 
 // ============================================================================
@@ -903,15 +806,6 @@ pub fn theme_card(
     resp
 }
 
-/// 分组标签 —— 对应网页版 `.settings-label`（带 8px 圆点）。
-pub fn group_label(ui: &mut Ui, label: &str, pal: &Palette) {
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
-        ui.painter().circle_filled(rect.center(), 4.0, pal.primary);
-        ui.label(bold(label, font_size::GROUP_LABEL, pal.primary));
-    });
-}
-
 /// 模态框 —— 对应网页版 `.modal-content`。
 ///
 /// 规格：`width:min(92vw,420px); border-radius:16px; background:var(--s1);
@@ -922,127 +816,9 @@ pub fn modal_panel(ui: &mut Ui, width: f32, pal: &Palette) -> egui::Response {
     resp
 }
 
-/// 结算图标圆底 —— 对应网页版 `.modal-icon-circle`。
-///
-/// 规格：`72×72; border-radius:24px; background:var(--s3)`，胜利时 `var(--tc)`
-pub fn modal_icon_circle(
-    ui: &mut Ui,
-    icon: &crate::ui::svg::LazyIcon,
-    win: bool,
-    pal: &Palette,
-) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(72.0, 72.0), Sense::hover());
-    let painter = ui.painter();
-    let bg = if win {
-        pal.tertiary_container
-    } else {
-        pal.surface3
-    };
-    painter.rect_filled(rect, Rounding::same(24.0), bg);
-    icon.draw(&painter, rect.center(), 44.0, pal.on_bg);
-}
-
-/// 模态统计小卡 —— 对应网页版 `.modal-stat-card`。
-pub fn modal_stat_card(ui: &mut Ui, label: &str, value: &str, pal: &Palette) {
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 56.0), Sense::hover());
-    let painter = ui.painter();
-    painter.rect_filled(rect, Rounding::same(16.0), pal.surface2);
-    painter.text_w(
-        Pos2::new(rect.center().x, rect.top() + 13.0),
-        ALIGN2_CENTER,
-        label,
-        FontId::new(font_size::STAT_LABEL_IN_MODAL, crate::ui::md3::wf(600)),
-        pal.on_variant,
-    );
-    painter.text_w(
-        Pos2::new(rect.center().x, rect.bottom() - 14.0),
-        ALIGN2_CENTER,
-        value,
-        FontId::new(font_size::STAT_VALUE_IN_MODAL, crate::ui::md3::wf(800)),
-        pal.on_bg,
-    );
-}
-
-/// 居中标签。
-pub fn label_centered(ui: &mut Ui, t: RichText) {
-    ui.with_layout(Layout::centered_and_justified(egui::Direction::TopDown), |ui| {
-        ui.label(t);
-    });
-}
-
 // ============================================================================
 // 网页版专用控件（补全）
 // ============================================================================
-
-/// 圆角分段控件 —— 对应网页版 `.seg` 与 `.settings-buttons.segmented`。
-///
-/// * `.seg`：`border:1px solid var(--out); border-radius:999px; overflow:hidden`，
-///   子项 `flex:1; min-height:40px; font-size:14px`，相邻项有 1px 左分隔线。
-/// * `.settings-buttons.segmented`：`padding:4px; border-radius:999px;
-///   border:1px solid color-mix(var(--border) 70%)`，子项 `min-width:72px; padding:8px 10px`，
-///   选中项 `background:var(--sc); color:var(--onsc)`。
-pub fn seg_box(
-    ui: &mut Ui,
-    options: &[&str],
-    active: usize,
-    height: f32,
-    font_size: f32,
-    dividers: bool,
-    pal: &Palette,
-) -> Option<usize> {
-    let n = options.len().max(1);
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, height), Sense::hover());
-    let painter = ui.painter().clone();
-    painter.rect_stroke(
-        rect,
-        Rounding::same(999.0),
-        Stroke::new(1.0_f32, pal.outline),
-    );
-
-    let each = w / n as f32;
-    let mut clicked = None;
-    for (i, label) in options.iter().enumerate() {
-        let r = Rect::from_min_size(
-            Pos2::new(rect.left() + i as f32 * each, rect.top()),
-            egui::vec2(each, height),
-        );
-        let resp = ui.interact(r, ui.id().with(("segbox", i)), Sense::click());
-        if i == active {
-            painter.rect_filled(r.shrink(3.0), Rounding::same(999.0), pal.secondary_container);
-        } else if resp.hovered() {
-            painter.rect_filled(
-                r.shrink(3.0),
-                Rounding::same(999.0),
-                crate::ui::theme::mix_opaque(pal.secondary_container, Color32::TRANSPARENT, 0.45),
-            );
-        }
-        if dividers && i > 0 {
-            painter.vline(
-                r.left(),
-                r.y_range().shrink(6.0),
-                Stroke::new(1.0_f32, pal.outline),
-            );
-        }
-        let fg = if i == active {
-            pal.on_secondary_container
-        } else {
-            pal.on_bg
-        };
-        painter.text_w(
-            r.center(),
-            ALIGN2_CENTER,
-            *label,
-            FontId::new(font_size, crate::ui::md3::wf(600)),
-            fg,
-        );
-        if resp.clicked() {
-            clicked = Some(i);
-        }
-    }
-    clicked
-}
 
 /// 底部导航按钮 —— 对应网页版 `.home-nav button`。
 ///
@@ -1077,93 +853,6 @@ pub fn nav_button(
         pal.on_variant,
     );
     resp
-}
-
-/// 滑杆行 —— 对应网页版 `.range-row` + `.range-head` + `.range-input`。
-///
-/// 规格：`padding:10px; border-radius:20px; background:var(--s3)`；
-/// 标题 13px/700，数值胶囊 12px/800 主色；
-/// 轨道 8px，滑块 22px 圆（3px 底色描边）。
-pub fn range_row(
-    ui: &mut Ui,
-    label: &str,
-    value_text: &str,
-    value: &mut f32,
-    min: f32,
-    max: f32,
-    pal: &Palette,
-) -> bool {
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 74.0), Sense::hover());
-    let painter = ui.painter().clone();
-    painter.rect_filled(rect, Rounding::same(24.0), pal.surface3);
-
-    // 标题行
-    painter.text_w(
-        Pos2::new(rect.left() + 10.0, rect.top() + 10.0 + 8.0),
-        egui::Align2::LEFT_CENTER,
-        label,
-        FontId::new(13.0, crate::ui::md3::wf(700)),
-        pal.on_bg,
-    );
-    let pill_w = painter
-        .layout_no_wrap(
-            value_text.to_string(),
-            FontId::new(12.0, FontFamily::Proportional),
-            Color32::WHITE,
-        )
-        .size()
-        .x
-        + 16.0;
-    let pill = Rect::from_min_size(
-        Pos2::new(rect.right() - 10.0 - pill_w, rect.top() + 8.0),
-        egui::vec2(pill_w, 20.0),
-    );
-    painter.rect_filled(
-        pill,
-        Rounding::same(999.0),
-        crate::ui::theme::mix_opaque(pal.primary, Color32::TRANSPARENT, 0.12),
-    );
-    painter.text_w(
-        pill.center(),
-        ALIGN2_CENTER,
-        value_text,
-        FontId::new(12.0, crate::ui::md3::wf(800)),
-        pal.primary,
-    );
-
-    // 轨道
-    let track = Rect::from_min_size(
-        Pos2::new(rect.left() + 10.0, rect.top() + 44.0),
-        egui::vec2(rect.width() - 20.0, 8.0),
-    );
-    painter.rect_filled(track, Rounding::same(999.0), pal.surface4);
-    let ratio = ((*value - min) / (max - min).max(1e-6)).clamp(0.0, 1.0);
-    let fill = Rect::from_min_size(track.min, egui::vec2(track.width() * ratio, 8.0));
-    painter.rect_filled(fill, Rounding::same(999.0), pal.primary);
-
-    // 滑块
-    let knob = Pos2::new(track.left() + track.width() * ratio, track.center().y);
-    painter.circle_filled(knob, 11.0, pal.surface0);
-    painter.circle_filled(knob, 8.0, pal.primary);
-
-    let resp = ui.interact(
-        Rect::from_min_max(
-            Pos2::new(rect.left(), track.top() - 12.0),
-            Pos2::new(rect.right(), track.bottom() + 12.0),
-        ),
-        ui.id().with(("range", label)),
-        Sense::click_and_drag(),
-    );
-    let mut changed = false;
-    if let Some(p) = resp.interact_pointer_pos() {
-        if resp.dragged() || resp.clicked() {
-            let t = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
-            *value = min + t * (max - min);
-            changed = true;
-        }
-    }
-    changed
 }
 
 // ============================================================================

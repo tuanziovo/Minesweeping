@@ -378,7 +378,7 @@ impl MinesweeperApp {
                         .map_or(false, |t| t.elapsed() < Duration::from_millis(2500));
                     if !armed {
                         self.close_confirm_at = Some(Instant::now());
-                        self.game.show_toast("更改会重开当前局，再关闭一次确认", 2200);
+                        self.game.show_toast("改动会重开当前局，再关一次确认", 2200);
                         return;
                     }
                 }
@@ -1073,7 +1073,7 @@ impl MinesweeperApp {
                         }
                     }
                     if !opened {
-                        self.game.show_toast("这条战绩没有可用的回放数据", 1800);
+                        self.game.show_toast("该局无回放", 1800);
                     }
                 }
                 if r.clear_history {
@@ -1135,7 +1135,7 @@ impl MinesweeperApp {
             if !crate::platform::android_input::copy_clipboard_android(&json) {
                 ctx.copy_text(json);
             }
-            self.game.show_toast("已复制导出 JSON 到剪贴板", 2200);
+            self.game.show_toast("已复制到剪贴板", 2200);
         }
         if act.export_file {
             let json = storage::export_all_compat(
@@ -1145,7 +1145,7 @@ impl MinesweeperApp {
                 act.export_include_replays,
             );
             if crate::platform::android_input::export_json_file_android("minesweeper-backup.json", &json) {
-                self.game.show_toast("请在系统文件选择器中选择保存位置", 2200);
+                self.game.show_toast("选择保存位置", 2200);
             } else {
                 match storage::export_backup_file(&json) {
                     Ok(path) => self.game.show_toast(&format!("已导出至 {}", path.display()), 2800),
@@ -1157,14 +1157,14 @@ impl MinesweeperApp {
             if !crate::platform::android_input::import_json_file_android() {
                 crate::ui::ui_settings::set_data_import_error(
                     ctx,
-                    "桌面端请直接按 Ctrl+V 粘贴 JSON".to_string(),
+                    "请按 Ctrl+V 粘贴".to_string(),
                 );
             }
         }
         if act.export_crash_log {
             if let Some(log) = storage::read_crash_log() {
                 if crate::platform::android_input::export_json_file_android("crash.log", &log) {
-                    self.game.show_toast("请在系统文件选择器中保存崩溃日志", 2200);
+                    self.game.show_toast("选择日志保存位置", 2200);
                 } else {
                     if !crate::platform::android_input::copy_clipboard_android(&log) {
                         ctx.copy_text(log);
@@ -1204,8 +1204,8 @@ impl MinesweeperApp {
             }
             self.game.show_toast(
                 match payload.mode {
-                    crate::ui::ui_settings::ImportApplyMode::Merge => "已合并并导入数据（旧数据已备份）",
-                    crate::ui::ui_settings::ImportApplyMode::Overwrite => "已覆盖导入数据（旧数据已备份）",
+                    crate::ui::ui_settings::ImportApplyMode::Merge => "已合并导入",
+                    crate::ui::ui_settings::ImportApplyMode::Overwrite => "已覆盖导入",
                 },
                 2400,
             );
@@ -1390,7 +1390,7 @@ impl MinesweeperApp {
         painter.text_w(
             Pos2::new(rect.left() + pad, y + 9.0),
             egui::Align2::LEFT_CENTER,
-            "当前对局会保留。",
+            "当前对局会保留",
             egui::FontId::new(14.0, crate::ui::md3::wf(400)),
             crate::ui::theme::mix_opaque(pal.on_bg, pal.surface3, 0.75),
         );

@@ -644,13 +644,6 @@ pub fn draw_end_modal(
     res
 }
 
-/// 居中面板矩形 —— 对应 `width:min(94vw,Xpx); max-height:88vh`。
-pub fn centered_panel_rect(screen: Rect, max_w: f32, max_h_ratio: f32) -> Rect {
-    let w = (screen.width() * 0.94).min(max_w);
-    let h = screen.height() * max_h_ratio;
-    Rect::from_center_size(screen.center(), Vec2::new(w, h))
-}
-
 // ============================================================================
 // #home 首页 —— 全屏
 // ============================================================================

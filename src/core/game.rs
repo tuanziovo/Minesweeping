@@ -620,7 +620,7 @@ impl GameState {
                 .map_or(true, |t| t.elapsed() > Duration::from_secs(3))
         {
             self.undo_confirm_at = Some(Instant::now());
-            self.show_toast("撤销后本局不计成绩，3 秒内再点一次确认", 2500);
+            self.show_toast("撤销后不计成绩，再点一次确认", 2500);
             return;
         }
         self.undo_confirm_at = None;
@@ -837,7 +837,7 @@ impl GameState {
                     timeout_secs,
                     game_id: self.game_id,
                 });
-                self.show_toast(format!("生成无猜棋盘，剩余 {} 秒", timeout_secs.ceil() as u64), 0);
+                self.show_toast(format!("生成无猜棋盘 · {} 秒", timeout_secs.ceil() as u64), 0);
                 return;
             } else {
                 self.place_traditional_board(r, c);
@@ -878,7 +878,7 @@ impl GameState {
             Ok(None) => {
                 self.placing = false;
                 self.clear_toast();
-                self.warning_msg = Some("无猜模式生成超时，已回退为传统随机布雷。".to_string());
+                self.warning_msg = Some("无猜生成超时，已改为传统模式".to_string());
                 self.noguess_fallback = true;
                 self.place_traditional_board(pg.start_row, pg.start_col);
                 self.start_replay();
@@ -888,12 +888,12 @@ impl GameState {
             }
             Err(mpsc::TryRecvError::Empty) => {
                 let left = (pg.timeout_secs - pg.started_at.elapsed().as_secs_f32()).max(0.0);
-                self.show_toast(format!("生成无猜棋盘，剩余 {} 秒", left.ceil() as u64), 0);
+                self.show_toast(format!("生成无猜棋盘 · {} 秒", left.ceil() as u64), 0);
                 self.pending_gen = Some(pg);
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.placing = false;
-                self.warning_msg = Some("无猜模式生成超时，已回退为传统随机布雷。".to_string());
+                self.warning_msg = Some("无猜生成超时，已改为传统模式".to_string());
                 self.noguess_fallback = true;
                 self.place_traditional_board(pg.start_row, pg.start_col);
                 self.start_replay();
@@ -1279,7 +1279,7 @@ impl GameState {
                     if ok {
                         meta.camp += 1;
                         let msg = if run.campaign_level < CAMPAIGN_LEVELS.len() - 1 {
-                            format!("第 {} 关通过，下一关已解锁", run.campaign_level + 1)
+                            format!("第 {} 关通过", run.campaign_level + 1)
                         } else {
                             "战役已全部通过".to_string()
                         };
@@ -1331,7 +1331,7 @@ impl GameState {
             if self.flagged[i] && self.board[i] != -1 {
                 self.cheated = true;
                 self.hints_used += 1;
-                self.show_toast("有旗子插错了，提示不可靠，已计为使用提示", 2400);
+                self.show_toast("有错旗，提示已计入", 2400);
                 return;
             }
         }
@@ -1433,7 +1433,7 @@ impl GameState {
             audio.play(SoundEvent::Flag, settings.sound_enabled);
             self.capture_replay_step("提示标记", false, Some(pick));
             self.hint_flash = Some((idx, Instant::now()));
-            self.show_toast("没有安全格，已标出一颗确定的雷", 2400);
+            self.show_toast("已标出一颗确定雷", 2400);
             return;
         }
         if let Some((r, c, prob)) = pick_lowest_prob(
@@ -1450,7 +1450,7 @@ impl GameState {
             self.hint_flash = Some((r * self.cols + c, Instant::now()));
             audio.play(SoundEvent::Hint, settings.sound_enabled);
             self.show_toast(
-                format!("没有确定的格子，已高亮雷概率最低的格子（约 {}%）", (prob * 100.0).round() as u32),
+                format!("已标出最低风险格（约 {}%）", (prob * 100.0).round() as u32),
                 2800,
             );
         } else {
