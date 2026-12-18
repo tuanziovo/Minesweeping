@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -155,6 +155,16 @@ pub struct Settings {
     pub custom_mines: usize,
     pub noguess_time_seconds: f32,
     pub long_press_delay_ms: u64,
+    #[serde(default)]
+    pub sfx_pack: String,
+    #[serde(default)]
+    pub bgm_track: String,
+    #[serde(default = "default_bgm_volume")]
+    pub bgm_volume: f32,
+}
+
+fn default_bgm_volume() -> f32 {
+    0.35
 }
 
 impl Default for Settings {
@@ -172,6 +182,9 @@ impl Default for Settings {
             custom_mines: 20,
             noguess_time_seconds: 6.0,
             long_press_delay_ms: 350,
+            sfx_pack: "mechanical".to_string(),
+            bgm_track: "off".to_string(),
+            bgm_volume: default_bgm_volume(),
         }
     }
 }
@@ -193,6 +206,9 @@ struct SettingsWire {
     custom_mines: usize,
     noguess_time_seconds: f32,
     long_press_delay_ms: u64,
+    sfx_pack: String,
+    bgm_track: String,
+    bgm_volume: f32,
 }
 
 impl Default for SettingsWire {
@@ -211,6 +227,9 @@ impl Default for SettingsWire {
             custom_mines: defaults.custom_mines,
             noguess_time_seconds: defaults.noguess_time_seconds,
             long_press_delay_ms: defaults.long_press_delay_ms,
+            sfx_pack: defaults.sfx_pack,
+            bgm_track: defaults.bgm_track,
+            bgm_volume: defaults.bgm_volume,
         }
     }
 }
@@ -226,6 +245,19 @@ impl Settings {
             self.noguess_time_seconds = Settings::default().noguess_time_seconds;
         }
         self.noguess_time_seconds = ((self.noguess_time_seconds.clamp(0.1, 30.0)) * 10.0).round() / 10.0;
+        if !matches!(
+            self.sfx_pack.as_str(),
+            "mechanical" | "electronic" | "soft" | "wooden"
+        ) {
+            self.sfx_pack = "mechanical".to_string();
+        }
+        if !matches!(self.bgm_track.as_str(), "off" | "minimal_piano" | "rain_loop") {
+            self.bgm_track = "off".to_string();
+        }
+        if !self.bgm_volume.is_finite() {
+            self.bgm_volume = default_bgm_volume();
+        }
+        self.bgm_volume = (self.bgm_volume.clamp(0.0, 1.0) * 100.0).round() / 100.0;
     }
 }
 
@@ -244,6 +276,9 @@ impl From<SettingsWire> for Settings {
             custom_mines: wire.custom_mines,
             noguess_time_seconds: wire.noguess_time_seconds,
             long_press_delay_ms: wire.long_press_delay_ms,
+            sfx_pack: wire.sfx_pack,
+            bgm_track: wire.bgm_track,
+            bgm_volume: wire.bgm_volume,
         };
         s.sanitize();
         s
@@ -422,6 +457,14 @@ pub struct MetaData {
     pub best_3bvs: f64,
     #[serde(default)]
     pub best_ioe: f64,
+    #[serde(default)]
+    pub endgames_cleared: HashSet<u32>,
+    #[serde(default)]
+    pub tutorials_cleared: HashSet<usize>,
+    #[serde(default)]
+    pub themes_seen: HashSet<String>,
+    #[serde(default)]
+    pub sfx_seen: HashSet<String>,
 }
 
 impl Default for MetaData {
@@ -447,6 +490,10 @@ impl Default for MetaData {
             replays_watched: 0,
             best_3bvs: 0.0,
             best_ioe: 0.0,
+            endgames_cleared: HashSet::new(),
+            tutorials_cleared: HashSet::new(),
+            themes_seen: HashSet::new(),
+            sfx_seen: HashSet::new(),
         }
     }
 }
@@ -466,6 +513,29 @@ impl MetaData {
 
     pub fn total_campaign_stars(&self) -> u32 {
         self.camp_stars.values().map(|&s| s.min(3) as u32).sum()
+    }
+}
+
+/// 3.0 统一成就进度计算（供胜利结算与成就页共用，避免两套判定漂移）。
+pub fn eval_achievement_progress(condition: &str, meta: &MetaData) -> u32 {
+    match condition {
+        "win_1" | "win_10" | "win_50" | "win_100" | "win_300" | "win_1000" => meta.wins,
+        "bvs_1_0" | "bvs_1_8" | "bvs_2_5" => (meta.best_3bvs * 100.0).round() as u32,
+        "ioe_0_75" | "ioe_0_90" | "ioe_0_98" => (meta.best_ioe * 100.0).round() as u32,
+        "ng_1" | "ng_10" | "ng_50" => meta.ng,
+        "clean_1" | "clean_20" | "clean_100" => meta.clean,
+        "daily_1" | "daily_7" | "daily_30" | "daily_100" => meta.daily.len() as u32,
+        "daily_streak_7" | "daily_streak_30" => max_daily_streak(&meta.daily),
+        "camp_10" | "camp_25" | "camp_50" => {
+            meta.camp_stars.values().filter(|&&s| s > 0).count().max(meta.camp) as u32
+        }
+        "stars_90" => meta.total_campaign_stars(),
+        "endgame_50" | "endgame_500" => meta.endgames_done.max(meta.endgames_cleared.len() as u32),
+        "tut_5" | "tut_15" => meta.tutorials_done.max(meta.tutorials_cleared.len() as u32),
+        "theme_3" => meta.themes_used.max(meta.themes_seen.len() as u32),
+        "sfx_4" => meta.sfx_used.max(meta.sfx_seen.len() as u32),
+        "replay_5" | "replay_25" => meta.replays_watched,
+        _ => 0,
     }
 }
 

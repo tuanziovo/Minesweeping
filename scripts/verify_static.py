@@ -93,10 +93,72 @@ def main() -> int:
             if tl is not None and lv.get("par_ms", 0) > tl * 1000:
                 errors.append(f"campaign.json level {lv['id']}: par_ms ({lv['par_ms']}) > time_limit_sec*1000 ({tl*1000})")
 
-    # 8. Verify achievements.rs uses max_daily_streak for streak achievements
+    # 8. Verify streak achievements use max_daily_streak(&meta.daily) (directly or via eval_achievement_progress)
     ach_src = (ROOT / "src/ui/ui_settings/achievements.rs").read_text(encoding="utf-8")
-    if "max_daily_streak(&meta.daily)" not in ach_src:
-        errors.append("achievements.rs must use max_daily_streak(&meta.daily) for daily_streak_7/30")
+    if "max_daily_streak(&meta.daily)" not in ach_src and "max_daily_streak(&meta.daily)" not in models_src:
+        errors.append("achievements.rs/models.rs must use max_daily_streak(&meta.daily) for daily_streak_7/30")
+
+    # 9. Verify merge_meta covers all 3.0 MetaData fields
+    storage_src = (ROOT / "src/platform/storage.rs").read_text(encoding="utf-8")
+    m_mm = re.search(r"pub fn merge_meta\([^)]*\) -> MetaData \{(.*?)\n\}", storage_src, re.S)
+    if not m_mm:
+        errors.append("Could not locate merge_meta in storage.rs")
+    else:
+        mm_body = m_mm.group(1)
+        for req in [
+            "camp_stars",
+            "endgames_done",
+            "tutorials_done",
+            "themes_used",
+            "sfx_used",
+            "replays_watched",
+            "best_3bvs",
+            "best_ioe",
+        ]:
+            if f"out.{req}" not in mm_body:
+                errors.append(f"merge_meta missing field merge for: {req}")
+
+    # 10. Verify game.rs uses 36-item achievement_pack & eval_achievement_progress
+    if "achievement_pack()" not in game_src or "eval_achievement_progress" not in game_src:
+        errors.append("game.rs must use achievement_pack() and eval_achievement_progress")
+
+    # 11. Verify build.gradle disables compression for opus/ogg audio assets
+    if "noCompress 'opus', 'ogg'" not in gradle:
+        errors.append("build.gradle must configure androidResources.noCompress for opus/ogg")
+
+    # 12. Verify cross-file version consistency against Cargo.toml
+    ver = m_c.group(1) if m_c else ""
+    if ver:
+        for ip in sorted((ROOT / "android/app/src/main/assets/i18n").glob("*.json")):
+            av = json.loads(ip.read_text(encoding="utf-8")).get("about.version", "")
+            if ver not in av:
+                errors.append(f"{ip.relative_to(ROOT)} about.version '{av}' missing '{ver}'")
+        cl = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        if f"## v{ver}" not in cl:
+            errors.append(f"CHANGELOG.md missing section '## v{ver}'")
+
+    # 13. Verify game.rs consumes campaign modifiers
+    for mod_field in ["no_hint", "no_undo", "time_limit_sec", "no_mistake"]:
+        if mod_field not in game_src:
+            errors.append(f"game.rs does not enforce campaign modifier: {mod_field}")
+
+    # 14. Verify every external fun in NativeBridge.kt has a matching export in compose_jni.rs
+    nb_path = ROOT / "android/app/src/main/java/io/github/logicmine/sweep/NativeBridge.kt"
+    cj_path = ROOT / "src/platform/compose_jni.rs"
+    if nb_path.exists() and cj_path.exists():
+        nb_src = nb_path.read_text(encoding="utf-8")
+        cj_src = cj_path.read_text(encoding="utf-8")
+        for fn_name in re.findall(r"external\s+fun\s+([A-Za-z0-9_]+)\s*\(", nb_src):
+            sym = f"Java_io_github_logicmine_sweep_NativeBridge_{fn_name}"
+            if sym not in cj_src:
+                errors.append(f"NativeBridge.{fn_name} missing JNI export {sym} in compose_jni.rs")
+
+    # 15. Verify proguard-rules.pro exists and keeps NativeBridge
+    pg_path = ROOT / "android/app/proguard-rules.pro"
+    if not pg_path.exists():
+        errors.append("Missing android/app/proguard-rules.pro")
+    elif "io.github.logicmine.sweep.NativeBridge" not in pg_path.read_text(encoding="utf-8"):
+        errors.append("proguard-rules.pro must keep io.github.logicmine.sweep.NativeBridge")
 
     if errors:
         for e in errors:

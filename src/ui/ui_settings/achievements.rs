@@ -1,36 +1,12 @@
 //! 成就展示页（3.0：6 大类 × 36 项成就 + 铜/银/金等级徽章，兼容旧版 `meta.ach` 记录）。
 
 use crate::core::content::achievement_pack;
-use crate::core::models::MetaData;
+use crate::core::models::{eval_achievement_progress, MetaData};
 use crate::ui::md3::PainterW;
 use crate::ui::svg::icons;
 use crate::ui::theme::{self, Palette};
 use crate::ui::ui_pages::wrapped_text;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Rounding, Sense, Vec2};
-
-fn eval_achievement_progress(condition: &str, meta: &MetaData) -> u32 {
-    match condition {
-        "win_1" | "win_10" | "win_50" | "win_100" | "win_300" | "win_1000" => meta.wins,
-        "bvs_1_0" | "bvs_1_8" | "bvs_2_5" => (meta.best_3bvs * 100.0).round() as u32,
-        "ioe_0_75" | "ioe_0_90" | "ioe_0_98" => (meta.best_ioe * 100.0).round() as u32,
-        "ng_1" | "ng_10" | "ng_50" => meta.ng,
-        "clean_1" | "clean_20" | "clean_100" => meta.clean,
-        "daily_1" | "daily_7" | "daily_30" | "daily_100" => meta.daily.len() as u32,
-        "daily_streak_7" | "daily_streak_30" => {
-            crate::core::models::max_daily_streak(&meta.daily)
-        }
-        "camp_10" | "camp_25" | "camp_50" => {
-            meta.camp_stars.values().filter(|&&s| s > 0).count().max(meta.camp) as u32
-        }
-        "stars_90" => meta.total_campaign_stars(),
-        "endgame_50" | "endgame_500" => meta.endgames_done,
-        "tut_5" | "tut_15" => meta.tutorials_done,
-        "theme_3" => meta.themes_used,
-        "sfx_4" => meta.sfx_used,
-        "replay_5" | "replay_25" => meta.replays_watched,
-        _ => 0,
-    }
-}
 
 pub fn draw_achievements(ctx: &egui::Context, pal: &Palette, meta: &MetaData) -> bool {
     let pack = achievement_pack();
@@ -47,7 +23,8 @@ pub fn draw_achievements(ctx: &egui::Context, pal: &Palette, meta: &MetaData) ->
             .achievements
             .iter()
             .filter(|a| {
-                meta.ach.contains_key(&a.title)
+                meta.ach.contains_key(&a.id)
+                    || meta.ach.contains_key(&a.title)
                     || eval_achievement_progress(&a.condition, meta) >= a.target
             })
             .count();
@@ -116,7 +93,9 @@ pub fn draw_achievements(ctx: &egui::Context, pal: &Palette, meta: &MetaData) ->
                 continue;
             }
             let cur = eval_achievement_progress(&def.condition, meta);
-            let ok = meta.ach.contains_key(&def.title) || cur >= def.target;
+            let ok = meta.ach.contains_key(&def.id)
+                || meta.ach.contains_key(&def.title)
+                || cur >= def.target;
             let has_bar = !ok && def.target > 1;
             let desc = p.layout(
                 def.desc.clone(),

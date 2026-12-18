@@ -1,5 +1,12 @@
 # 更新日志
 
+## v3.0.0
+
+- **3.0 核心扩展内容**：接入战役 50 关、成就 36 项（6 大类）、定式学堂 15 关与 1,000 道无猜残局（含 `endgames_1000.json` `include_str!` 兜底与按 ID 去重计数）
+- **音频包与环境音**：设置页接入 4 套音效包（机械/电子/柔和/木质，切换即试听并计入 `sfx_4` 成就）与 2 首环境音 BGM（钢琴/雨声，含独立音量步进调节）；修复 Android `SoundPool` 卸载未清理 `loadedSfxIds`、`soundPool == null` 早退以及 `build.gradle` 缺少 `noCompress 'opus', 'ogg'`
+- **战役与存档一致性**：`meta.ach` 改用稳定 `id` 建键（兼容旧中文标题只读读取）；`merge_meta` 与 `sanitize_meta` 完整覆盖 3.0 全部字段；落实战役 `no_hint`/`no_undo`/`time_limit_sec`/`no_mistake` 判定并收紧 2 星条件
+- **布局与体验修复**：修复 ≥640px 3 列主页右下留空与战役卡星数误传 `passed`；移除战役开局重复 Toast；精简 About/设置底栏/辅助局文案
+
 ## v2.2.5
 
 - **设置页滑动惯性**：抽出 `inertial_scroll_step`（设置页与数字键盘弹窗共用），松手速度改用 egui 指针 0.1s 窗口速度（回退为单帧位移），避免触摸抬起前一帧位移为 0 把速度冲掉；手指按下立即停住滑行；衰减系数 4.8 → 3.6，滑行更长更顺

@@ -264,6 +264,7 @@ public class MainActivity extends NativeActivity {
         }
         for (Integer id : sfxMap.values()) {
             soundPool.unload(id);
+            loadedSfxIds.remove(id);
         }
         sfxMap.clear();
         int loaded = 0;
@@ -284,7 +285,13 @@ public class MainActivity extends NativeActivity {
     }
 
     public synchronized boolean playSfx(String packId, String sfxName, float volume, float rate) {
-        if (soundPool == null || sfxName == null) {
+        if (sfxName == null) {
+            return false;
+        }
+        if (soundPool == null) {
+            initSoundPool();
+        }
+        if (soundPool == null) {
             return false;
         }
         if (packId != null && !packId.isEmpty() && !packId.equals(loadedSfxPack)) {

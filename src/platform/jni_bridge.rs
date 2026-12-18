@@ -88,10 +88,19 @@ pub fn read_asset_bytes(asset_path: &str) -> Option<Vec<u8>> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        let candidates = [
-            format!("android/app/src/main/assets/{asset_path}"),
-            format!("assets/{asset_path}"),
+        let mut candidates = vec![
+            std::path::PathBuf::from(format!("android/app/src/main/assets/{asset_path}")),
+            std::path::PathBuf::from(format!("assets/{asset_path}")),
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("android/app/src/main/assets")
+                .join(asset_path),
         ];
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                candidates.push(dir.join("assets").join(asset_path));
+                candidates.push(dir.join("android/app/src/main/assets").join(asset_path));
+            }
+        }
         for p in candidates {
             if let Ok(bytes) = std::fs::read(&p) {
                 return Some(bytes);

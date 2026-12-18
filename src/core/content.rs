@@ -119,6 +119,8 @@ const FALLBACK_ACHIEVEMENTS: &str =
     include_str!("../../android/app/src/main/assets/puzzles/achievements.json");
 const FALLBACK_TUTORIAL: &str =
     include_str!("../../android/app/src/main/assets/puzzles/tutorial_15.json");
+const FALLBACK_ENDGAMES: &str =
+    include_str!("../../android/app/src/main/assets/puzzles/endgames_1000.json");
 
 static CAMPAIGN: OnceLock<CampaignPack> = OnceLock::new();
 static ACHIEVEMENTS: OnceLock<AchievementPack> = OnceLock::new();
@@ -160,6 +162,7 @@ pub fn endgame_pack() -> &'static EndgamePack {
         let json = crate::platform::jni_bridge::read_asset_string("puzzles/endgames_1000.json");
         json.as_deref()
             .and_then(|s| serde_json::from_str(s).ok())
+            .or_else(|| serde_json::from_str(FALLBACK_ENDGAMES).ok())
             .unwrap_or_default()
     })
 }

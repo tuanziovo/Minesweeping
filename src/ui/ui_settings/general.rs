@@ -577,15 +577,16 @@ pub fn draw_settings(
     #[cfg(target_os = "android")]
     let bool_row_count = 4usize;
 
-    let pref_h = label_h + 54.0 + 51.0 * (1 + bool_row_count) as f32;
+    let audio_row_count = 3usize;
+    let pref_h = label_h + 54.0 + 51.0 * (1 + bool_row_count + audio_row_count) as f32;
     let sec3 = Rect::from_min_size(Pos2::new(content_rect.left(), y), Vec2::new(inner_w, pref_h));
     p.rect_filled(sec3, Rounding::same(24.0), pal.surface2);
     draw_section_header(p, content_rect.left(), y, "偏好", pal);
 
-    // `.toggle-row`：整宽，首行 54px（含“打开”按钮），其余 51px（外观三态 + 开关）
+    // `.toggle-row`：整宽，首行 54px（含“打开”按钮），其余 51px（外观三态 + 开关 + 音效包/环境音）
     let toggle_list = Rect::from_min_size(
         Pos2::new(content_rect.left(), y + label_h),
-        Vec2::new(inner_w, 54.0 + 51.0 * (1 + bool_row_count) as f32),
+        Vec2::new(inner_w, 54.0 + 51.0 * (1 + bool_row_count + audio_row_count) as f32),
     );
 
     // 行 0：主题与配色（右侧"打开"按钮）
@@ -747,12 +748,160 @@ pub fn draw_settings(
             }
             act.changed = true;
         }
-        if i + 1 < toggle_labels.len() {
-            p.hline(
-                tr.x_range(),
-                tr.bottom() - 0.5,
-                Stroke::new(1.0_f32, theme::mix_opaque(pal.border, pal.surface2, 0.45)),
+        p.hline(
+            tr.x_range(),
+            tr.bottom() - 0.5,
+            Stroke::new(1.0_f32, theme::mix_opaque(pal.border, pal.surface2, 0.45)),
+        );
+    }
+
+    // 音效包切换（引用 assets/audio/{mechanical,electronic,soft,wooden}/*.ogg）
+    {
+        let tr = Rect::from_min_size(
+            Pos2::new(
+                toggle_list.left(),
+                toggle_list.top() + 54.0 + (1 + bool_row_count) as f32 * 51.0,
+            ),
+            Vec2::new(toggle_list.width(), 51.0),
+        );
+        p.text_w(
+            Pos2::new(tr.left() + 16.0, tr.center().y),
+            Align2::LEFT_CENTER,
+            "音效包",
+            FontId::new(14.0, crate::ui::md3::wf(600)),
+            pal.on_bg,
+        );
+        let opts: [(&str, &str); 4] = [
+            ("mechanical", "机械"),
+            ("electronic", "电子"),
+            ("soft", "柔和"),
+            ("wooden", "木质"),
+        ];
+        let seg_w = (tr.width() - 104.0).clamp(156.0, 224.0);
+        let sr = Rect::from_min_size(
+            Pos2::new(tr.right() - 12.0 - seg_w, tr.center().y - 16.0),
+            Vec2::new(seg_w, 32.0),
+        );
+        p.rect_filled(sr, Rounding::same(999.0), pal.surface3);
+        let each = (sr.width() - 4.0) / opts.len() as f32;
+        for (i, (id, lbl)) in opts.iter().enumerate() {
+            let br = Rect::from_min_size(
+                Pos2::new(sr.left() + 2.0 + i as f32 * each, sr.top() + 2.0),
+                Vec2::new(each, sr.height() - 4.0),
             );
+            let sel = settings.sfx_pack == *id;
+            if sel {
+                p.rect_filled(br, Rounding::same(999.0), pal.primary_container);
+            }
+            p.text_w(
+                br.center(),
+                Align2::CENTER_CENTER,
+                *lbl,
+                FontId::new(11.5, crate::ui::md3::wf(if sel { 700 } else { 500 })),
+                if sel { pal.primary } else { pal.on_variant },
+            );
+            if body.interact(br, body.id().with(("sfx_pack", *id)), Sense::click()).clicked() {
+                settings.sfx_pack = (*id).to_string();
+                act.changed = true;
+            }
+        }
+        p.hline(
+            tr.x_range(),
+            tr.bottom() - 0.5,
+            Stroke::new(1.0_f32, theme::mix_opaque(pal.border, pal.surface2, 0.45)),
+        );
+    }
+
+    // 环境音切换（引用 assets/audio/bgm/{minimal_piano,rain_loop}.opus）
+    {
+        let tr = Rect::from_min_size(
+            Pos2::new(
+                toggle_list.left(),
+                toggle_list.top() + 54.0 + (2 + bool_row_count) as f32 * 51.0,
+            ),
+            Vec2::new(toggle_list.width(), 51.0),
+        );
+        p.text_w(
+            Pos2::new(tr.left() + 16.0, tr.center().y),
+            Align2::LEFT_CENTER,
+            "环境音",
+            FontId::new(14.0, crate::ui::md3::wf(600)),
+            pal.on_bg,
+        );
+        let opts: [(&str, &str); 3] = [
+            ("off", "关闭"),
+            ("minimal_piano", "钢琴"),
+            ("rain_loop", "雨声"),
+        ];
+        let seg_w = (tr.width() - 104.0).clamp(140.0, 198.0);
+        let sr = Rect::from_min_size(
+            Pos2::new(tr.right() - 12.0 - seg_w, tr.center().y - 16.0),
+            Vec2::new(seg_w, 32.0),
+        );
+        p.rect_filled(sr, Rounding::same(999.0), pal.surface3);
+        let each = (sr.width() - 4.0) / opts.len() as f32;
+        for (i, (id, lbl)) in opts.iter().enumerate() {
+            let br = Rect::from_min_size(
+                Pos2::new(sr.left() + 2.0 + i as f32 * each, sr.top() + 2.0),
+                Vec2::new(each, sr.height() - 4.0),
+            );
+            let sel = settings.bgm_track == *id;
+            if sel {
+                p.rect_filled(br, Rounding::same(999.0), pal.primary_container);
+            }
+            p.text_w(
+                br.center(),
+                Align2::CENTER_CENTER,
+                *lbl,
+                FontId::new(11.5, crate::ui::md3::wf(if sel { 700 } else { 500 })),
+                if sel { pal.primary } else { pal.on_variant },
+            );
+            if body.interact(br, body.id().with(("bgm_track", *id)), Sense::click()).clicked() {
+                settings.bgm_track = (*id).to_string();
+                act.changed = true;
+            }
+        }
+        p.hline(
+            tr.x_range(),
+            tr.bottom() - 0.5,
+            Stroke::new(1.0_f32, theme::mix_opaque(pal.border, pal.surface2, 0.45)),
+        );
+    }
+
+    // 环境音量步进（- / XX% / +）
+    {
+        let tr = Rect::from_min_size(
+            Pos2::new(
+                toggle_list.left(),
+                toggle_list.top() + 54.0 + (3 + bool_row_count) as f32 * 51.0,
+            ),
+            Vec2::new(toggle_list.width(), 51.0),
+        );
+        p.text_w(
+            Pos2::new(tr.left() + 16.0, tr.center().y),
+            Align2::LEFT_CENTER,
+            "环境音量",
+            FontId::new(14.0, crate::ui::md3::wf(600)),
+            pal.on_bg,
+        );
+        let sr = Rect::from_min_size(
+            Pos2::new(tr.right() - 12.0 - 128.0, tr.center().y - 16.0),
+            Vec2::new(128.0, 32.0),
+        );
+        p.rect_filled(sr, Rounding::same(999.0), pal.surface3);
+        let minus = Rect::from_min_size(sr.min, Vec2::new(36.0, sr.height()));
+        let plus = Rect::from_min_size(Pos2::new(sr.right() - 36.0, sr.top()), Vec2::new(36.0, sr.height()));
+        let pct = (settings.bgm_volume * 100.0).round() as i32;
+        p.text_w(minus.center(), Align2::CENTER_CENTER, "-", FontId::new(15.0, crate::ui::md3::wf(700)), pal.on_bg);
+        p.text_w(sr.center(), Align2::CENTER_CENTER, &format!("{}%", pct), FontId::new(12.0, crate::ui::md3::wf(600)), pal.primary);
+        p.text_w(plus.center(), Align2::CENTER_CENTER, "+", FontId::new(15.0, crate::ui::md3::wf(700)), pal.on_bg);
+        if body.interact(minus, body.id().with("bgm_vol_dec"), Sense::click()).clicked() {
+            settings.bgm_volume = ((settings.bgm_volume - 0.1).clamp(0.0, 1.0) * 100.0).round() / 100.0;
+            act.changed = true;
+        }
+        if body.interact(plus, body.id().with("bgm_vol_inc"), Sense::click()).clicked() {
+            settings.bgm_volume = ((settings.bgm_volume + 0.1).clamp(0.0, 1.0) * 100.0).round() / 100.0;
+            act.changed = true;
         }
     }
     y += pref_h + section_gap;
@@ -907,7 +1056,7 @@ pub fn draw_settings(
         p.text_w(
             Pos2::new(content_rect.left() + inner_w * 0.5, oy + 8.0),
             Align2::CENTER_CENTER,
-            &format!("v{} · 点按翻开 · 长按插旗 · 双指缩放", env!("CARGO_PKG_VERSION")),
+            &format!("v{}", env!("CARGO_PKG_VERSION")),
             FontId::new(12.0, crate::ui::md3::wf(500)),
             pal.on_variant,
         );

@@ -177,6 +177,8 @@ impl MinesweeperApp {
         };
         let mut audio = AudioEngine::new();
         audio.set_haptics_enabled(settings.haptics_enabled);
+        audio.set_sfx_pack(&settings.sfx_pack);
+        audio.set_bgm(&settings.bgm_track, settings.bgm_volume, settings.sound_enabled);
         let custom_hex_input = theme_state
             .custom_hex
             .clone()
@@ -932,6 +934,7 @@ impl MinesweeperApp {
             self.settings.difficulty,
             &hint,
             Some(self.meta.camp),
+            Some(self.meta.total_campaign_stars()),
             &mut self.home_scroll,
         );
 
@@ -1027,7 +1030,7 @@ impl MinesweeperApp {
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             ui.add_space(16.0);
-                            ui.label(format!("{} · {} / 1000", crate::core::i18n::t("puzzles.star_filter"), self.meta.endgames_done));
+                            ui.label(format!("{} · {} / {}", crate::core::i18n::t("puzzles.star_filter"), self.meta.endgames_done, pack.puzzles.len()));
                             for st in 1u8..=5u8 {
                                 if ui.selectable_label(selected_star == st, format!("{}★", st)).clicked() {
                                     selected_star = st;
@@ -1037,6 +1040,9 @@ impl MinesweeperApp {
                         ctx.data_mut(|d| d.insert_temp(star_id, selected_star));
                         ui.add_space(8.0);
                         egui::ScrollArea::vertical().show(ui, |ui| {
+                            if pack.puzzles.is_empty() {
+                                ui.label("暂无残局数据");
+                            }
                             for (idx, entry) in pack.puzzles.iter().enumerate() {
                                 if entry.stars != selected_star {
                                     continue;
@@ -1073,7 +1079,7 @@ impl MinesweeperApp {
             }
             ActiveOverlay::Tutorial => {
                 let mut back = false;
-                let mut mark_done = false;
+                let mut mark_done_id: Option<usize> = None;
                 let pack = crate::core::content::tutorial_pack();
                 egui::CentralPanel::default()
                     .frame(egui::Frame::none().fill(pal.bg))
@@ -1133,18 +1139,19 @@ impl MinesweeperApp {
                                                 }
                                             }
                                         }
-                                        if ui.button(crate::core::i18n::t("tutorial.completed")).clicked() {
-                                            mark_done = true;
+                                        let done = self.meta.tutorials_cleared.contains(&lesson.id);
+                                        if ui.selectable_label(done, crate::core::i18n::t("tutorial.completed")).clicked() {
+                                            mark_done_id = Some(lesson.id);
                                         }
                                     });
                                 ui.add_space(6.0);
                             }
                         });
                     });
-                if mark_done {
-                    let cap = pack.lessons.len() as u32;
-                    if self.meta.tutorials_done < cap {
-                        self.meta.tutorials_done += 1;
+                if let Some(lid) = mark_done_id {
+                    if self.meta.tutorials_cleared.insert(lid) {
+                        self.meta.tutorials_done =
+                            self.meta.tutorials_done.max(self.meta.tutorials_cleared.len() as u32);
                         storage::save_meta(&self.meta);
                     }
                 }
@@ -1168,7 +1175,7 @@ impl MinesweeperApp {
                         ui.add_space(16.0);
                         ui.vertical_centered(|ui| {
                             ui.label(crate::core::i18n::t("about.version"));
-                            ui.small("io.github.logicmine.sweep · 100% 离线 · 零广告 · 零追踪");
+                            ui.small("io.github.logicmine.sweep");
                             ui.add_space(10.0);
                             if ui.button(crate::core::i18n::t("about.privacy_policy")).clicked() {
                                 let _ = crate::platform::jni_bridge::open_external_url(
@@ -1210,7 +1217,6 @@ impl MinesweeperApp {
                     self.game
                         .start_campaign_level(lv, &self.settings, &mut self.audio);
                     self.view.reset_view();
-                    self.game.show_toast(&format!("第 {} 关", lv + 1), 1500);
                 }
             }
             ActiveOverlay::Theme => {
@@ -1221,6 +1227,11 @@ impl MinesweeperApp {
                     self.custom_hex_input = active_hex(&self.theme_state).to_string();
                     // 网页版点预设卡片：`showToast(\`已切换为「名称」\`, 1200)`
                     if self.theme_state.preset != prev_preset {
+                        if self.meta.themes_seen.insert(self.theme_state.preset.clone()) {
+                            self.meta.themes_used =
+                                self.meta.themes_used.max(self.meta.themes_seen.len() as u32);
+                            storage::save_meta(&self.meta);
+                        }
                         if let Some((_, name, _)) = crate::ui::theme::THEME_PRESETS
                             .iter()
                             .find(|(id, _, _)| *id == self.theme_state.preset)
@@ -1274,6 +1285,8 @@ impl MinesweeperApp {
                         if let Some(rp) = e.rp.clone() {
                             let (rows, cols) = (e.r, e.c);
                             if self.replay.open(rows, cols, &rp) {
+                                self.meta.replays_watched = self.meta.replays_watched.saturating_add(1);
+                                storage::save_meta(&self.meta);
                                 self.overlay = ActiveOverlay::Replay;
                                 opened = true;
                             }
@@ -1317,11 +1330,13 @@ impl MinesweeperApp {
             self.settings.difficulty,
             &hint,
             Some(self.meta.camp),
+            Some(self.meta.total_campaign_stars()),
             &mut self.home_scroll,
         );
     }
 
     fn page_settings(&mut self, ctx: &egui::Context, pal: &Palette) {
+        let prev_sfx_pack = self.settings.sfx_pack.clone();
         let act = crate::ui::ui_settings::draw_settings(
             ctx,
             pal,
@@ -1330,6 +1345,15 @@ impl MinesweeperApp {
             !self.settings_from_home,
         );
         if act.changed {
+            self.audio.set_sfx_pack(&self.settings.sfx_pack);
+            self.audio.set_bgm(&self.settings.bgm_track, self.settings.bgm_volume, self.settings.sound_enabled);
+            if self.settings.sfx_pack != prev_sfx_pack {
+                self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
+            }
+            if self.meta.sfx_seen.insert(self.settings.sfx_pack.clone()) {
+                self.meta.sfx_used = self.meta.sfx_used.max(self.meta.sfx_seen.len() as u32);
+                storage::save_meta(&self.meta);
+            }
             self.schedule_settings_save(Instant::now());
         }
         if act.export_data {
@@ -1394,6 +1418,8 @@ impl MinesweeperApp {
             storage::backup_before_import();
             if let Some(s) = payload.settings {
                 self.settings = s;
+                self.audio.set_sfx_pack(&self.settings.sfx_pack);
+                self.audio.set_bgm(&self.settings.bgm_track, self.settings.bgm_volume, self.settings.sound_enabled);
                 storage::save_settings(&self.settings);
             }
             if let Some(m) = payload.meta {

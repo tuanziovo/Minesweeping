@@ -142,6 +142,27 @@ pub fn sanitize_meta(m: &mut MetaData) {
         .max(crate::core::models::CAMPAIGN_LEVELS.len());
     m.camp = m.camp.min(max_camp);
     m.migrate_legacy_campaign();
+    m.camp_stars.retain(|k, v| {
+        if k.trim().is_empty() || *v == 0 {
+            return false;
+        }
+        *v = (*v).min(3);
+        true
+    });
+    if !m.best_3bvs.is_finite() || m.best_3bvs < 0.0 {
+        m.best_3bvs = 0.0;
+    }
+    if !m.best_ioe.is_finite() || m.best_ioe < 0.0 {
+        m.best_ioe = 0.0;
+    } else if m.best_ioe > 1.0 {
+        m.best_ioe = 1.0;
+    }
+    m.endgames_done = m.endgames_done.max(m.endgames_cleared.len() as u32);
+    m.tutorials_done = m.tutorials_done.max(m.tutorials_cleared.len() as u32);
+    m.themes_seen.retain(|k| !k.trim().is_empty());
+    m.themes_used = m.themes_used.max(m.themes_seen.len() as u32);
+    m.sfx_seen.retain(|k| !k.trim().is_empty());
+    m.sfx_used = m.sfx_used.max(m.sfx_seen.len() as u32);
     m.best.retain(|k, _| !k.is_empty());
     m.best_ng.retain(|k, _| !k.is_empty());
     m.daily.retain(|k, _| !k.is_empty());
@@ -596,6 +617,30 @@ pub fn merge_meta(current: &MetaData, incoming: &MetaData) -> MetaData {
     out.ng = out.ng.max(incoming.ng);
     out.clean = out.clean.max(incoming.clean);
     out.camp = out.camp.max(incoming.camp);
+    out.endgames_done = out.endgames_done.max(incoming.endgames_done);
+    out.tutorials_done = out.tutorials_done.max(incoming.tutorials_done);
+    out.themes_used = out.themes_used.max(incoming.themes_used);
+    out.sfx_used = out.sfx_used.max(incoming.sfx_used);
+    out.replays_watched = out.replays_watched.max(incoming.replays_watched);
+    if incoming.best_3bvs.is_finite() && incoming.best_3bvs > out.best_3bvs {
+        out.best_3bvs = incoming.best_3bvs;
+    }
+    if incoming.best_ioe.is_finite() && incoming.best_ioe > out.best_ioe {
+        out.best_ioe = incoming.best_ioe.min(1.0);
+    }
+    for (k, &v) in &incoming.camp_stars {
+        if !k.trim().is_empty() && v > 0 {
+            let clamped = v.min(3);
+            out.camp_stars
+                .entry(k.clone())
+                .and_modify(|cur| *cur = (*cur).max(clamped))
+                .or_insert(clamped);
+        }
+    }
+    out.endgames_cleared.extend(incoming.endgames_cleared.iter().copied());
+    out.tutorials_cleared.extend(incoming.tutorials_cleared.iter().copied());
+    out.themes_seen.extend(incoming.themes_seen.iter().cloned());
+    out.sfx_seen.extend(incoming.sfx_seen.iter().cloned());
     out.mp_t.played = out.mp_t.played.max(incoming.mp_t.played);
     out.mp_t.wins = out.mp_t.wins.max(incoming.mp_t.wins);
     out.mp_n.played = out.mp_n.played.max(incoming.mp_n.played);

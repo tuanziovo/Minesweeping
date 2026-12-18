@@ -383,7 +383,7 @@ pub fn draw_end_modal(
     if d.cheated {
         let text_rect = wrapped_text(
             &painter, Pos2::new(left_x, y + 4.0),
-            "本局使用了辅助，不计成绩", 14.0, pal.on_variant, inner_w,
+            "辅助局 · 不计成绩", 14.0, pal.on_variant, inner_w,
         );
         y = text_rect.bottom() + 4.0;
     }
@@ -775,7 +775,7 @@ pub fn draw_home(
     hint_text: &str,
     scroll_y: &mut f32,
 ) -> HomeResult {
-    draw_home_with_campaign(ctx, pal, can_continue, difficulty, hint_text, None, scroll_y)
+    draw_home_with_campaign(ctx, pal, can_continue, difficulty, hint_text, None, None, scroll_y)
 }
 
 pub fn draw_home_with_campaign(
@@ -785,6 +785,7 @@ pub fn draw_home_with_campaign(
     difficulty: Difficulty,
     hint_text: &str,
     campaign_passed: Option<usize>,
+    campaign_stars: Option<u32>,
     scroll_y: &mut f32,
 ) -> HomeResult {
     let screen = md3::safe_content_rect(ctx);
@@ -1038,22 +1039,20 @@ pub fn draw_home_with_campaign(
                         false,
                     )
                 } else if is_campaign && cols == 3 {
-                    let span_w = card_w * 2.0 + gap;
                     (
                         Rect::from_min_size(
-                            Pos2::new(left + (card_w + gap), y + (card_h + gap)),
-                            Vec2::new(span_w, card_h),
+                            Pos2::new(left, y + 2.0 * (card_h + gap)),
+                            Vec2::new(content_w, full_row_h),
                         ),
                         false,
                     )
                 } else if i > 4 {
                     let idx = i - 5;
-                    let col = idx % cols;
-                    let row = if cols == 2 { 3_f32 } else { 2_f32 };
-                    let top_y = if cols == 2 {
-                        y + 2.0 * (card_h + gap) + full_row_h + gap
+                    let (col, top_y) = if cols == 2 {
+                        (idx % 2, y + 2.0 * (card_h + gap) + full_row_h + gap)
                     } else {
-                        y + row * (card_h + gap)
+                        // 3 列布局下第 2 行前 4 张之外的两张（残局/定式）直接补齐第 2 行后两列，避免右下留空。
+                        (1 + (idx % 2), y + (card_h + gap))
                     };
                     (
                         Rect::from_min_size(
@@ -1106,7 +1105,7 @@ pub fn draw_home_with_campaign(
                             &[
                                 ("done", passed.to_string()),
                                 ("total", "50".to_string()),
-                                ("stars", passed.to_string()),
+                                ("stars", campaign_stars.unwrap_or(passed as u32).to_string()),
                             ],
                         )
                     } else {
@@ -1153,7 +1152,7 @@ pub fn draw_home_with_campaign(
             if cols == 2 {
                 y += 3.0 * (card_h + gap) + full_row_h + 12.0;
             } else {
-                y += 3.0 * card_h + 2.0 * gap + 12.0;
+                y += 2.0 * (card_h + gap) + full_row_h + 12.0;
             }
 
             // `.home-keys`（桌面端才显示）—— 移动端隐藏，这里省略

@@ -1,8 +1,8 @@
 use crate::core::solver::calc_3bv;
 use crate::platform::audio::{AudioEngine, SoundEvent};
 use crate::core::models::{
-    achievement_progress, BoardConfig, Difficulty, GameMode, HistoryEntry, MetaData, ReplayData,
-    ReplayStep, Settings, ACHIEVEMENTS, CAMPAIGN_LEVELS,
+    eval_achievement_progress, BoardConfig, Difficulty, GameMode, HistoryEntry, MetaData,
+    ReplayData, ReplayStep, Settings, CAMPAIGN_LEVELS,
 };
 use crate::core::solver::{
     analyze, daily_seed_legacy, gen_board, neighbors, pick_lowest_prob, spawn_noguess_generator,
@@ -391,6 +391,16 @@ impl GameState {
             .map(|&(r, c, m, ng)| (r, c, m, ng, (r * c * 450 + m * 1200) as u64))
     }
 
+    pub fn active_campaign_def(&self) -> Option<&'static crate::core::content::CampaignLevelDef> {
+        let run = self.active_run.as_ref()?;
+        if !run.is_campaign {
+            return None;
+        }
+        crate::core::content::campaign_pack()
+            .levels
+            .get(run.campaign_level)
+    }
+
     fn campaign_total_levels() -> usize {
         crate::core::content::campaign_pack()
             .levels
@@ -466,7 +476,7 @@ impl GameState {
             is_endgame: true,
             daily_date: String::new(),
             campaign_level: 0,
-            seed: None,
+            seed: Some(entry.id as u32),
         };
         self.new_game(
             BoardConfig { rows: entry.rows, cols: entry.cols, mines: entry.mines },
@@ -704,6 +714,10 @@ impl GameState {
 
     pub fn perform_undo(&mut self, audio: &mut AudioEngine, sound_enabled: bool) {
         if !self.can_undo() {
+            return;
+        }
+        if self.active_campaign_def().map_or(false, |d| d.no_undo) {
+            self.show_toast("本关禁止撤销", 1800);
             return;
         }
         if !self.undo_used
@@ -1322,7 +1336,7 @@ impl GameState {
             }
         } else if win {
             if let Some(e) = meta.hist.first_mut() {
-                if !e.w {
+                if !e.w && e.r == self.rows && e.c == self.cols && e.n == self.mines {
                     e.w = true;
                     e.x = true;
                     e.ms = self.time_ms;
@@ -1371,7 +1385,14 @@ impl GameState {
             }
             if let Some(ref run) = self.active_run {
                 if run.is_endgame {
-                    meta.endgames_done = meta.endgames_done.saturating_add(1);
+                    if let Some(eid) = run.seed {
+                        if meta.endgames_cleared.insert(eid) {
+                            meta.endgames_done =
+                                meta.endgames_done.max(meta.endgames_cleared.len() as u32);
+                        }
+                    } else {
+                        meta.endgames_done = meta.endgames_done.saturating_add(1);
+                    }
                 }
             }
             if let Some(ref run) = self.active_run {
@@ -1380,14 +1401,27 @@ impl GameState {
                     meta.daily.insert(run.daily_date.clone(), prev.min(ms));
                 } else if run.is_campaign {
                     if let Some((_r, _c, _m, need_ng, par_ms)) = Self::campaign_level_spec(run.campaign_level) {
+                        let cdef = crate::core::content::campaign_pack()
+                            .levels
+                            .get(run.campaign_level);
+                        let over_time = cdef
+                            .and_then(|d| d.time_limit_sec)
+                            .map_or(false, |tl| ms > tl.saturating_mul(1000));
+                        let violated_no_mistake = cdef
+                            .map_or(false, |d| d.no_mistake && self.undo_used);
                         let ok = if need_ng {
                             self.mode == GameMode::NoGuess && !self.noguess_fallback
                         } else {
                             true
-                        };
+                        } && !over_time && !violated_no_mistake;
+                        if over_time {
+                            self.show_toast("超过限时，未通过本关", 2200);
+                        } else if violated_no_mistake {
+                            self.show_toast("本关要求无失误通关", 2200);
+                        }
                         if ok {
                             let mut earned_stars: u8 = 1;
-                            if self.hints_used == 0 || ms <= par_ms {
+                            if self.hints_used == 0 && ms <= par_ms {
                                 earned_stars = 2;
                             }
                             if !self.undo_used && self.hints_used == 0 && ms <= par_ms {
@@ -1415,12 +1449,15 @@ impl GameState {
         }
         let campaign_toast = self.toast_msg.as_ref().map(|(m, _)| m.clone());
 
-        let mut unlocked_names = Vec::new();
+        let mut unlocked_names: Vec<String> = Vec::new();
         let now_ts = chrono::Utc::now().timestamp_millis();
-        for (i, def) in ACHIEVEMENTS.iter().enumerate() {
-            if !meta.ach.contains_key(def.name) && achievement_progress(i, meta).0 {
-                meta.ach.insert(def.name.to_string(), now_ts);
-                unlocked_names.push(def.name);
+        let ach_pack = crate::core::content::achievement_pack();
+        for def in &ach_pack.achievements {
+            let already =
+                meta.ach.contains_key(&def.id) || meta.ach.contains_key(&def.title);
+            if !already && eval_achievement_progress(&def.condition, meta) >= def.target {
+                meta.ach.insert(def.id.clone(), now_ts);
+                unlocked_names.push(def.title.clone());
             }
         }
         storage::save_meta(meta);
@@ -1437,6 +1474,10 @@ impl GameState {
     }
 
     pub fn request_hint(&mut self, _settings: &Settings, _audio: &mut AudioEngine, _meta: &mut MetaData) {
+        if self.active_campaign_def().map_or(false, |d| d.no_hint) {
+            self.show_toast("本关禁止提示", 1800);
+            return;
+        }
         if self.first_click {
             self.show_toast("先翻开一格再用提示", 1800);
             return;
