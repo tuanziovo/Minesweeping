@@ -102,7 +102,12 @@ pub fn draw_settings(
     let pressed_inside =
         body.rect_contains_pointer(content_rect) && ctx.input(|i| i.pointer.any_down());
     let max_scroll = (last_total - content_rect.height()).max(0.0);
-    inertial_scroll_step(ctx, &drag, wheel_dy, pressed_inside, &mut scroll, &mut vel, max_scroll);
+    let modal_blocking = is_number_keypad_open(ctx) || super::data::is_data_import_modal_open(ctx);
+    if !modal_blocking {
+        inertial_scroll_step(ctx, &drag, wheel_dy, pressed_inside, &mut scroll, &mut vel, max_scroll);
+    } else {
+        vel = 0.0;
+    }
     ctx.data_mut(|d| d.insert_temp(vel_id, vel));
     let base_y = content_top - scroll;
     let mut y = base_y;

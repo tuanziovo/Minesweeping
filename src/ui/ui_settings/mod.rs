@@ -132,13 +132,16 @@ pub(super) fn inertial_scroll_step(
 ) {
     const MAX_VEL: f32 = 6000.0;
     let dt = ctx.input(|i| i.stable_dt).clamp(1.0 / 240.0, 0.05);
-    if drag.dragged() {
+    // 忽略 drag_started 首帧及异常瞬移（例如弹窗关闭后下一次点击位置跳变），防止纯点击误触发滚动
+    if drag.dragged() && !drag.drag_started() {
         let dy = drag.drag_delta().y;
-        *scroll -= dy;
-        let inst = (-dy / dt).clamp(-MAX_VEL, MAX_VEL);
-        let ptr = ctx.input(|i| -i.pointer.velocity().y).clamp(-MAX_VEL, MAX_VEL);
-        let est = if ptr.abs() > 1.0 { ptr } else { inst };
-        *vel = *vel * 0.3 + est * 0.7;
+        if dy.abs() <= 120.0 {
+            *scroll -= dy;
+            let inst = (-dy / dt).clamp(-MAX_VEL, MAX_VEL);
+            let ptr = ctx.input(|i| -i.pointer.velocity().y).clamp(-MAX_VEL, MAX_VEL);
+            let est = if ptr.abs() > 1.0 { ptr } else { inst };
+            *vel = *vel * 0.3 + est * 0.7;
+        }
     } else if wheel_dy.abs() > 0.01 {
         *scroll -= wheel_dy;
         *vel = 0.0;
