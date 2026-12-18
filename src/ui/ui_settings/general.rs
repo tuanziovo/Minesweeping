@@ -93,7 +93,13 @@ pub fn draw_settings(
     let (mut scroll, last_total): (f32, f32) =
         ctx.data(|d| d.get_temp(scroll_id)).unwrap_or((0.0, 0.0));
     let mut vel: f32 = ctx.data(|d| d.get_temp(vel_id)).unwrap_or(0.0);
-    let drag = body.interact(content_rect, body.id().with("scroll_drag"), Sense::drag());
+    // click_and_drag：把"是否算拖动"交给 egui 的位移阈值判定，
+    // 普通点按不再把指针位移误计入滚动（回归：连续点按输入框命中漂移）。
+    let drag = body.interact(
+        content_rect,
+        body.id().with("scroll_drag"),
+        Sense::click_and_drag(),
+    );
     let wheel_dy = if body.rect_contains_pointer(content_rect) {
         ctx.input(|i| i.smooth_scroll_delta.y)
     } else {
@@ -1169,7 +1175,7 @@ fn draw_number_keypad_modal(
     };
     if max_scroll > 0.0 {
         let mut nk_vel: f32 = ctx.data(|d| d.get_temp(nk_vel_id)).unwrap_or(0.0);
-        let drag = ui.interact(clip_r, ui.id().with("nk_drag"), Sense::drag());
+        let drag = ui.interact(clip_r, ui.id().with("nk_drag"), Sense::click_and_drag());
         let wheel_dy = if ui.rect_contains_pointer(clip_r) {
             ctx.input(|i| i.smooth_scroll_delta.y)
         } else {
@@ -1303,4 +1309,3 @@ fn draw_number_keypad_modal(
     ctx.data_mut(|d| d.insert_temp(id, st));
     false
 }
-

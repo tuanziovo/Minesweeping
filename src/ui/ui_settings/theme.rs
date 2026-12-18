@@ -344,9 +344,6 @@ pub fn draw_theme(
 // 回放页（对应 `#sub.rp-mode .rp-panel`）
 // ============================================================================
 
-/// 回放页交互结果。
-#[derive(Default)]
-
 const COLOR_PICKER_KEY: &str = "theme_color_picker_state";
 
 #[derive(Clone, Copy, Debug)]

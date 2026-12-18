@@ -7,7 +7,7 @@ use crate::core::models::{
 use crate::core::replay::ReplayPlayer;
 use crate::ui::svg::{icons, stroke_icons};
 use crate::ui::md3::PainterW;
-use crate::ui::theme::{self, Palette};
+use crate::ui::theme::Palette;
 use crate::ui::ui_pages::{
     backdrop, draw_sheet, layer_ui, sheet_rect, wrapped_text, TOUCH_TARGET, SETTINGS_SPEC,
 };
@@ -90,9 +90,9 @@ pub(super) fn draw_md3_switch(
     if anim > 0.0 && anim < 1.0 {
         ui.ctx().request_repaint();
     }
-    let track_bg = theme::mix_opaque(pal.primary, pal.surface4, anim);
-    let border = theme::mix_opaque(pal.primary, pal.outline, anim);
-    let knob_col = theme::mix_opaque(pal.on_primary, pal.outline, anim);
+    let track_bg = crate::ui::theme::mix_opaque(pal.primary, pal.surface4, anim);
+    let border = crate::ui::theme::mix_opaque(pal.primary, pal.outline, anim);
+    let knob_col = crate::ui::theme::mix_opaque(pal.on_primary, pal.outline, anim);
     p.rect_filled(sw, Rounding::same(999.0), track_bg);
     p.rect_stroke(sw, Rounding::same(999.0), Stroke::new(2.0_f32, border));
     let knob_x = sw.left() + 16.0 + 20.0 * anim;
