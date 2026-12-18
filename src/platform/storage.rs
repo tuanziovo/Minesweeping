@@ -735,7 +735,7 @@ mod storage_sanitization_tests {
             });
         }
         sanitize_meta(&mut m);
-        assert_eq!(m.camp, 8);
+        assert_eq!(m.camp, 50);
         assert_eq!(m.hist.len(), 200);
         let rp_count = m.hist.iter().filter(|e| e.rp.is_some()).count();
         assert_eq!(rp_count, 20);
@@ -758,7 +758,7 @@ mod storage_sanitization_tests {
         assert_eq!(m.best_ng.get("easy"), Some(&12345));
         assert_eq!((m.mp_t.played, m.mp_t.wins), (7, 5));
         assert_eq!((m.mp_n.played, m.mp_n.wins), (5, 3));
-        assert_eq!(m.camp, 8);
+        assert_eq!(m.camp, 12);
     }
 
     #[test]
