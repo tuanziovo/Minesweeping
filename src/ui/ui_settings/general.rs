@@ -367,7 +367,7 @@ pub fn draw_settings(
             ))
         } else if cells <= 30 && settings.custom_mines as f32 > 0.3 * cells as f32 {
             Some((
-                format!("棋盘较小（{} 格），雷数偏多", cells),
+                format!("格子较少（{}格），建议降低雷数", cells),
                 pal.warn_soft,
                 theme::mix_opaque(pal.warn, pal.on_bg, 0.5),
             ))
