@@ -78,6 +78,26 @@ def main() -> int:
     else:
         errors.append("Missing endgames_1000.json")
 
+
+    # 6. Verify no unchecked CAMPAIGN_LEVELS[...] indexing in game.rs
+    game_src = (ROOT / "src/core/game.rs").read_text(encoding="utf-8")
+    if "CAMPAIGN_LEVELS[" in game_src:
+        errors.append("game.rs still contains unchecked CAMPAIGN_LEVELS[...] indexing")
+
+    # 7. Verify campaign.json timed levels satisfy par_ms <= time_limit_sec * 1000
+    camp_path = ROOT / "android/app/src/main/assets/puzzles/campaign.json"
+    if camp_path.exists():
+        camp = json.loads(camp_path.read_text(encoding="utf-8"))
+        for lv in camp.get("levels", []):
+            tl = lv.get("time_limit_sec")
+            if tl is not None and lv.get("par_ms", 0) > tl * 1000:
+                errors.append(f"campaign.json level {lv['id']}: par_ms ({lv['par_ms']}) > time_limit_sec*1000 ({tl*1000})")
+
+    # 8. Verify achievements.rs uses max_daily_streak for streak achievements
+    ach_src = (ROOT / "src/ui/ui_settings/achievements.rs").read_text(encoding="utf-8")
+    if "max_daily_streak(&meta.daily)" not in ach_src:
+        errors.append("achievements.rs must use max_daily_streak(&meta.daily) for daily_streak_7/30")
+
     if errors:
         for e in errors:
             print(f"[ERROR] {e}")

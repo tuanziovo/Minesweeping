@@ -40,6 +40,7 @@ pub struct SettlementInfo {
 pub struct ActiveRun {
     pub is_daily: bool,
     pub is_campaign: bool,
+    pub is_endgame: bool,
     pub daily_date: String,
     pub campaign_level: usize,
     pub seed: Option<u32>,
@@ -50,6 +51,8 @@ pub struct ActiveRun {
 pub struct SavedActiveRun {
     pub is_daily: bool,
     pub is_campaign: bool,
+    #[serde(default)]
+    pub is_endgame: bool,
     pub daily_date: String,
     pub campaign_level: usize,
     pub seed: Option<u32>,
@@ -359,6 +362,7 @@ impl GameState {
         let run = ActiveRun {
             is_daily: true,
             is_campaign: false,
+            is_endgame: false,
             daily_date: today,
             campaign_level: 0,
             seed: Some(seed),
@@ -378,8 +382,27 @@ impl GameState {
         }
     }
 
+    fn campaign_level_spec(lv: usize) -> Option<(usize, usize, usize, bool, u64)> {
+        if let Some(def) = crate::core::content::campaign_pack().levels.get(lv) {
+            return Some((def.rows, def.cols, def.mines, def.no_guess, def.par_ms));
+        }
+        CAMPAIGN_LEVELS
+            .get(lv)
+            .map(|&(r, c, m, ng)| (r, c, m, ng, (r * c * 450 + m * 1200) as u64))
+    }
+
+    fn campaign_total_levels() -> usize {
+        crate::core::content::campaign_pack()
+            .levels
+            .len()
+            .max(CAMPAIGN_LEVELS.len())
+    }
+
     pub fn start_campaign_level(&mut self, lv: usize, settings: &Settings, audio: &mut AudioEngine) {
-        let (r, c, m, ng) = CAMPAIGN_LEVELS[lv];
+        let Some((r, c, m, ng, _par_ms)) = Self::campaign_level_spec(lv) else {
+            self.show_toast("关卡不存在", 1500);
+            return;
+        };
         if self.difficulty != Difficulty::Camp && self.difficulty != Difficulty::Daily {
             self.base_difficulty = self.difficulty;
             self.base_mode = self.mode;
@@ -387,6 +410,7 @@ impl GameState {
         let run = ActiveRun {
             is_daily: false,
             is_campaign: true,
+            is_endgame: false,
             daily_date: String::new(),
             campaign_level: lv,
             seed: None,
@@ -400,6 +424,71 @@ impl GameState {
             settings.sound_enabled,
         );
         self.show_toast(format!("第 {} 关", lv + 1), 1500);
+    }
+
+    /// 直接载入 `endgames_1000.json` 中的无猜残局（使用 `content::unpack_mines` 位解压并立即翻开安全开局）。
+    pub fn start_endgame(
+        &mut self,
+        entry: &crate::core::content::EndgameEntryDef,
+        settings: &Settings,
+        audio: &mut AudioEngine,
+        meta: &mut MetaData,
+    ) {
+        let Some(mine_bits) = crate::core::content::unpack_mines(entry) else {
+            self.show_toast("残局数据异常", 1500);
+            return;
+        };
+        let total = entry.rows * entry.cols;
+        let mut board = vec![0i8; total];
+        for i in 0..total {
+            if mine_bits[i] {
+                board[i] = -1;
+            }
+        }
+        for r in 0..entry.rows {
+            for c in 0..entry.cols {
+                let idx = r * entry.cols + c;
+                if board[idx] == -1 {
+                    continue;
+                }
+                let mut cnt = 0i8;
+                neighbors(r, c, entry.rows, entry.cols, |nr, nc| {
+                    if board[nr * entry.cols + nc] == -1 {
+                        cnt += 1;
+                    }
+                });
+                board[idx] = cnt;
+            }
+        }
+        let run = ActiveRun {
+            is_daily: false,
+            is_campaign: false,
+            is_endgame: true,
+            daily_date: String::new(),
+            campaign_level: 0,
+            seed: None,
+        };
+        self.new_game(
+            BoardConfig { rows: entry.rows, cols: entry.cols, mines: entry.mines },
+            Difficulty::Custom,
+            GameMode::NoGuess,
+            Some(run),
+            audio,
+            settings.sound_enabled,
+        );
+        self.first_click = false;
+        self.placing = false;
+        self.board = board;
+        self.mines = entry.mines;
+        self.non_mine_count = total.saturating_sub(entry.mines);
+        self.bv3 = entry.bv3;
+        self.start_replay();
+        self.start_timer();
+        self.useful_clicks += 1;
+        let sr = entry.sr.min(entry.rows.saturating_sub(1));
+        let sc = entry.sc.min(entry.cols.saturating_sub(1));
+        self.open_cells(&[(sr, sc)], sr, sc, settings, audio, meta);
+        self.show_toast(format!("残局 #{} · {} 星", entry.id, entry.stars), 1800);
     }
 
     pub fn can_continue(&self) -> bool {
@@ -468,6 +557,7 @@ impl GameState {
             active_run: self.active_run.as_ref().map(|r| SavedActiveRun {
                 is_daily: r.is_daily,
                 is_campaign: r.is_campaign,
+                is_endgame: r.is_endgame,
                 daily_date: r.daily_date.clone(),
                 campaign_level: r.campaign_level,
                 seed: r.seed,
@@ -509,7 +599,7 @@ impl GameState {
             }
         }
         if let Some(ref r) = saved.active_run {
-            if r.is_campaign && r.campaign_level >= CAMPAIGN_LEVELS.len() {
+            if r.is_campaign && r.campaign_level >= Self::campaign_total_levels() {
                 return None;
             }
         }
@@ -567,6 +657,7 @@ impl GameState {
             active_run: saved.active_run.map(|r| ActiveRun {
                 is_daily: r.is_daily,
                 is_campaign: r.is_campaign,
+                is_endgame: r.is_endgame,
                 daily_date: r.daily_date,
                 campaign_level: r.campaign_level,
                 seed: r.seed,
@@ -584,6 +675,7 @@ impl GameState {
     }
 
     /// 测试专用：暴露撤销快照入栈，用于验证 50 步上限等不变量。
+    #[cfg(test)]
     #[cfg(test)]
     pub fn push_undo_for_test(&mut self) {
         self.push_undo();
@@ -1265,25 +1357,58 @@ impl GameState {
             if self.difficulty == Difficulty::Medium && !self.undo_used && self.hints_used == 0 {
                 meta.clean += 1;
             }
+            if ms > 0 && self.bv3 > 0 {
+                let bvs = self.bv3 as f64 / (ms as f64 / 1000.0);
+                if bvs > meta.best_3bvs {
+                    meta.best_3bvs = bvs;
+                }
+                if self.useful_clicks > 0 {
+                    let ioe = (self.bv3 as f64 / self.useful_clicks as f64).min(1.0);
+                    if ioe > meta.best_ioe {
+                        meta.best_ioe = ioe;
+                    }
+                }
+            }
+            if let Some(ref run) = self.active_run {
+                if run.is_endgame {
+                    meta.endgames_done = meta.endgames_done.saturating_add(1);
+                }
+            }
             if let Some(ref run) = self.active_run {
                 if run.is_daily && !self.noguess_fallback {
                     let prev = meta.daily.get(&run.daily_date).copied().unwrap_or(u64::MAX);
                     meta.daily.insert(run.daily_date.clone(), prev.min(ms));
-                } else if run.is_campaign && run.campaign_level == meta.camp {
-                    let need_ng = CAMPAIGN_LEVELS[run.campaign_level].3;
-                    let ok = if need_ng {
-                        self.mode == GameMode::NoGuess && !self.noguess_fallback
-                    } else {
-                        self.mode == GameMode::Traditional
-                    };
-                    if ok {
-                        meta.camp += 1;
-                        let msg = if run.campaign_level < CAMPAIGN_LEVELS.len() - 1 {
-                            format!("第 {} 关通过", run.campaign_level + 1)
+                } else if run.is_campaign {
+                    if let Some((_r, _c, _m, need_ng, par_ms)) = Self::campaign_level_spec(run.campaign_level) {
+                        let ok = if need_ng {
+                            self.mode == GameMode::NoGuess && !self.noguess_fallback
                         } else {
-                            "战役已全部通过".to_string()
+                            true
                         };
-                        self.show_toast(msg, 2200);
+                        if ok {
+                            let mut earned_stars: u8 = 1;
+                            if self.hints_used == 0 || ms <= par_ms {
+                                earned_stars = 2;
+                            }
+                            if !self.undo_used && self.hints_used == 0 && ms <= par_ms {
+                                earned_stars = 3;
+                            }
+                            let key = (run.campaign_level + 1).to_string();
+                            let prev_stars = meta.camp_stars.get(&key).copied().unwrap_or(0);
+                            if earned_stars > prev_stars {
+                                meta.camp_stars.insert(key, earned_stars);
+                            }
+                            let total_lvs = Self::campaign_total_levels();
+                            if run.campaign_level == meta.camp && meta.camp < total_lvs {
+                                meta.camp += 1;
+                            }
+                            let msg = if run.campaign_level + 1 < total_lvs {
+                                format!("第 {} 关通过 · {} 星", run.campaign_level + 1, earned_stars)
+                            } else {
+                                "战役已全部通过".to_string()
+                            };
+                            self.show_toast(msg, 2200);
+                        }
                     }
                 }
             }

@@ -293,6 +293,7 @@ pub struct AudioEngine {
     voices_cv: Arc<Condvar>,
     started: bool,
     haptics_enabled: bool,
+    sfx_pack: String,
     stop_flag: Arc<AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
@@ -304,6 +305,7 @@ impl AudioEngine {
             voices_cv: Arc::new(Condvar::new()),
             started: false,
             haptics_enabled: true,
+            sfx_pack: "mechanical".to_string(),
             stop_flag: Arc::new(AtomicBool::new(false)),
             worker: None,
         }
@@ -336,6 +338,16 @@ impl AudioEngine {
         self.haptics_enabled = enabled;
     }
 
+    pub fn set_sfx_pack(&mut self, pack_id: &str) {
+        if !pack_id.is_empty() {
+            self.sfx_pack = pack_id.to_string();
+        }
+    }
+
+    pub fn set_bgm(&mut self, track: &str, volume: f32, enabled: bool) {
+        super::jni_bridge::set_ambient_bgm(track, volume, enabled);
+    }
+
     pub fn play(&mut self, event: SoundEvent, enabled: bool) {
         if !super::android_input::is_active() {
             return;
@@ -344,6 +356,10 @@ impl AudioEngine {
             trigger_haptic(event);
         }
         if !enabled {
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if try_play_sfx_asset(&self.sfx_pack, event, 0.85) {
             return;
         }
         self.ensure_started();

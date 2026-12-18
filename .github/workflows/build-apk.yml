@@ -195,18 +195,35 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Rust 工具链：$RUST_V" >> $GITHUB_STEP_SUMMARY
 
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: minesweeper-rust-android
-          path: dist/MinesweeperRust-v*.*
-          retention-days: 30
-          if-no-files-found: error
-
-      - name: Create Release
+      - name: Publish Direct APK/AAB Release (tag)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: dist/MinesweeperRust-v*.*
           generate_release_notes: true
           fail_on_unmatched_files: true
+
+      # GitHub Actions Artifacts 强制把产物打包成 .zip；改为发布到滚动 pre-release，
+      # 这样每次构建都能直接下载裸 .apk（以及签名 .aab），无需二次解压。
+      - name: Publish Direct APK/AAB Pre-Release (latest)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest Build (${{ github.sha }})
+          prerelease: true
+          make_latest: "false"
+          files: dist/MinesweeperRust-v*.*
+          fail_on_unmatched_files: true
+
+      - name: Add direct download links to summary
+        if: success()
+        run: |
+          TAG="${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'latest' }}"
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Direct APK/AAB Downloads (no .zip)" >> $GITHUB_STEP_SUMMARY
+          for f in dist/MinesweeperRust-v*.*; do
+            [ -f "$f" ] || continue
+            NAME=$(basename "$f")
+            echo "- [${NAME}](https://github.com/${{ github.repository }}/releases/download/${TAG}/${NAME})" >> $GITHUB_STEP_SUMMARY
+          done

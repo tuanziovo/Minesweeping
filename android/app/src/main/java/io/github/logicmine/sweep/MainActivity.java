@@ -33,7 +33,10 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -64,7 +67,10 @@ public class MainActivity extends NativeActivity {
     private boolean resumed;
     private boolean bridgeReady;
     private boolean reduceMotion;
-    private static final String PENDING_EXPORT = "pending-export.json";
+    private boolean hasPublishedState;
+    private boolean lastActive, lastVisible, lastReduceMotion;
+    private int lastLeft, lastTop, lastRight, lastBottom;
+    private final AtomicReference<File> activeExportFile = new AtomicReference<>();
     private static final int MAX_JSON_BYTES = 16 * 1024 * 1024;
     private static final int MAX_ASSET_BYTES = 16 * 1024 * 1024;
     // 进程级单线程：文件读写不占 UI 线程，Activity 重建也不会中断。
@@ -74,6 +80,7 @@ public class MainActivity extends NativeActivity {
     // 音频：SoundPool（短音效包） + MediaPlayer（无缝环境音流）
     private SoundPool soundPool;
     private final Map<String, Integer> sfxMap = new HashMap<>();
+    private final Set<Integer> loadedSfxIds = new HashSet<>();
     private String loadedSfxPack = "";
     private MediaPlayer bgmPlayer;
     private String loadedBgmTrack = "";
@@ -129,6 +136,16 @@ public class MainActivity extends NativeActivity {
                 .setMaxStreams(8)
                 .setAudioAttributes(attrs)
                 .build();
+        soundPool.setOnLoadCompleteListener(new SoundPool.OnLoadCompleteListener() {
+            @Override
+            public void onLoadComplete(SoundPool sp, int sampleId, int status) {
+                synchronized (MainActivity.this) {
+                    if (status == 0) {
+                        loadedSfxIds.add(sampleId);
+                    }
+                }
+            }
+        });
     }
 
     private void readAnimationPreference() {
@@ -207,6 +224,8 @@ public class MainActivity extends NativeActivity {
             } catch (Throwable ignored) {}
             soundPool = null;
             sfxMap.clear();
+        loadedSfxIds.clear();
+            loadedSfxIds.clear();
             loadedSfxPack = "";
         }
     }
@@ -272,7 +291,7 @@ public class MainActivity extends NativeActivity {
             loadSfxPack(packId);
         }
         Integer sid = sfxMap.get(sfxName);
-        if (sid == null) {
+        if (sid == null || !loadedSfxIds.contains(sid)) {
             return false;
         }
         float v = Math.max(0f, Math.min(1f, volume));
@@ -400,7 +419,21 @@ public class MainActivity extends NativeActivity {
             right = Math.max(0, right - (decor.getWidth() - x - content.getWidth()));
             bottom = Math.max(0, bottom - (decor.getHeight() - y - content.getHeight()));
         }
-        onPlatformStateChanged(resumed && hasWindowFocus(), resumed, reduceMotion, left, top, right, bottom);
+        boolean activeNow = resumed && hasWindowFocus();
+        if (hasPublishedState && activeNow == lastActive && resumed == lastVisible
+                && reduceMotion == lastReduceMotion && left == lastLeft
+                && top == lastTop && right == lastRight && bottom == lastBottom) {
+            return;
+        }
+        hasPublishedState = true;
+        lastActive = activeNow;
+        lastVisible = resumed;
+        lastReduceMotion = reduceMotion;
+        lastLeft = left;
+        lastTop = top;
+        lastRight = right;
+        lastBottom = bottom;
+        onPlatformStateChanged(activeNow, resumed, reduceMotion, left, top, right, bottom);
     }
 
     public void copyToClipboard(final String text) {
@@ -456,7 +489,15 @@ public class MainActivity extends NativeActivity {
         IO.execute(new Runnable() {
             @Override
             public void run() {
-                try (OutputStream os = new FileOutputStream(pendingExportFile())) {
+                File tmp;
+                try {
+                    tmp = File.createTempFile("export-", ".json", getCacheDir());
+                    activeExportFile.set(tmp);
+                } catch (Throwable e) {
+                    showToast("导出失败：无法创建临时文件");
+                    return;
+                }
+                try (OutputStream os = new FileOutputStream(tmp)) {
                     os.write(jsonContent.getBytes(StandardCharsets.UTF_8));
                 } catch (Throwable e) {
                     showToast("导出失败：无法写入缓存");
@@ -473,7 +514,7 @@ public class MainActivity extends NativeActivity {
                                     suggestedName != null ? suggestedName : "minesweeper-backup.json");
                             startActivityForResult(intent, REQ_EXPORT_JSON);
                         } catch (Throwable e) {
-                            pendingExportFile().delete();
+                            File f = activeExportFile.getAndSet(null); if (f != null) { f.delete(); }
                             showToast("无法打开文件选择器");
                         }
                     }
@@ -520,12 +561,11 @@ public class MainActivity extends NativeActivity {
         });
     }
 
-    private File pendingExportFile() {
-        return new File(getCacheDir(), PENDING_EXPORT);
-    }
-
     private void writeExport(Uri uri) {
-        File source = pendingExportFile();
+        File source = activeExportFile.getAndSet(null);
+        if (source == null || !source.exists()) {
+            return;
+        }
         try {
             if (uri == null) {
                 return;

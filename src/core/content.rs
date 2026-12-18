@@ -181,7 +181,15 @@ pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = Vec::with_capacity(clean.len() / 4 * 3);
-    for chunk in clean.chunks(4) {
+    let last_idx = clean.len().saturating_sub(4);
+    for (offset, chunk) in clean.chunks(4).enumerate() {
+        let is_last = offset * 4 == last_idx;
+        if !is_last && chunk.contains(&b'=') {
+            return None;
+        }
+        if chunk[2] == b'=' && chunk[3] != b'=' {
+            return None;
+        }
         let a = val(chunk[0])?;
         let b = val(chunk[1])?;
         let c = if chunk[2] == b'=' { 0 } else { val(chunk[2])? };
@@ -201,7 +209,7 @@ pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
 /// 解包残局位压缩雷盘（返回 `rows * cols` 布尔数组，`true` = 地雷）。
 pub fn unpack_mines(entry: &EndgameEntryDef) -> Option<Vec<bool>> {
     let bytes = decode_base64(&entry.mines_b64)?;
-    let total = entry.rows * entry.cols;
+    let total = entry.rows.checked_mul(entry.cols)?;
     if bytes.len() * 8 < total {
         return None;
     }

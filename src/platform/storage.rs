@@ -136,7 +136,11 @@ pub fn save_theme(t: &ThemeState) -> bool {
 }
 
 pub fn sanitize_meta(m: &mut MetaData) {
-    m.camp = m.camp.min(8);
+    let max_camp = crate::core::content::campaign_pack()
+        .levels
+        .len()
+        .max(crate::core::models::CAMPAIGN_LEVELS.len());
+    m.camp = m.camp.min(max_camp);
     m.migrate_legacy_campaign();
     m.best.retain(|k, _| !k.is_empty());
     m.best_ng.retain(|k, _| !k.is_empty());

@@ -15,8 +15,9 @@ fn eval_achievement_progress(condition: &str, meta: &MetaData) -> u32 {
         "ioe_0_75" | "ioe_0_90" | "ioe_0_98" => (meta.best_ioe * 100.0).round() as u32,
         "ng_1" | "ng_10" | "ng_50" => meta.ng,
         "clean_1" | "clean_20" | "clean_100" => meta.clean,
-        "daily_1" | "daily_7" | "daily_30" | "daily_streak_7" | "daily_streak_30" | "daily_100" => {
-            meta.daily.len() as u32
+        "daily_1" | "daily_7" | "daily_30" | "daily_100" => meta.daily.len() as u32,
+        "daily_streak_7" | "daily_streak_30" => {
+            crate::core::models::max_daily_streak(&meta.daily)
         }
         "camp_10" | "camp_25" | "camp_50" => {
             meta.camp_stars.values().filter(|&&s| s > 0).count().max(meta.camp) as u32

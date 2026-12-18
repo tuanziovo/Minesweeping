@@ -1006,7 +1006,13 @@ impl MinesweeperApp {
             }
             ActiveOverlay::Puzzles => {
                 let mut back = false;
+                let mut launch_idx: Option<usize> = None;
                 let pack = crate::core::content::endgame_pack();
+                let star_id = egui::Id::new("puzzles_star_filter");
+                let mut selected_star: u8 = ctx
+                    .data(|d| d.get_temp::<u8>(star_id))
+                    .unwrap_or(1)
+                    .clamp(1, 5);
                 egui::CentralPanel::default()
                     .frame(egui::Frame::none().fill(pal.bg))
                     .show(ctx, |ui| {
@@ -1018,33 +1024,56 @@ impl MinesweeperApp {
                             }
                             ui.heading(crate::core::i18n::t("mode.puzzles.title"));
                         });
-                        ui.add_space(10.0);
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            ui.vertical(|ui| {
-                                ui.add_space(4.0);
-                                ui.label(format!(
-                                    "{} · {} / 1000",
-                                    crate::core::i18n::t("mode.puzzles.sub"),
-                                    self.meta.endgames_done
-                                ));
-                                ui.add_space(8.0);
-                                if pack.puzzles.is_empty() {
-                                    ui.label("题库尚未生成，请运行：cargo run --release --example gen_puzzles");
-                                } else {
-                                    for star in 1u8..=5u8 {
-                                        let count = pack.puzzles.iter().filter(|p| p.stars == star).count();
-                                        ui.label(format!("{} 星残局：{} 道", star, count));
-                                    }
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(16.0);
+                            ui.label(format!("{} · {} / 1000", crate::core::i18n::t("puzzles.star_filter"), self.meta.endgames_done));
+                            for st in 1u8..=5u8 {
+                                if ui.selectable_label(selected_star == st, format!("{}★", st)).clicked() {
+                                    selected_star = st;
                                 }
-                            });
+                            }
+                        });
+                        ctx.data_mut(|d| d.insert_temp(star_id, selected_star));
+                        ui.add_space(8.0);
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            for (idx, entry) in pack.puzzles.iter().enumerate() {
+                                if entry.stars != selected_star {
+                                    continue;
+                                }
+                                egui::Frame::none()
+                                    .fill(pal.surface3)
+                                    .rounding(egui::Rounding::same(12.0))
+                                    .inner_margin(egui::Margin::same(10.0))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(format!(
+                                                "#{}  {}×{} · {}雷 · 3BV {}",
+                                                entry.id, entry.rows, entry.cols, entry.mines, entry.bv3
+                                            ));
+                                            if ui.button("挑战").clicked() {
+                                                launch_idx = Some(idx);
+                                            }
+                                        });
+                                    });
+                                ui.add_space(6.0);
+                            }
                         });
                     });
-                if back {
+                if let Some(idx) = launch_idx {
+                    if let Some(entry) = pack.puzzles.get(idx) {
+                        self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
+                        self.overlay = ActiveOverlay::None;
+                        self.game.start_endgame(entry, &self.settings, &mut self.audio, &mut self.meta);
+                        self.view.reset_view();
+                    }
+                } else if back {
                     self.overlay = ActiveOverlay::Home;
                 }
             }
             ActiveOverlay::Tutorial => {
                 let mut back = false;
+                let mut mark_done = false;
                 let pack = crate::core::content::tutorial_pack();
                 egui::CentralPanel::default()
                     .frame(egui::Frame::none().fill(pal.bg))
@@ -1074,18 +1103,51 @@ impl MinesweeperApp {
                                     .show(ui, |ui| {
                                         ui.label(format!("{}. {}", lesson.id, lesson.title));
                                         ui.label(&lesson.tip);
-                                        if !lesson.highlight_links.is_empty() {
-                                            ui.small(format!(
-                                                "{}: {}",
-                                                crate::core::i18n::t("tutorial.highlight_links"),
-                                                lesson.highlight_links.len()
-                                            ));
+                                        // 矢量示意网格（高亮 highlight_links 关联数字格）
+                                        let cell = 24.0;
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            egui::vec2(cell * 6.0, cell * 3.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        let p = ui.painter();
+                                        for r in 0..3usize {
+                                            for c in 0..6usize {
+                                                let cr = egui::Rect::from_min_size(
+                                                    rect.min + egui::vec2(c as f32 * cell, r as f32 * cell),
+                                                    egui::vec2(cell - 2.0, cell - 2.0),
+                                                );
+                                                let is_hi = lesson.highlight_links.iter().any(|lk| lk[0] == r && lk[1] == c);
+                                                p.rect_filled(
+                                                    cr,
+                                                    egui::Rounding::same(4.0),
+                                                    if is_hi { pal.primary } else { pal.surface4 },
+                                                );
+                                                if is_hi {
+                                                    p.text(
+                                                        cr.center(),
+                                                        egui::Align2::CENTER_CENTER,
+                                                        (((r + c) % 3) + 1).to_string(),
+                                                        egui::FontId::proportional(13.0),
+                                                        pal.on_primary,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        if ui.button(crate::core::i18n::t("tutorial.completed")).clicked() {
+                                            mark_done = true;
                                         }
                                     });
                                 ui.add_space(6.0);
                             }
                         });
                     });
+                if mark_done {
+                    let cap = pack.lessons.len() as u32;
+                    if self.meta.tutorials_done < cap {
+                        self.meta.tutorials_done += 1;
+                        storage::save_meta(&self.meta);
+                    }
+                }
                 if back {
                     self.overlay = ActiveOverlay::Home;
                 }
@@ -1113,6 +1175,20 @@ impl MinesweeperApp {
                                     "https://logicmine-sweep.github.io/privacy.html",
                                 );
                             }
+                            ui.add_space(12.0);
+                            ui.horizontal(|ui| {
+                                for (lang, label) in [
+                                    (crate::core::i18n::Lang::ZhCN, "简体中文"),
+                                    (crate::core::i18n::Lang::ZhTW, "繁體中文"),
+                                    (crate::core::i18n::Lang::En, "English"),
+                                    (crate::core::i18n::Lang::Ja, "日本語"),
+                                ] {
+                                    let active = crate::core::i18n::current_lang() == lang;
+                                    if ui.selectable_label(active, label).clicked() {
+                                        crate::core::i18n::set_lang(lang);
+                                    }
+                                }
+                            });
                             ui.add_space(8.0);
                             ui.label(crate::core::i18n::t("about.third_party"));
                             ui.small("Noto Sans CJK SC (SIL OFL 1.1) · JetBrains Mono (SIL OFL 1.1)");
