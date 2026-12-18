@@ -12,10 +12,10 @@ import androidx.compose.ui.platform.LocalContext
 /**
  * 直接用 Android 原生 BitmapFactory 解码 assets/ 下的 .webp 资源，
  * 无需在 Cargo.toml 中引入额外 Rust 图片解码依赖即可盘活：
- * - art/badges/*.webp (36 枚成就徽章)
- * - docs/patterns/*.webp (15 张定式图解)
- * - art/textures/*.webp (6 张棋盘底纹)
- * - art/skins/*/*.webp (12 张棋盘皮肤)
+ * - art/badges/ (36 webp) (36 枚成就徽章)
+ * - docs/patterns/ (15 webp) (15 张定式图解)
+ * - art/textures/ (6 webp) (6 张棋盘底纹)
+ * - art/skins/ (12 webp) (12 张棋盘皮肤)
  */
 @Composable
 fun AssetWebpImage(

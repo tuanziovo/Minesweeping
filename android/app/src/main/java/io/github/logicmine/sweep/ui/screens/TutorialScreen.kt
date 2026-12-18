@@ -23,7 +23,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateSetOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -59,8 +61,8 @@ fun TutorialScreen(onBack: () -> Unit) {
             }
         }.getOrDefault(emptyList())
     }
-    val completed = remember {
-        val set = mutableStateSetOf<Int>()
+    var completed by remember {
+        val set = mutableSetOf<Int>()
         runCatching {
             val meta = JSONObject(NativeBridge.getMetaJson())
             val arr = meta.optJSONArray("tutorials_cleared")
@@ -70,7 +72,7 @@ fun TutorialScreen(onBack: () -> Unit) {
                 }
             }
         }
-        set
+        mutableStateOf(set.toSet())
     }
 
     Scaffold(
@@ -127,7 +129,7 @@ fun TutorialScreen(onBack: () -> Unit) {
                             FilledTonalButton(
                                 onClick = {
                                     if (NativeBridge.markTutorialDone(lesson.id)) {
-                                        completed.add(lesson.id)
+                                        completed = completed + lesson.id
                                     }
                                 },
                                 enabled = !done,
