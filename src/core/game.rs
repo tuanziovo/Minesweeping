@@ -1331,7 +1331,7 @@ impl GameState {
             if self.flagged[i] && self.board[i] != -1 {
                 self.cheated = true;
                 self.hints_used += 1;
-                self.show_toast("有错旗，提示已计入", 2400);
+                self.show_toast("有旗子插错了，提示不可靠，已计为使用提示", 2400);
                 return;
             }
         }
