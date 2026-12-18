@@ -1400,10 +1400,11 @@ impl GameState {
                     let prev = meta.daily.get(&run.daily_date).copied().unwrap_or(u64::MAX);
                     meta.daily.insert(run.daily_date.clone(), prev.min(ms));
                 } else if run.is_campaign {
-                    if let Some((_r, _c, _m, need_ng, par_ms)) = Self::campaign_level_spec(run.campaign_level) {
+                    let campaign_level = run.campaign_level;
+                    if let Some((_r, _c, _m, need_ng, par_ms)) = Self::campaign_level_spec(campaign_level) {
                         let cdef = crate::core::content::campaign_pack()
                             .levels
-                            .get(run.campaign_level);
+                            .get(campaign_level);
                         let over_time = cdef
                             .and_then(|d| d.time_limit_sec)
                             .map_or(false, |tl| ms > tl.saturating_mul(1000));
@@ -1427,17 +1428,17 @@ impl GameState {
                             if !self.undo_used && self.hints_used == 0 && ms <= par_ms {
                                 earned_stars = 3;
                             }
-                            let key = (run.campaign_level + 1).to_string();
+                            let key = (campaign_level + 1).to_string();
                             let prev_stars = meta.camp_stars.get(&key).copied().unwrap_or(0);
                             if earned_stars > prev_stars {
                                 meta.camp_stars.insert(key, earned_stars);
                             }
                             let total_lvs = Self::campaign_total_levels();
-                            if run.campaign_level == meta.camp && meta.camp < total_lvs {
+                            if campaign_level == meta.camp && meta.camp < total_lvs {
                                 meta.camp += 1;
                             }
-                            let msg = if run.campaign_level + 1 < total_lvs {
-                                format!("第 {} 关通过 · {} 星", run.campaign_level + 1, earned_stars)
+                            let msg = if campaign_level + 1 < total_lvs {
+                                format!("第 {} 关通过 · {} 星", campaign_level + 1, earned_stars)
                             } else {
                                 "战役已全部通过".to_string()
                             };
