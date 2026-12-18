@@ -7,7 +7,7 @@ use crate::core::models::{
 use crate::core::replay::ReplayPlayer;
 use crate::ui::svg::{icons, stroke_icons};
 use crate::ui::md3::PainterW;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{self as ui_theme, Palette};
 use crate::ui::ui_pages::{
     backdrop, draw_sheet, layer_ui, sheet_rect, wrapped_text, TOUCH_TARGET, SETTINGS_SPEC,
 };
@@ -90,9 +90,9 @@ pub(super) fn draw_md3_switch(
     if anim > 0.0 && anim < 1.0 {
         ui.ctx().request_repaint();
     }
-    let track_bg = crate::ui::theme::mix_opaque(pal.primary, pal.surface4, anim);
-    let border = crate::ui::theme::mix_opaque(pal.primary, pal.outline, anim);
-    let knob_col = crate::ui::theme::mix_opaque(pal.on_primary, pal.outline, anim);
+    let track_bg = ui_theme::mix_opaque(pal.primary, pal.surface4, anim);
+    let border = ui_theme::mix_opaque(pal.primary, pal.outline, anim);
+    let knob_col = ui_theme::mix_opaque(pal.on_primary, pal.outline, anim);
     p.rect_filled(sw, Rounding::same(999.0), track_bg);
     p.rect_stroke(sw, Rounding::same(999.0), Stroke::new(2.0_f32, border));
     let knob_x = sw.left() + 16.0 + 20.0 * anim;
@@ -165,6 +165,34 @@ pub(super) fn inertial_scroll_step(
             *vel = 0.0;
         }
     }
+}
+
+#[cfg(test)]
+mod keypad_tests {
+    use super::*;
+    use crate::platform::android_input::NumberField;
+
+    #[test]
+    fn apply_number_field_reclamps_mines_and_rounds_noguess_time() {
+        let mut s = Settings::default();
+        s.custom_rows = 20;
+        s.custom_cols = 20;
+        s.custom_mines = 300;
+        assert!(apply_number_field_str(&mut s, NumberField::CustomRows, "5"));
+        assert_eq!(s.custom_rows, 5);
+        // 5 * 20 - 9 = 91
+        assert_eq!(s.custom_mines, 91);
+
+        assert!(apply_number_field_str(&mut s, NumberField::CustomCols, "3"));
+        assert_eq!(s.custom_cols, 5);
+        assert_eq!(s.custom_mines, 5 * 5 - 9);
+
+        assert!(apply_number_field_str(&mut s, NumberField::NoGuessTime, "12.34"));
+        assert!((s.noguess_time_seconds - 12.3).abs() < 1e-4);
+        assert!(apply_number_field_str(&mut s, NumberField::NoGuessTime, "99"));
+        assert!((s.noguess_time_seconds - 30.0).abs() < 1e-4);
+    }
+
 }
 
 pub mod achievements;

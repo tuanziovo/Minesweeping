@@ -93,13 +93,7 @@ pub fn draw_settings(
     let (mut scroll, last_total): (f32, f32) =
         ctx.data(|d| d.get_temp(scroll_id)).unwrap_or((0.0, 0.0));
     let mut vel: f32 = ctx.data(|d| d.get_temp(vel_id)).unwrap_or(0.0);
-    // click_and_drag：把"是否算拖动"交给 egui 的位移阈值判定，
-    // 普通点按不再把指针位移误计入滚动（回归：连续点按输入框命中漂移）。
-    let drag = body.interact(
-        content_rect,
-        body.id().with("scroll_drag"),
-        Sense::click_and_drag(),
-    );
+    let drag = body.interact(content_rect, body.id().with("scroll_drag"), Sense::drag());
     let wheel_dy = if body.rect_contains_pointer(content_rect) {
         ctx.input(|i| i.smooth_scroll_delta.y)
     } else {
@@ -108,13 +102,7 @@ pub fn draw_settings(
     let pressed_inside =
         body.rect_contains_pointer(content_rect) && ctx.input(|i| i.pointer.any_down());
     let max_scroll = (last_total - content_rect.height()).max(0.0);
-    if is_number_keypad_open(ctx) {
-        // 键盘弹窗盖在设置页上：保持底层控件静止，避免下一次点按命中漂移。
-        vel = 0.0;
-        scroll = scroll.clamp(0.0, max_scroll);
-    } else {
-        inertial_scroll_step(ctx, &drag, wheel_dy, pressed_inside, &mut scroll, &mut vel, max_scroll);
-    }
+    inertial_scroll_step(ctx, &drag, wheel_dy, pressed_inside, &mut scroll, &mut vel, max_scroll);
     ctx.data_mut(|d| d.insert_temp(vel_id, vel));
     let base_y = content_top - scroll;
     let mut y = base_y;
@@ -367,7 +355,7 @@ pub fn draw_settings(
             ))
         } else if cells <= 30 && settings.custom_mines as f32 > 0.3 * cells as f32 {
             Some((
-                format!("格子较少（{}格），建议降低雷数", cells),
+                format!("棋盘较小（{} 格），雷数偏多", cells),
                 pal.warn_soft,
                 theme::mix_opaque(pal.warn, pal.on_bg, 0.5),
             ))
@@ -959,11 +947,7 @@ pub fn is_number_keypad_open(ctx: &egui::Context) -> bool {
 
 /// 关闭并清理内置数字键盘弹窗状态（离开设置页时调用）。
 pub fn close_number_keypad(ctx: &egui::Context) {
-    ctx.data_mut(|d| {
-        d.remove::<NumberKeypadState>(egui::Id::new(NUMBER_KEYPAD_KEY));
-        d.insert_temp(egui::Id::new("settings_scroll_vel"), 0.0_f32);
-        d.insert_temp(egui::Id::new("nk_modal_scroll_vel"), 0.0_f32);
-    });
+    ctx.data_mut(|d| d.remove::<NumberKeypadState>(egui::Id::new(NUMBER_KEYPAD_KEY)));
     crate::ui::md3::reset_enter_anim(ctx, "nk_enter");
 }
 
@@ -975,9 +959,6 @@ pub fn open_number_keypad(
     allow_decimal: bool,
 ) {
     ctx.data_mut(|d| {
-        // 打开弹窗时清掉底层页面与上次键盘残留的惯性速度，避免点按命中漂移。
-        d.insert_temp(egui::Id::new("settings_scroll_vel"), 0.0_f32);
-        d.insert_temp(egui::Id::new("nk_modal_scroll_vel"), 0.0_f32);
         d.insert_temp(
             egui::Id::new(NUMBER_KEYPAD_KEY),
             NumberKeypadState {
@@ -1188,7 +1169,7 @@ fn draw_number_keypad_modal(
     };
     if max_scroll > 0.0 {
         let mut nk_vel: f32 = ctx.data(|d| d.get_temp(nk_vel_id)).unwrap_or(0.0);
-        let drag = ui.interact(clip_r, ui.id().with("nk_drag"), Sense::click_and_drag());
+        let drag = ui.interact(clip_r, ui.id().with("nk_drag"), Sense::drag());
         let wheel_dy = if ui.rect_contains_pointer(clip_r) {
             ctx.input(|i| i.smooth_scroll_delta.y)
         } else {
@@ -1323,31 +1304,11 @@ fn draw_number_keypad_modal(
     false
 }
 
+
 #[cfg(test)]
 mod keypad_tests {
     use super::*;
     use crate::platform::android_input::NumberField;
-
-    #[test]
-    fn apply_number_field_reclamps_mines_and_rounds_noguess_time() {
-        let mut s = Settings::default();
-        s.custom_rows = 20;
-        s.custom_cols = 20;
-        s.custom_mines = 300;
-        assert!(apply_number_field_str(&mut s, NumberField::CustomRows, "5"));
-        assert_eq!(s.custom_rows, 5);
-        // 5 * 20 - 9 = 91
-        assert_eq!(s.custom_mines, 91);
-
-        assert!(apply_number_field_str(&mut s, NumberField::CustomCols, "3"));
-        assert_eq!(s.custom_cols, 5);
-        assert_eq!(s.custom_mines, 5 * 5 - 9);
-
-        assert!(apply_number_field_str(&mut s, NumberField::NoGuessTime, "12.34"));
-        assert!((s.noguess_time_seconds - 12.3).abs() < 1e-4);
-        assert!(apply_number_field_str(&mut s, NumberField::NoGuessTime, "99"));
-        assert!((s.noguess_time_seconds - 30.0).abs() < 1e-4);
-    }
 
     #[test]
     fn push_keypad_char_handles_replace_leading_zero_and_decimals() {

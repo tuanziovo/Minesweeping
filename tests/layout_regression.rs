@@ -268,19 +268,26 @@ fn modal_last_action_is_scrollable_and_clickable() {
 
 #[test]
 fn achievement_last_row_scrolls_into_view_and_back_responds() {
-    use minesweeper_apk::core::models::{MetaData, ACHIEVEMENTS};
+    use minesweeper_apk::core::content::achievement_pack;
+    use minesweeper_apk::core::models::MetaData;
     use minesweeper_apk::ui::ui_settings as us;
     let pal = theme::build_palette(&Default::default(), true);
+    let last_def = achievement_pack().achievements.last().expect("achievements pack non-empty");
+    let tier_label = match last_def.tier.as_str() {
+        "gold" => "金",
+        "silver" => "银",
+        _ => "铜",
+    };
+    let last = format!("{} · {}", last_def.title, tier_label);
     for (w, h) in sizes() {
         let mut harness = Harness::new(w, h);
         let meta = MetaData::default();
         let first = harness.settle(|c| { us::draw_achievements(c, &pal, &meta); });
-        let last = ACHIEVEMENTS.last().unwrap().name;
-        let (before, clip) = text_bounds(&first, last);
+        let (before, clip) = text_bounds(&first, &last);
         assert!(before.bottom() > clip.bottom());
         let shapes = harness.scroll(-10000.0, |c| { us::draw_achievements(c, &pal, &meta); });
         assert_horizontal_text_fits(&shapes);
-        let after = assert_visible_text(&shapes, last);
+        let after = assert_visible_text(&shapes, &last);
         assert!(after.top() < before.top());
         let title = assert_visible_text(&shapes, "成就");
         let mut back = false;
