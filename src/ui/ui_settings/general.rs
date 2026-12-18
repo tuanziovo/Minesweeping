@@ -354,13 +354,13 @@ pub fn draw_settings(
             None
         } else if ratio > 0.5 {
             Some((
-                format!("雷占比 {}%，偏高", (ratio * 100.0).round() as i32),
+                format!("雷密度 {}%，过高", (ratio * 100.0).round() as i32),
                 pal.mine_bg,
                 pal.mine_fg,
             ))
         } else if cells <= 30 && settings.custom_mines as f32 > 0.3 * cells as f32 {
             Some((
-                format!("棋盘较小（{} 格），雷数偏多", cells),
+                format!("格子较少（{}格），建议降低雷数", cells),
                 pal.warn_soft,
                 theme::mix_opaque(pal.warn, pal.on_bg, 0.5),
             ))
