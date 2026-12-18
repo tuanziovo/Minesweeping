@@ -70,13 +70,14 @@ fn android_files_dir() -> Option<PathBuf> {
             return None;
         }
         let path_jstr: jni::objects::JString = path_obj.into();
-        match env.get_string(&path_jstr) {
+        let dir = match env.get_string(&path_jstr) {
             Ok(s) => Some(PathBuf::from(String::from(s))),
             Err(_) => {
                 super::jni_bridge::clear_jni_exception(env);
                 None
             }
-        }
+        };
+        dir
     })
 }
 

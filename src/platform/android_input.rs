@@ -78,13 +78,14 @@ pub fn read_clipboard_android() -> Option<String> {
                 return None;
             }
             let jstr = jni::objects::JString::from(obj);
-            match env.get_string(&jstr) {
-                Ok(s) => Some(s.into()),
+            let out = match env.get_string(&jstr) {
+                Ok(s) => Some(String::from(s)),
                 Err(_) => {
                     clear_jni_exception(env);
                     None
                 }
-            }
+            };
+            out
         });
     }
     #[cfg(not(target_os = "android"))]
