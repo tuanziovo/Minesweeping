@@ -1,4 +1,4 @@
-package com.minesweeper.game;
+package io.github.logicmine.sweep;
 
 import android.app.Activity;
 import android.app.NativeActivity;
@@ -6,10 +6,14 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.AssetFileDescriptor;
 import android.content.res.Configuration;
-import android.net.Uri;
 import android.database.ContentObserver;
 import android.graphics.Insets;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
+import android.media.SoundPool;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -28,6 +32,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -43,6 +49,12 @@ public class MainActivity extends NativeActivity {
     private static final int REQ_EXPORT_JSON = 9001;
     private static final int REQ_IMPORT_JSON = 9002;
 
+    private static final String[] SFX_NAMES = new String[] {
+        "reveal_single", "reveal_chord", "flag", "unflag", "undo",
+        "question", "deny", "hint", "new_game", "explode",
+        "win", "tap", "select", "unlock"
+    };
+
     private static native boolean canHandleSystemBack();
     private static native boolean onSystemBackPressed();
     private static native void onFileImportResult(String content);
@@ -54,9 +66,20 @@ public class MainActivity extends NativeActivity {
     private boolean reduceMotion;
     private static final String PENDING_EXPORT = "pending-export.json";
     private static final int MAX_JSON_BYTES = 16 * 1024 * 1024;
+    private static final int MAX_ASSET_BYTES = 16 * 1024 * 1024;
     // 进程级单线程：文件读写不占 UI 线程，Activity 重建也不会中断。
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private ContentObserver animationObserver;
+
+    // 音频：SoundPool（短音效包） + MediaPlayer（无缝环境音流）
+    private SoundPool soundPool;
+    private final Map<String, Integer> sfxMap = new HashMap<>();
+    private String loadedSfxPack = "";
+    private MediaPlayer bgmPlayer;
+    private String loadedBgmTrack = "";
+    private float bgmVolume = 0.35f;
+    private boolean bgmWanted = false;
+
     private final ViewTreeObserver.OnGlobalLayoutListener layoutListener =
             new ViewTreeObserver.OnGlobalLayoutListener() {
                 @Override
@@ -66,9 +89,15 @@ public class MainActivity extends NativeActivity {
             };
 
     @Override
+    @SuppressWarnings("deprecation")
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState); // NativeActivity loads the JNI library here.
+        // API 35 强制 Edge-to-Edge 安全区适配
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+        }
         bridgeReady = true;
+        initSoundPool();
         getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(layoutListener);
         animationObserver = new ContentObserver(new Handler(getMainLooper())) {
             @Override
@@ -77,8 +106,6 @@ public class MainActivity extends NativeActivity {
                 publishPlatformState();
             }
         };
-        // Accessibility "Remove animations" is represented by animator scale 0.
-        // Reading this setting needs no WRITE_SETTINGS permission.
         try {
             getContentResolver().registerContentObserver(
                     Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
@@ -88,6 +115,20 @@ public class MainActivity extends NativeActivity {
         }
         readAnimationPreference();
         publishPlatformState();
+    }
+
+    private void initSoundPool() {
+        if (soundPool != null) {
+            return;
+        }
+        AudioAttributes attrs = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build();
+        soundPool = new SoundPool.Builder()
+                .setMaxStreams(8)
+                .setAudioAttributes(attrs)
+                .build();
     }
 
     private void readAnimationPreference() {
@@ -105,11 +146,13 @@ public class MainActivity extends NativeActivity {
         resumed = true;
         readAnimationPreference();
         publishPlatformState();
+        resumeBgmIfWanted();
     }
 
     @Override
     protected void onPause() {
         resumed = false;
+        pauseBgm();
         publishPlatformState();
         super.onPause();
     }
@@ -136,6 +179,7 @@ public class MainActivity extends NativeActivity {
         resumed = false;
         publishPlatformState();
         bridgeReady = false;
+        releaseAudio();
         if (animationObserver != null) {
             getContentResolver().unregisterContentObserver(animationObserver);
         }
@@ -144,6 +188,173 @@ public class MainActivity extends NativeActivity {
             decor.getViewTreeObserver().removeOnGlobalLayoutListener(layoutListener);
         }
         super.onDestroy();
+    }
+
+    private void releaseAudio() {
+        if (bgmPlayer != null) {
+            try {
+                bgmPlayer.stop();
+            } catch (Throwable ignored) {}
+            try {
+                bgmPlayer.release();
+            } catch (Throwable ignored) {}
+            bgmPlayer = null;
+            loadedBgmTrack = "";
+        }
+        if (soundPool != null) {
+            try {
+                soundPool.release();
+            } catch (Throwable ignored) {}
+            soundPool = null;
+            sfxMap.clear();
+            loadedSfxPack = "";
+        }
+    }
+
+    // ---- AssetManager 读取通道（供 Rust jni_bridge 调用）----
+
+    public byte[] readAssetBytes(String assetPath) {
+        if (assetPath == null || assetPath.isEmpty()) {
+            return null;
+        }
+        try (InputStream is = getApplicationContext().getAssets().open(assetPath)) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                if (bos.size() + n > MAX_ASSET_BYTES) {
+                    return null;
+                }
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    // ---- SoundPool 音效包（14 文件，返回 false 表示资源缺失，由 Rust 回退 DSP）----
+
+    public synchronized boolean loadSfxPack(String packId) {
+        if (packId == null || packId.isEmpty()) {
+            return false;
+        }
+        initSoundPool();
+        if (packId.equals(loadedSfxPack) && !sfxMap.isEmpty()) {
+            return true;
+        }
+        for (Integer id : sfxMap.values()) {
+            soundPool.unload(id);
+        }
+        sfxMap.clear();
+        int loaded = 0;
+        for (String name : SFX_NAMES) {
+            String path = "audio/" + packId + "/" + name + ".ogg";
+            try (AssetFileDescriptor afd = getApplicationContext().getAssets().openFd(path)) {
+                int sid = soundPool.load(afd, 1);
+                if (sid != 0) {
+                    sfxMap.put(name, sid);
+                    loaded++;
+                }
+            } catch (IOException ignored) {
+                // Missing asset falls back to Rust DSP synthesizer.
+            }
+        }
+        loadedSfxPack = loaded > 0 ? packId : "";
+        return loaded == SFX_NAMES.length;
+    }
+
+    public synchronized boolean playSfx(String packId, String sfxName, float volume, float rate) {
+        if (soundPool == null || sfxName == null) {
+            return false;
+        }
+        if (packId != null && !packId.isEmpty() && !packId.equals(loadedSfxPack)) {
+            loadSfxPack(packId);
+        }
+        Integer sid = sfxMap.get(sfxName);
+        if (sid == null) {
+            return false;
+        }
+        float v = Math.max(0f, Math.min(1f, volume));
+        float r = Math.max(0.5f, Math.min(2.0f, rate));
+        return soundPool.play(sid, v, v, 1, 0, r) != 0;
+    }
+
+    // ---- MediaPlayer 环境音（流式循环播放，跟随前后台暂停/恢复）----
+
+    public synchronized void setAmbientBgm(String trackName, float volume, boolean enabled) {
+        bgmVolume = Math.max(0f, Math.min(1f, volume));
+        bgmWanted = enabled && trackName != null && !trackName.isEmpty() && !"off".equals(trackName);
+        if (!bgmWanted) {
+            pauseBgm();
+            return;
+        }
+        if (!trackName.equals(loadedBgmTrack) || bgmPlayer == null) {
+            if (bgmPlayer != null) {
+                try { bgmPlayer.stop(); } catch (Throwable ignored) {}
+                try { bgmPlayer.release(); } catch (Throwable ignored) {}
+                bgmPlayer = null;
+            }
+            String path = "audio/bgm/" + trackName + ".opus";
+            try (AssetFileDescriptor afd = getApplicationContext().getAssets().openFd(path)) {
+                MediaPlayer mp = new MediaPlayer();
+                mp.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build());
+                mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                mp.setLooping(true);
+                mp.setVolume(bgmVolume, bgmVolume);
+                mp.prepare();
+                bgmPlayer = mp;
+                loadedBgmTrack = trackName;
+            } catch (Throwable ignored) {
+                loadedBgmTrack = "";
+                bgmPlayer = null;
+                return;
+            }
+        } else {
+            bgmPlayer.setVolume(bgmVolume, bgmVolume);
+        }
+        if (resumed) {
+            resumeBgmIfWanted();
+        }
+    }
+
+    private synchronized void resumeBgmIfWanted() {
+        if (bgmWanted && bgmPlayer != null && !bgmPlayer.isPlaying()) {
+            try {
+                bgmPlayer.setVolume(bgmVolume, bgmVolume);
+                bgmPlayer.start();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private synchronized void pauseBgm() {
+        if (bgmPlayer != null) {
+            try {
+                if (bgmPlayer.isPlaying()) {
+                    bgmPlayer.pause();
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    public void openExternalUrl(final String url) {
+        if (url == null || url.isEmpty()) {
+            return;
+        }
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                    startActivity(intent);
+                } catch (Throwable ignored) {
+                    showToast("无法打开链接");
+                }
+            }
+        });
     }
 
     @SuppressWarnings("deprecation")
@@ -178,8 +389,6 @@ public class MainActivity extends NativeActivity {
                     }
                 }
             }
-            // Insets are window-relative, whereas egui draws the native content.
-            // Avoid adding navigation/status-bar padding twice in non-edge-to-edge windows.
             int[] decorLocation = new int[2];
             int[] contentLocation = new int[2];
             decor.getLocationInWindow(decorLocation);
@@ -194,7 +403,6 @@ public class MainActivity extends NativeActivity {
         onPlatformStateChanged(resumed && hasWindowFocus(), resumed, reduceMotion, left, top, right, bottom);
     }
 
-
     public void copyToClipboard(final String text) {
         if (text == null) {
             return;
@@ -207,8 +415,7 @@ public class MainActivity extends NativeActivity {
                     if (cm != null) {
                         cm.setPrimaryClip(ClipData.newPlainText("minesweeper", text));
                     }
-                } catch (Throwable ignored) {
-                }
+                } catch (Throwable ignored) {}
             }
         });
     }
@@ -238,8 +445,7 @@ public class MainActivity extends NativeActivity {
         });
         try {
             latch.await(500, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException ignored) {
-        }
+        } catch (InterruptedException ignored) {}
         return result[0];
     }
 
@@ -250,7 +456,6 @@ public class MainActivity extends NativeActivity {
         IO.execute(new Runnable() {
             @Override
             public void run() {
-                // 先落盘：选择器打开期间进程被回收也不丢内容。
                 try (OutputStream os = new FileOutputStream(pendingExportFile())) {
                     os.write(jsonContent.getBytes(StandardCharsets.UTF_8));
                 } catch (Throwable e) {
@@ -323,7 +528,7 @@ public class MainActivity extends NativeActivity {
         File source = pendingExportFile();
         try {
             if (uri == null) {
-                return; // 用户取消
+                return;
             }
             try (InputStream is = new FileInputStream(source);
                     OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>隐私政策 · 扫雷 (LogicMine Sweep)</title>
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --card: #ffffff;
+      --text: #1b2430;
+      --muted: #5a6676;
+      --accent: #2563eb;
+      --border: #e2e8f0;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --text: #e2e8f0;
+        --muted: #94a3b8;
+        --accent: #60a5fa;
+        --border: #334155;
+      }
+    }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 32px 20px 64px;
+    }
+    article {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 24px;
+    }
+    h1 { margin-top: 0; font-size: 1.65rem; }
+    h2 { font-size: 1.15rem; margin-top: 1.6em; }
+    p, li { color: var(--text); font-size: 0.96rem; }
+    .meta { color: var(--muted); font-size: 0.88rem; margin-bottom: 20px; }
+    a { color: var(--accent); }
+    footer { margin-top: 24px; font-size: 0.85rem; color: var(--muted); text-align: center; }
+  </style>
+</head>
+<body>
+  <main>
+    <article>
+      <h1>隐私政策 / Privacy Policy</h1>
+      <p class="meta">应用名称：扫雷 (<code>io.github.logicmine.sweep</code>) · 生效日期：2026-12-18 · 版本：3.0.0</p>
+
+      <h2>1. 信息收集与使用（中文）</h2>
+      <p>本应用是一款<strong>纯离线、无账号、无广告、无第三方统计 SDK</strong> 的原生扫雷游戏。</p>
+      <ul>
+        <li><strong>我们不收集、不上传、不出售任何个人身份信息</strong>，也不接入网络跟踪或广告标识符。</li>
+        <li><strong>本地存储</strong>：游戏设置、主题偏好、战役进度、成就、统计与对局回放仅保存在您设备的私有应用目录中（<code>settings.json</code>、<code>theme.json</code>、<code>meta.json</code>、<code>active_game.json</code>）。</li>
+        <li><strong>导入 / 导出备份</strong>：仅在您主动点击“导入”或“导出”时，通过 Android 系统文件选择器（SAF）读写您选定的文件，不会扫描或访问其他目录。</li>
+        <li><strong>系统权限</strong>：仅声明 <code>VIBRATE</code>（用于操作震动反馈，可在设置中随时关闭）。不申请网络、定位、通讯录、相机、麦克风或存储通配权限。</li>
+        <li><strong>剪贴板</strong>：仅在您主动复制/粘贴主题代码或备份 JSON 时临时读取或写入剪贴板。</li>
+        <li><strong>数据删除</strong>：卸载应用或在系统设置中“清除应用数据”，即可永久删除全部本地存档。</li>
+      </ul>
+
+      <h2>2. Privacy Policy (English)</h2>
+      <p>This app is a <strong>fully offline game with no accounts, no ads, and no analytics SDKs</strong>.</p>
+      <ul>
+        <li><strong>No Data Collection</strong>: We do not collect, transmit, or share any personal data.</li>
+        <li><strong>Local Storage Only</strong>: Settings, themes, campaign stars, achievements, stats, and replays are stored strictly inside your device's private app storage.</li>
+        <li><strong>User-Initiated Backup</strong>: Import/export uses Android's Storage Access Framework (SAF) only when triggered by you.</li>
+        <li><strong>Permissions</strong>: Only <code>VIBRATE</code> is requested for optional haptic feedback. No internet, location, camera, microphone, or broad storage permissions are used.</li>
+        <li><strong>Data Deletion</strong>: Clearing app storage or uninstalling the app removes all local data permanently.</li>
+      </ul>
+
+      <h2>3. 联系方式 / Contact</h2>
+      <p>如对本隐私政策有任何疑问，请通过项目仓库 Issue 页面联系开发者。本政策如有更新，将在本页面同步公示最新生效日期。</p>
+    </article>
+    <footer>© 2026 LogicMine Sweep · Offline Privacy-First Minesweeper</footer>
+  </main>
+</body>
+</html>

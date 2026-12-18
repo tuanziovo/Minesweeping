@@ -8,15 +8,15 @@ def keystoreFile = file('keystore/release.keystore')
 def hasSigning = keystoreFile.exists()
 
 android {
-    namespace 'com.minesweeper.game'
-    compileSdk 34
+    namespace 'io.github.logicmine.sweep'
+    compileSdk 35
 
     defaultConfig {
-        applicationId "com.minesweeper.game"
+        applicationId "io.github.logicmine.sweep"
         minSdk 24
-        targetSdk 34
-        versionCode 9
-        versionName "2.2.5"
+        targetSdk 35
+        versionCode 10
+        versionName "3.0.0"
 
         ndk {
             abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
@@ -37,6 +37,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
+            shrinkResources false
             if (hasSigning) {
                 signingConfig signingConfigs.release
             }
@@ -49,12 +50,14 @@ android {
     sourceSets {
         main {
             jniLibs.srcDirs = ['src/main/jniLibs']
+            assets.srcDirs = ['src/main/assets']
         }
     }
 
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            // 16 KB 内存页对齐要求：关闭 legacy 压缩打包，让 .so 未压缩且按 16 KB 页边界存储
+            useLegacyPackaging = false
         }
     }
 }

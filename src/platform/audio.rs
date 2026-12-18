@@ -19,6 +19,41 @@ pub enum SoundEvent {
     Unlock,
 }
 
+/// 13 个 SoundEvent 与 14 个音效文件的精确映射：
+/// `Reveal` 按 `count <= 1` / `count > 1` 拆分为 `reveal_single` 与 `reveal_chord`，其余一一对应。
+pub fn sfx_asset_name(event: SoundEvent) -> &'static str {
+    match event {
+        SoundEvent::Reveal { count, .. } => {
+            if count > 1 {
+                "reveal_chord"
+            } else {
+                "reveal_single"
+            }
+        }
+        SoundEvent::Flag => "flag",
+        SoundEvent::Unflag => "unflag",
+        SoundEvent::Undo => "undo",
+        SoundEvent::Question => "question",
+        SoundEvent::Deny => "deny",
+        SoundEvent::Hint => "hint",
+        SoundEvent::NewGame => "new_game",
+        SoundEvent::Explode => "explode",
+        SoundEvent::Win => "win",
+        SoundEvent::Tap => "tap",
+        SoundEvent::Select => "select",
+        SoundEvent::Unlock => "unlock",
+    }
+}
+
+/// 尝试通过 Android SoundPool 播放指定音效包资源；失败或桌面端返回 false，回退 DSP 合成。
+pub fn try_play_sfx_asset(pack_id: &str, event: SoundEvent, volume: f32) -> bool {
+    let rate = match event {
+        SoundEvent::Reveal { value, .. } if value >= 1 => 0.96 + (value.min(8) as f32) * 0.02,
+        _ => 1.0,
+    };
+    super::jni_bridge::play_sfx_asset(pack_id, sfx_asset_name(event), volume, rate)
+}
+
 #[derive(Clone, Copy)]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 enum Timbre {
@@ -508,78 +543,107 @@ fn trigger_haptic(event: SoundEvent) {
         let _ = std::thread::Builder::new()
             .name("minesweeper-haptic".to_string())
             .spawn(move || {
-                let ctx = ndk_context::android_context();
-                let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
-                    return;
+                // 使用 ApplicationContext 获取 Vibrator 并缓存 GlobalRef，避免长期持有首个 Activity 裸引用；
+                // 异常或 Activity 重建时重置并重新获取。
+                let mut vib_global: Option<jni::objects::GlobalRef> = None;
+                let mut sdk_int: i32 = 24;
+
+                let acquire_vibrator = |env: &mut jni::JNIEnv<'_>, activity: &jni::objects::JObject<'_>|
+                 -> Option<(jni::objects::GlobalRef, i32)> {
+                    let app_ctx = super::jni_bridge::get_app_context(env, activity)?;
+                    let Ok(svc_name) = env.new_string("vibrator") else {
+                        super::jni_bridge::clear_jni_exception(env);
+                        return None;
+                    };
+                    let vib_obj = match env
+                        .call_method(
+                            &app_ctx,
+                            "getSystemService",
+                            "(Ljava/lang/String;)Ljava/lang/Object;",
+                            &[(&svc_name).into()],
+                        )
+                        .and_then(|v| v.l())
+                    {
+                        Ok(obj) if !obj.is_null() => obj,
+                        Ok(_) => return None,
+                        Err(_) => {
+                            super::jni_bridge::clear_jni_exception(env);
+                            return None;
+                        }
+                    };
+                    let global = match env.new_global_ref(vib_obj) {
+                        Ok(g) => g,
+                        Err(_) => {
+                            super::jni_bridge::clear_jni_exception(env);
+                            return None;
+                        }
+                    };
+                    let sdk = match env
+                        .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
+                        .and_then(|v| v.i())
+                    {
+                        Ok(v) => v,
+                        Err(_) => {
+                            super::jni_bridge::clear_jni_exception(env);
+                            24
+                        }
+                    };
+                    Some((global, sdk))
                 };
-                let Ok(mut env) = vm.attach_current_thread() else {
-                    return;
-                };
-                let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
-                let Ok(svc_name) = env.new_string("vibrator") else {
-                    super::android_input::clear_jni_exception(&mut env);
-                    return;
-                };
-                let vib_obj = match env
-                    .call_method(
-                        &activity,
-                        "getSystemService",
-                        "(Ljava/lang/String;)Ljava/lang/Object;",
-                        &[(&svc_name).into()],
-                    )
-                    .and_then(|v| v.l())
-                {
-                    Ok(obj) if !obj.is_null() => obj,
-                    Ok(_) => return,
-                    Err(_) => {
-                        super::android_input::clear_jni_exception(&mut env);
-                        return;
-                    }
-                };
-                let sdk_int = match env
-                    .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
-                    .and_then(|v| v.i())
-                {
-                    Ok(v) => v,
-                    Err(_) => {
-                        super::android_input::clear_jni_exception(&mut env);
-                        24
-                    }
-                };
+
                 while let Ok((ms, amp)) = rx.recv() {
                     if !super::android_input::is_active() {
                         continue;
                     }
-                    if sdk_int >= 26 {
-                        match env.call_static_method(
-                            "android/os/VibrationEffect",
-                            "createOneShot",
-                            "(JI)Landroid/os/VibrationEffect;",
-                            &[ms.into(), amp.into()],
-                        ) {
-                            Ok(effect) => {
-                                if let Ok(eff_obj) = effect.l() {
-                                    if env
-                                        .call_method(
-                                            &vib_obj,
-                                            "vibrate",
-                                            "(Landroid/os/VibrationEffect;)V",
-                                            &[(&eff_obj).into()],
-                                        )
-                                        .is_err()
-                                    {
-                                        super::android_input::clear_jni_exception(&mut env);
+                    super::jni_bridge::with_env(|env, activity| {
+                        if vib_global.is_none() {
+                            if let Some((g, sdk)) = acquire_vibrator(env, activity) {
+                                vib_global = Some(g);
+                                sdk_int = sdk;
+                            } else {
+                                return None;
+                            }
+                        }
+                        let Some(vib_ref) = vib_global.as_ref() else {
+                            return None;
+                        };
+                        let vib_obj = vib_ref.as_obj();
+                        if sdk_int >= 26 {
+                            match env.call_static_method(
+                                "android/os/VibrationEffect",
+                                "createOneShot",
+                                "(JI)Landroid/os/VibrationEffect;",
+                                &[ms.into(), amp.into()],
+                            ) {
+                                Ok(effect) => {
+                                    if let Ok(eff_obj) = effect.l() {
+                                        if env
+                                            .call_method(
+                                                vib_obj,
+                                                "vibrate",
+                                                "(Landroid/os/VibrationEffect;)V",
+                                                &[(&eff_obj).into()],
+                                            )
+                                            .is_err()
+                                        {
+                                            super::jni_bridge::clear_jni_exception(env);
+                                            vib_global = None;
+                                        }
+                                        let _ = env.delete_local_ref(eff_obj);
+                                        return Some(());
                                     }
-                                    let _ = env.delete_local_ref(eff_obj);
-                                    continue;
+                                }
+                                Err(_) => {
+                                    super::jni_bridge::clear_jni_exception(env);
                                 }
                             }
-                            Err(_) => super::android_input::clear_jni_exception(&mut env),
                         }
-                    }
-                    if env.call_method(&vib_obj, "vibrate", "(J)V", &[ms.into()]).is_err() {
-                        super::android_input::clear_jni_exception(&mut env);
-                    }
+                        if env.call_method(vib_obj, "vibrate", "(J)V", &[ms.into()]).is_err() {
+                            super::jni_bridge::clear_jni_exception(env);
+                            vib_global = None;
+                        }
+                        Some(())
+                    });
                 }
             });
         tx
@@ -618,7 +682,7 @@ fn android_audio_loop(voices: Arc<Mutex<Vec<Voice>>>, voices_cv: Arc<Condvar>, s
     {
         Ok(v) => v,
         Err(_) => {
-            super::android_input::clear_jni_exception(&mut env);
+            super::jni_bridge::clear_jni_exception(&mut env);
             8192
         }
     }
@@ -638,20 +702,20 @@ fn android_audio_loop(voices: Arc<Mutex<Vec<Voice>>>, voices_cv: Arc<Condvar>, s
     ) {
         Ok(obj) => obj,
         Err(_) => {
-            super::android_input::clear_jni_exception(&mut env);
+            super::jni_bridge::clear_jni_exception(&mut env);
             return;
         }
     };
     if env.call_method(&track, "play", "()V", &[]).is_err() {
-        super::android_input::clear_jni_exception(&mut env);
+        super::jni_bridge::clear_jni_exception(&mut env);
     }
 
     let jbuf = match env.new_short_array((CHUNK_FRAMES * 2) as i32) {
         Ok(arr) => arr,
         Err(_) => {
-            super::android_input::clear_jni_exception(&mut env);
+            super::jni_bridge::clear_jni_exception(&mut env);
             if env.call_method(&track, "release", "()V", &[]).is_err() {
-                super::android_input::clear_jni_exception(&mut env);
+                super::jni_bridge::clear_jni_exception(&mut env);
             }
             return;
         }
@@ -675,8 +739,8 @@ fn android_audio_loop(voices: Arc<Mutex<Vec<Voice>>>, voices_cv: Arc<Condvar>, s
                 guard.clear();
             }
             if !paused {
-                if env.call_method(&track, "pause", "()V", &[]).is_err() { super::android_input::clear_jni_exception(&mut env); }
-                if env.call_method(&track, "flush", "()V", &[]).is_err() { super::android_input::clear_jni_exception(&mut env); }
+                if env.call_method(&track, "pause", "()V", &[]).is_err() { super::jni_bridge::clear_jni_exception(&mut env); }
+                if env.call_method(&track, "flush", "()V", &[]).is_err() { super::jni_bridge::clear_jni_exception(&mut env); }
                 rev_l.fill(0.0);
                 rev_r.fill(0.0);
                 tail_frames = 0;
@@ -686,7 +750,7 @@ fn android_audio_loop(voices: Arc<Mutex<Vec<Voice>>>, voices_cv: Arc<Condvar>, s
             continue;
         }
         if paused {
-            if env.call_method(&track, "play", "()V", &[]).is_err() { super::android_input::clear_jni_exception(&mut env); }
+            if env.call_method(&track, "play", "()V", &[]).is_err() { super::jni_bridge::clear_jni_exception(&mut env); }
             paused = false;
         }
         let has_audio = {
@@ -734,7 +798,7 @@ fn android_audio_loop(voices: Arc<Mutex<Vec<Voice>>>, voices_cv: Arc<Condvar>, s
 
         if has_audio {
             if env.set_short_array_region(&jbuf, 0, &pcm).is_err() {
-                super::android_input::clear_jni_exception(&mut env);
+                super::jni_bridge::clear_jni_exception(&mut env);
             } else if env
                 .call_method(
                     &track,
@@ -748,20 +812,20 @@ fn android_audio_loop(voices: Arc<Mutex<Vec<Voice>>>, voices_cv: Arc<Condvar>, s
                 )
                 .is_err()
             {
-                super::android_input::clear_jni_exception(&mut env);
+                super::jni_bridge::clear_jni_exception(&mut env);
             }
         }
     }
     if env.call_method(&track, "pause", "()V", &[]).is_err() {
-        super::android_input::clear_jni_exception(&mut env);
+        super::jni_bridge::clear_jni_exception(&mut env);
     }
     if env.call_method(&track, "flush", "()V", &[]).is_err() {
-        super::android_input::clear_jni_exception(&mut env);
+        super::jni_bridge::clear_jni_exception(&mut env);
     }
     if env.call_method(&track, "stop", "()V", &[]).is_err() {
-        super::android_input::clear_jni_exception(&mut env);
+        super::jni_bridge::clear_jni_exception(&mut env);
     }
     if env.call_method(&track, "release", "()V", &[]).is_err() {
-        super::android_input::clear_jni_exception(&mut env);
+        super::jni_bridge::clear_jni_exception(&mut env);
     }
 }

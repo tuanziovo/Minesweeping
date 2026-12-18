@@ -405,6 +405,23 @@ pub struct MetaData {
     pub daily: HashMap<String, u64>,
     pub camp: usize,
     pub ach: HashMap<String, i64>,
+    // 3.0 增量字段（全部 #[serde(default)] 保持旧存档无缝兼容）
+    #[serde(default)]
+    pub camp_stars: HashMap<String, u8>,
+    #[serde(default)]
+    pub endgames_done: u32,
+    #[serde(default)]
+    pub tutorials_done: u32,
+    #[serde(default)]
+    pub themes_used: u32,
+    #[serde(default)]
+    pub sfx_used: u32,
+    #[serde(default)]
+    pub replays_watched: u32,
+    #[serde(default)]
+    pub best_3bvs: f64,
+    #[serde(default)]
+    pub best_ioe: f64,
 }
 
 impl Default for MetaData {
@@ -422,7 +439,33 @@ impl Default for MetaData {
             daily: HashMap::new(),
             camp: 0,
             ach: HashMap::new(),
+            camp_stars: HashMap::new(),
+            endgames_done: 0,
+            tutorials_done: 0,
+            themes_used: 0,
+            sfx_used: 0,
+            replays_watched: 0,
+            best_3bvs: 0.0,
+            best_ioe: 0.0,
         }
+    }
+}
+
+impl MetaData {
+    /// 将 2.x 旧存档 `meta.camp` (0..=8) 自动迁移为 3.0 战役第 1–8 关的 1 星记录。
+    pub fn migrate_legacy_campaign(&mut self) {
+        let legacy = self.camp.min(CAMPAIGN_LEVELS.len());
+        for level in 1..=legacy {
+            let key = level.to_string();
+            let entry = self.camp_stars.entry(key).or_insert(0);
+            if *entry == 0 {
+                *entry = 1;
+            }
+        }
+    }
+
+    pub fn total_campaign_stars(&self) -> u32 {
+        self.camp_stars.values().map(|&s| s.min(3) as u32).sum()
     }
 }
 
@@ -514,6 +557,9 @@ pub enum ActiveOverlay {
     Theme,
     Replay,
     BackConfirm,
+    Puzzles,
+    Tutorial,
+    About,
 }
 
 pub fn fmt_sec(s: u64) -> String {

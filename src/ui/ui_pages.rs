@@ -664,10 +664,12 @@ pub enum ModeAction {
     OpenCustom,
     Daily,
     Campaign,
+    Puzzles,
+    Tutorial,
 }
 
-/// 首页模式卡列表 —— 顺序与网页版 `[...].forEach((m) => MineHome.register(m))` 一致。
-pub fn mode_defs() -> [ModeDef; 5] {
+/// 首页模式卡列表（3.0 扩展为 7 张卡片：新增「残局精选」与「定式学堂」）。
+pub fn mode_defs() -> [ModeDef; 7] {
     [
         ModeDef {
             icon: || &icons::MODE_CLASSIC,
@@ -696,8 +698,20 @@ pub fn mode_defs() -> [ModeDef; 5] {
         ModeDef {
             icon: || &icons::MODE_CAMPAIGN,
             title: "战役闯关",
-            subtitle: "逐关挑战进阶",
+            subtitle: "50 关 · 星级评价",
             action: ModeAction::Campaign,
+        },
+        ModeDef {
+            icon: || &icons::MODE_NOGUESS,
+            title: "残局精选",
+            subtitle: "1,000 道无猜残局",
+            action: ModeAction::Puzzles,
+        },
+        ModeDef {
+            icon: || &icons::MODE_CUSTOM,
+            title: "定式学堂",
+            subtitle: "15 关交互定式",
+            action: ModeAction::Tutorial,
         },
     ]
 }
@@ -1032,6 +1046,22 @@ pub fn draw_home_with_campaign(
                         ),
                         false,
                     )
+                } else if i > 4 {
+                    let idx = i - 5;
+                    let col = idx % cols;
+                    let row = if cols == 2 { 3_f32 } else { 2_f32 };
+                    let top_y = if cols == 2 {
+                        y + 2.0 * (card_h + gap) + full_row_h + gap
+                    } else {
+                        y + row * (card_h + gap)
+                    };
+                    (
+                        Rect::from_min_size(
+                            Pos2::new(left + col as f32 * (card_w + gap), top_y),
+                            Vec2::new(card_w, card_h),
+                        ),
+                        stacked,
+                    )
                 } else {
                     let col = i % cols;
                     let row = i / cols;
@@ -1071,7 +1101,14 @@ pub fn draw_home_with_campaign(
                 );
                 let sub = if is_campaign {
                     if let Some(passed) = campaign_passed {
-                        format!("已通过 {} / {} 关", passed, crate::core::models::CAMPAIGN_LEVELS.len())
+                        crate::core::i18n::t_fmt(
+                            "mode.campaign.sub",
+                            &[
+                                ("done", passed.to_string()),
+                                ("total", "50".to_string()),
+                                ("stars", passed.to_string()),
+                            ],
+                        )
                     } else {
                         m.subtitle.to_string()
                     }
@@ -1114,9 +1151,9 @@ pub fn draw_home_with_campaign(
                 }
             }
             if cols == 2 {
-                y += 2.0 * (card_h + gap) + full_row_h + 12.0;
+                y += 3.0 * (card_h + gap) + full_row_h + 12.0;
             } else {
-                y += 2.0 * card_h + gap + 12.0;
+                y += 3.0 * card_h + 2.0 * gap + 12.0;
             }
 
             // `.home-keys`（桌面端才显示）—— 移动端隐藏，这里省略

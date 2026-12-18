@@ -1,0 +1,1003 @@
+{
+  "version": 1,
+  "total": 50,
+  "chapters": [
+    {
+      "id": 1,
+      "title_key": "chapter.1",
+      "name": "初出茅庐",
+      "range": [
+        1,
+        10
+      ]
+    },
+    {
+      "id": 2,
+      "title_key": "chapter.2",
+      "name": "逻辑之眼",
+      "range": [
+        11,
+        20
+      ]
+    },
+    {
+      "id": 3,
+      "title_key": "chapter.3",
+      "name": "密林排雷",
+      "range": [
+        21,
+        30
+      ]
+    },
+    {
+      "id": 4,
+      "title_key": "chapter.4",
+      "name": "极限推演",
+      "range": [
+        31,
+        40
+      ]
+    },
+    {
+      "id": 5,
+      "title_key": "chapter.5",
+      "name": "大师试炼",
+      "range": [
+        41,
+        50
+      ]
+    }
+  ],
+  "levels": [
+    {
+      "id": 1,
+      "chapter": 1,
+      "rows": 8,
+      "cols": 8,
+      "mines": 8,
+      "no_guess": true,
+      "no_hint": false,
+      "no_undo": false,
+      "par_ms": 38400,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "no_hint",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 2,
+      "chapter": 1,
+      "rows": 9,
+      "cols": 9,
+      "mines": 12,
+      "no_guess": true,
+      "no_hint": false,
+      "no_undo": false,
+      "par_ms": 50850,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "no_hint",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 3,
+      "chapter": 1,
+      "rows": 12,
+      "cols": 12,
+      "mines": 22,
+      "no_guess": true,
+      "no_hint": false,
+      "no_undo": false,
+      "par_ms": 91200,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "no_hint",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 4,
+      "chapter": 1,
+      "rows": 14,
+      "cols": 14,
+      "mines": 34,
+      "no_guess": true,
+      "no_hint": false,
+      "no_undo": false,
+      "par_ms": 129000,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "no_hint",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 5,
+      "chapter": 1,
+      "rows": 16,
+      "cols": 16,
+      "mines": 45,
+      "no_guess": true,
+      "no_hint": false,
+      "no_undo": false,
+      "par_ms": 169200,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "no_hint",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 6,
+      "chapter": 1,
+      "rows": 16,
+      "cols": 20,
+      "mines": 58,
+      "no_guess": true,
+      "no_hint": false,
+      "no_undo": false,
+      "par_ms": 213600,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "no_hint",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 7,
+      "chapter": 1,
+      "rows": 16,
+      "cols": 30,
+      "mines": 85,
+      "no_guess": true,
+      "no_hint": false,
+      "no_undo": false,
+      "par_ms": 318000,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "no_hint",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 8,
+      "chapter": 1,
+      "rows": 20,
+      "cols": 30,
+      "mines": 115,
+      "no_guess": true,
+      "no_hint": false,
+      "no_undo": false,
+      "par_ms": 408000,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "no_hint",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 9,
+      "chapter": 1,
+      "rows": 12,
+      "cols": 12,
+      "mines": 20,
+      "no_guess": true,
+      "no_hint": false,
+      "no_undo": false,
+      "par_ms": 88800,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "no_hint",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 10,
+      "chapter": 1,
+      "rows": 12,
+      "cols": 12,
+      "mines": 22,
+      "no_guess": true,
+      "no_hint": false,
+      "no_undo": false,
+      "par_ms": 91200,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "no_hint",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 11,
+      "chapter": 2,
+      "rows": 10,
+      "cols": 12,
+      "mines": 20,
+      "no_guess": false,
+      "no_hint": true,
+      "no_undo": false,
+      "par_ms": 78000,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 12,
+      "chapter": 2,
+      "rows": 10,
+      "cols": 12,
+      "mines": 23,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": false,
+      "par_ms": 81600,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 13,
+      "chapter": 2,
+      "rows": 11,
+      "cols": 13,
+      "mines": 26,
+      "no_guess": false,
+      "no_hint": true,
+      "no_undo": false,
+      "par_ms": 95550,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 14,
+      "chapter": 2,
+      "rows": 11,
+      "cols": 13,
+      "mines": 29,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": false,
+      "par_ms": 99150,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 15,
+      "chapter": 2,
+      "rows": 12,
+      "cols": 14,
+      "mines": 32,
+      "no_guess": false,
+      "no_hint": true,
+      "no_undo": false,
+      "par_ms": 114000,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 16,
+      "chapter": 2,
+      "rows": 12,
+      "cols": 14,
+      "mines": 35,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": false,
+      "par_ms": 117600,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 17,
+      "chapter": 2,
+      "rows": 13,
+      "cols": 15,
+      "mines": 38,
+      "no_guess": false,
+      "no_hint": true,
+      "no_undo": false,
+      "par_ms": 133350,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 18,
+      "chapter": 2,
+      "rows": 13,
+      "cols": 15,
+      "mines": 41,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": false,
+      "par_ms": 136950,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 19,
+      "chapter": 2,
+      "rows": 14,
+      "cols": 16,
+      "mines": 44,
+      "no_guess": false,
+      "no_hint": true,
+      "no_undo": false,
+      "par_ms": 153600,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 20,
+      "chapter": 2,
+      "rows": 14,
+      "cols": 16,
+      "mines": 47,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": false,
+      "par_ms": 157200,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 21,
+      "chapter": 3,
+      "rows": 14,
+      "cols": 16,
+      "mines": 38,
+      "no_guess": false,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 146400,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 22,
+      "chapter": 3,
+      "rows": 14,
+      "cols": 16,
+      "mines": 42,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 151200,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 23,
+      "chapter": 3,
+      "rows": 14,
+      "cols": 17,
+      "mines": 46,
+      "no_guess": false,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 162300,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 24,
+      "chapter": 3,
+      "rows": 15,
+      "cols": 17,
+      "mines": 50,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 174750,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 25,
+      "chapter": 3,
+      "rows": 15,
+      "cols": 18,
+      "mines": 54,
+      "no_guess": false,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 186300,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 26,
+      "chapter": 3,
+      "rows": 15,
+      "cols": 18,
+      "mines": 58,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 191100,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 27,
+      "chapter": 3,
+      "rows": 16,
+      "cols": 19,
+      "mines": 62,
+      "no_guess": false,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 211200,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 28,
+      "chapter": 3,
+      "rows": 16,
+      "cols": 19,
+      "mines": 66,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 216000,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 29,
+      "chapter": 3,
+      "rows": 16,
+      "cols": 20,
+      "mines": 70,
+      "no_guess": false,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 228000,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 30,
+      "chapter": 3,
+      "rows": 17,
+      "cols": 20,
+      "mines": 74,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 241800,
+      "time_limit_sec": null,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_undo_and_par"
+      }
+    },
+    {
+      "id": 31,
+      "chapter": 4,
+      "rows": 16,
+      "cols": 22,
+      "mines": 68,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 240000,
+      "time_limit_sec": 180,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 32,
+      "chapter": 4,
+      "rows": 16,
+      "cols": 22,
+      "mines": 72,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 244800,
+      "time_limit_sec": 175,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 33,
+      "chapter": 4,
+      "rows": 16,
+      "cols": 24,
+      "mines": 76,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 264000,
+      "time_limit_sec": 170,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 34,
+      "chapter": 4,
+      "rows": 16,
+      "cols": 24,
+      "mines": 80,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 268800,
+      "time_limit_sec": 165,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 35,
+      "chapter": 4,
+      "rows": 16,
+      "cols": 26,
+      "mines": 84,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 288000,
+      "time_limit_sec": 160,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 36,
+      "chapter": 4,
+      "rows": 16,
+      "cols": 26,
+      "mines": 88,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 292800,
+      "time_limit_sec": 155,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 37,
+      "chapter": 4,
+      "rows": 16,
+      "cols": 28,
+      "mines": 92,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 312000,
+      "time_limit_sec": 150,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 38,
+      "chapter": 4,
+      "rows": 16,
+      "cols": 28,
+      "mines": 96,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 316800,
+      "time_limit_sec": 145,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 39,
+      "chapter": 4,
+      "rows": 16,
+      "cols": 30,
+      "mines": 100,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 336000,
+      "time_limit_sec": 140,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 40,
+      "chapter": 4,
+      "rows": 16,
+      "cols": 30,
+      "mines": 104,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 340800,
+      "time_limit_sec": 135,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 41,
+      "chapter": 5,
+      "rows": 18,
+      "cols": 26,
+      "mines": 92,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 321000,
+      "time_limit_sec": 210,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 42,
+      "chapter": 5,
+      "rows": 18,
+      "cols": 26,
+      "mines": 97,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 327000,
+      "time_limit_sec": 204,
+      "fog": true,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 43,
+      "chapter": 5,
+      "rows": 18,
+      "cols": 27,
+      "mines": 102,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 341100,
+      "time_limit_sec": 198,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 44,
+      "chapter": 5,
+      "rows": 19,
+      "cols": 27,
+      "mines": 107,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 359250,
+      "time_limit_sec": 192,
+      "fog": false,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 45,
+      "chapter": 5,
+      "rows": 19,
+      "cols": 28,
+      "mines": 112,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 373800,
+      "time_limit_sec": 186,
+      "fog": true,
+      "no_mistake": false,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 46,
+      "chapter": 5,
+      "rows": 19,
+      "cols": 28,
+      "mines": 117,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 379800,
+      "time_limit_sec": 180,
+      "fog": false,
+      "no_mistake": true,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 47,
+      "chapter": 5,
+      "rows": 20,
+      "cols": 29,
+      "mines": 122,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 407400,
+      "time_limit_sec": 174,
+      "fog": false,
+      "no_mistake": true,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 48,
+      "chapter": 5,
+      "rows": 20,
+      "cols": 29,
+      "mines": 127,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 413400,
+      "time_limit_sec": 168,
+      "fog": true,
+      "no_mistake": true,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 49,
+      "chapter": 5,
+      "rows": 20,
+      "cols": 30,
+      "mines": 132,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 428400,
+      "time_limit_sec": 162,
+      "fog": false,
+      "no_mistake": true,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    },
+    {
+      "id": 50,
+      "chapter": 5,
+      "rows": 21,
+      "cols": 30,
+      "mines": 137,
+      "no_guess": true,
+      "no_hint": true,
+      "no_undo": true,
+      "par_ms": 447900,
+      "time_limit_sec": 156,
+      "fog": false,
+      "no_mistake": true,
+      "stars": {
+        "1": "clear",
+        "2": "par_ms",
+        "3": "no_mistake_and_par"
+      }
+    }
+  ]
+}

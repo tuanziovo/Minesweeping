@@ -351,7 +351,10 @@ impl MinesweeperApp {
             ActiveOverlay::Stats
             | ActiveOverlay::Achievements
             | ActiveOverlay::Campaign
-            | ActiveOverlay::Theme => {
+            | ActiveOverlay::Theme
+            | ActiveOverlay::Puzzles
+            | ActiveOverlay::Tutorial
+            | ActiveOverlay::About => {
                 self.settings_from_home = false;
                 self.overlay = ActiveOverlay::Home;
             }
@@ -863,7 +866,10 @@ impl MinesweeperApp {
             ActiveOverlay::Stats
             | ActiveOverlay::Achievements
             | ActiveOverlay::Campaign
-            | ActiveOverlay::Theme => self.page_sub(ctx, pal),
+            | ActiveOverlay::Theme
+            | ActiveOverlay::Puzzles
+            | ActiveOverlay::Tutorial
+            | ActiveOverlay::About => self.page_sub(ctx, pal),
             ActiveOverlay::Replay => self.page_replay(ctx, pal),
             ActiveOverlay::BackConfirm => self.page_back_confirm(ctx, pal),
             ActiveOverlay::None => {}
@@ -975,6 +981,12 @@ impl MinesweeperApp {
                 ModeAction::Campaign => {
                     self.overlay = ActiveOverlay::Campaign;
                 }
+                ModeAction::Puzzles => {
+                    self.overlay = ActiveOverlay::Puzzles;
+                }
+                ModeAction::Tutorial => {
+                    self.overlay = ActiveOverlay::Tutorial;
+                }
             }
         }
     }
@@ -992,8 +1004,127 @@ impl MinesweeperApp {
                     self.overlay = ActiveOverlay::Home;
                 }
             }
+            ActiveOverlay::Puzzles => {
+                let mut back = false;
+                let pack = crate::core::content::endgame_pack();
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::none().fill(pal.bg))
+                    .show(ctx, |ui| {
+                        ui.add_space(28.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(16.0);
+                            if ui.button(crate::core::i18n::t("nav.back")).clicked() {
+                                back = true;
+                            }
+                            ui.heading(crate::core::i18n::t("mode.puzzles.title"));
+                        });
+                        ui.add_space(10.0);
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            ui.vertical(|ui| {
+                                ui.add_space(4.0);
+                                ui.label(format!(
+                                    "{} · {} / 1000",
+                                    crate::core::i18n::t("mode.puzzles.sub"),
+                                    self.meta.endgames_done
+                                ));
+                                ui.add_space(8.0);
+                                if pack.puzzles.is_empty() {
+                                    ui.label("题库尚未生成，请运行：cargo run --release --example gen_puzzles");
+                                } else {
+                                    for star in 1u8..=5u8 {
+                                        let count = pack.puzzles.iter().filter(|p| p.stars == star).count();
+                                        ui.label(format!("{} 星残局：{} 道", star, count));
+                                    }
+                                }
+                            });
+                        });
+                    });
+                if back {
+                    self.overlay = ActiveOverlay::Home;
+                }
+            }
+            ActiveOverlay::Tutorial => {
+                let mut back = false;
+                let pack = crate::core::content::tutorial_pack();
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::none().fill(pal.bg))
+                    .show(ctx, |ui| {
+                        ui.add_space(28.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(16.0);
+                            if ui.button(crate::core::i18n::t("nav.back")).clicked() {
+                                back = true;
+                            }
+                            ui.heading(crate::core::i18n::t("mode.tutorial.title"));
+                        });
+                        ui.add_space(8.0);
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            ui.label(format!(
+                                "{} · {} / {}",
+                                crate::core::i18n::t("mode.tutorial.sub"),
+                                self.meta.tutorials_done,
+                                pack.lessons.len()
+                            ));
+                            ui.add_space(8.0);
+                            for lesson in &pack.lessons {
+                                egui::Frame::none()
+                                    .fill(pal.surface3)
+                                    .rounding(egui::Rounding::same(12.0))
+                                    .inner_margin(egui::Margin::same(12.0))
+                                    .show(ui, |ui| {
+                                        ui.label(format!("{}. {}", lesson.id, lesson.title));
+                                        ui.label(&lesson.tip);
+                                        if !lesson.highlight_links.is_empty() {
+                                            ui.small(format!(
+                                                "{}: {}",
+                                                crate::core::i18n::t("tutorial.highlight_links"),
+                                                lesson.highlight_links.len()
+                                            ));
+                                        }
+                                    });
+                                ui.add_space(6.0);
+                            }
+                        });
+                    });
+                if back {
+                    self.overlay = ActiveOverlay::Home;
+                }
+            }
+            ActiveOverlay::About => {
+                let mut back = false;
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::none().fill(pal.bg))
+                    .show(ctx, |ui| {
+                        ui.add_space(28.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(16.0);
+                            if ui.button(crate::core::i18n::t("nav.back")).clicked() {
+                                back = true;
+                            }
+                            ui.heading(crate::core::i18n::t("nav.about"));
+                        });
+                        ui.add_space(16.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(crate::core::i18n::t("about.version"));
+                            ui.small("io.github.logicmine.sweep · 100% 离线 · 零广告 · 零追踪");
+                            ui.add_space(10.0);
+                            if ui.button(crate::core::i18n::t("about.privacy_policy")).clicked() {
+                                let _ = crate::platform::jni_bridge::open_external_url(
+                                    "https://logicmine-sweep.github.io/privacy.html",
+                                );
+                            }
+                            ui.add_space(8.0);
+                            ui.label(crate::core::i18n::t("about.third_party"));
+                            ui.small("Noto Sans CJK SC (SIL OFL 1.1) · JetBrains Mono (SIL OFL 1.1)");
+                            ui.small("Kenney UI Audio (CC0 1.0) · Rust/egui (MIT/Apache-2.0)");
+                        });
+                    });
+                if back {
+                    self.overlay = ActiveOverlay::Home;
+                }
+            }
             ActiveOverlay::Campaign => {
-                let r = crate::ui::ui_settings::draw_campaign(ctx, pal, self.meta.camp);
+                let r = crate::ui::ui_settings::draw_campaign_v3(ctx, pal, &self.meta);
                 if r.back {
                     self.overlay = ActiveOverlay::Home;
                 }
@@ -1930,8 +2061,10 @@ fn find_latin_font() -> Option<Vec<u8>> {
 
 fn load_cjk_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    // 拉丁字体放最前（数字、字母），其后是 egui 自带字体，最后是 CJK 兜底。
-    if let Some(bytes) = find_latin_font() {
+    // 3.0 字体策略：内置 assets/fonts/ 子集优先，系统 /system/fonts/ 作兜底。
+    let latin_bytes = crate::platform::jni_bridge::read_asset_bytes("fonts/num_mono_bold.ttf")
+        .or_else(find_latin_font);
+    if let Some(bytes) = latin_bytes {
         fonts
             .font_data
             .insert("latin".to_owned(), FontData::from_owned(bytes).into());
@@ -1939,7 +2072,10 @@ fn load_cjk_fonts(ctx: &egui::Context) {
             fonts.families.entry(fam).or_default().insert(0, "latin".to_owned());
         }
     }
-    if let Some((bytes, index)) = find_cjk_font() {
+    let cjk_regular = crate::platform::jni_bridge::read_asset_bytes("fonts/noto_sc_regular.ttf")
+        .map(|b| (b, 0u32))
+        .or_else(find_cjk_font);
+    if let Some((bytes, index)) = cjk_regular {
         let mut data = FontData::from_owned(bytes);
         data.index = index;
         fonts.font_data.insert("cjk".to_owned(), data.into());
@@ -1953,7 +2089,10 @@ fn load_cjk_fonts(ctx: &egui::Context) {
         .get(&FontFamily::Proportional)
         .cloned()
         .unwrap_or_default();
-    if let Some((bytes, index)) = find_cjk_bold_font() {
+    let cjk_bold = crate::platform::jni_bridge::read_asset_bytes("fonts/noto_sc_bold.ttf")
+        .map(|b| (b, 0u32))
+        .or_else(find_cjk_bold_font);
+    if let Some((bytes, index)) = cjk_bold {
         let mut data = FontData::from_owned(bytes);
         data.index = index;
         fonts.font_data.insert("cjk_bold".to_owned(), data.into());

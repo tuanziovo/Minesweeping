@@ -137,7 +137,7 @@ fn settings_custom_density_hint_and_noguess_render_cleanly() {
     let shapes = run(360.0, 780.0, |c| {
         us::draw_settings(c, &pal, &mut settings, &mut ts, true);
     });
-    assert!(index_of_text(&shapes, "棋盘较小（25 格），雷数偏多").is_some());
+    assert!(index_of_text(&shapes, "格子较少（25格），建议降低雷数").is_some());
     assert!(index_of_text(&shapes, "应用并重开").is_some());
     assert!(index_of_text(&shapes, "6.0 秒").is_some());
 }
@@ -350,6 +350,8 @@ fn home_mode_labels_fit_cards_and_last_mode_remains_reachable() {
         let shapes = harness.scroll(-3000.0, |c| {
             ui_pages::draw_home(c, &pal, true, Difficulty::Hard, "16×30 · 99 雷", &mut scroll);
         });
+        let _tutorial = assert_visible_text(&shapes, "定式学堂");
+        let _puzzles = assert_visible_text(&shapes, "残局精选");
         let last = assert_visible_text(&shapes, "战役闯关");
         for label in ["战绩", "成就", "主题", "设置"] { assert_visible_text(&shapes, label); }
         let mut clicked = false;

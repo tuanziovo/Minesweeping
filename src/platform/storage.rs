@@ -41,46 +41,43 @@ fn base_dir() -> PathBuf {
 
 #[cfg(target_os = "android")]
 fn android_files_dir() -> Option<PathBuf> {
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
-    let mut env = vm.attach_current_thread().ok()?;
-    let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
-    let files_dir = match env
-        .call_method(&activity, "getFilesDir", "()Ljava/io/File;", &[])
-        .and_then(|v| v.l())
-    {
-        Ok(obj) => obj,
-        Err(_) => {
-            super::android_input::clear_jni_exception(&mut env);
+    super::jni_bridge::with_env(|env, activity| {
+        let app_ctx = super::jni_bridge::get_app_context(env, activity)?;
+        let files_dir = match env
+            .call_method(&app_ctx, "getFilesDir", "()Ljava/io/File;", &[])
+            .and_then(|v| v.l())
+        {
+            Ok(obj) => obj,
+            Err(_) => {
+                super::jni_bridge::clear_jni_exception(env);
+                return None;
+            }
+        };
+        if files_dir.is_null() {
             return None;
         }
-    };
-    if files_dir.is_null() {
-        return None;
-    }
-    let path_obj = match env
-        .call_method(&files_dir, "getAbsolutePath", "()Ljava/lang/String;", &[])
-        .and_then(|v| v.l())
-    {
-        Ok(obj) => obj,
-        Err(_) => {
-            super::android_input::clear_jni_exception(&mut env);
+        let path_obj = match env
+            .call_method(&files_dir, "getAbsolutePath", "()Ljava/lang/String;", &[])
+            .and_then(|v| v.l())
+        {
+            Ok(obj) => obj,
+            Err(_) => {
+                super::jni_bridge::clear_jni_exception(env);
+                return None;
+            }
+        };
+        if path_obj.is_null() {
             return None;
         }
-    };
-    if path_obj.is_null() {
-        return None;
-    }
-    let path_jstr: jni::objects::JString = path_obj.into();
-    // 先把结果落到局部变量，确保 `JavaStr` 临时值在 `path_jstr` / `vm` 之前析构。
-    let dir = match env.get_string(&path_jstr) {
-        Ok(s) => Some(PathBuf::from(String::from(s))),
-        Err(_) => {
-            super::android_input::clear_jni_exception(&mut env);
-            None
+        let path_jstr: jni::objects::JString = path_obj.into();
+        match env.get_string(&path_jstr) {
+            Ok(s) => Some(PathBuf::from(String::from(s))),
+            Err(_) => {
+                super::jni_bridge::clear_jni_exception(env);
+                None
+            }
         }
-    };
-    dir
+    })
 }
 
 /// 原子写入：写 `path.tmp` 后 rename 到 `path`，并把写入前的旧文件轮换为 `.bak`。
@@ -139,6 +136,7 @@ pub fn save_theme(t: &ThemeState) -> bool {
 
 pub fn sanitize_meta(m: &mut MetaData) {
     m.camp = m.camp.min(8);
+    m.migrate_legacy_campaign();
     m.best.retain(|k, _| !k.is_empty());
     m.best_ng.retain(|k, _| !k.is_empty());
     m.daily.retain(|k, _| !k.is_empty());

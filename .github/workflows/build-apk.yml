@@ -1,4 +1,4 @@
-name: Build Rust Android APK
+name: Build Rust Android APK & AAB
 
 on:
   push:
@@ -13,15 +13,24 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  ANDROID_COMPILE_SDK: "35"
+  ANDROID_BUILD_TOOLS: "35.0.0"
+  ANDROID_NDK_VERSION: "28.0.12433566"
 
 jobs:
-  build-apk:
-    name: Build APK (Rust + NDK + Gradle)
+  build-android:
+    name: Build APK & AAB (Rust + NDK r28 + Gradle)
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+
+      - name: Audit assets
+        run: python3 scripts/audit_assets.py
+
+      - name: Verify static invariants
+        run: python3 scripts/verify_static.py
 
       - name: Setup Java 17
         uses: actions/setup-java@v5
@@ -29,19 +38,22 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Configure Android SDK & NDK
+      - name: Configure Android SDK & NDK (r28+)
         run: |
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$SDK" >> $GITHUB_ENV
           SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          NDK_DIR=$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -z "$NDK_DIR" ]; then
-            "$SDKMANAGER" "ndk;26.3.11579264"
-            NDK_DIR="$SDK/ndk/26.3.11579264"
+
+          if [ ! -d "$SDK/platforms/android-${ANDROID_COMPILE_SDK}" ] || [ ! -d "$SDK/build-tools/${ANDROID_BUILD_TOOLS}" ]; then
+            "$SDKMANAGER" "platforms;android-${ANDROID_COMPILE_SDK}" "build-tools;${ANDROID_BUILD_TOOLS}"
           fi
-          if [ ! -d "$SDK/platforms/android-34" ] || [ ! -d "$SDK/build-tools/34.0.0" ]; then
-            "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
+
+          # Prefer installed NDK >= 28 for native 16 KB ELF LOAD alignment; otherwise install pinned r28.
+          NDK_DIR=$(ls -d "$SDK"/ndk/2[89].* "$SDK"/ndk/[3-9][0-9].* 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$NDK_DIR" ]; then
+            "$SDKMANAGER" "ndk;${ANDROID_NDK_VERSION}"
+            NDK_DIR="$SDK/ndk/${ANDROID_NDK_VERSION}"
           fi
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> $GITHUB_ENV
           echo "Using ANDROID_HOME=$SDK, ANDROID_NDK_HOME=$NDK_DIR"
@@ -71,7 +83,9 @@ jobs:
           cargo check --lib --locked
           cargo test --locked
 
-      - name: Build Rust Native Libraries (.so)
+      - name: Build Rust Native Libraries (.so, 16 KB page aligned)
+        env:
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
         run: |
           cargo ndk \
             -t arm64-v8a \
@@ -80,10 +94,36 @@ jobs:
             -o android/app/src/main/jniLibs \
             build --release --locked
 
+      - name: Verify 16 KB ELF LOAD alignment with llvm-readelf
+        run: |
+          READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          if [ ! -x "$READELF" ]; then
+            echo "ERROR: llvm-readelf not found at $READELF"
+            exit 1
+          fi
+          for ABI in arm64-v8a armeabi-v7a x86_64; do
+            SO="android/app/src/main/jniLibs/${ABI}/libminesweeper_apk.so"
+            if [ ! -f "$SO" ]; then
+              echo "ERROR: Missing $SO"
+              exit 1
+            fi
+            echo "=== $ABI ==="
+            ALIGNS=$("$READELF" -lW "$SO" | awk '/^\s*LOAD\s/ {print $NF}')
+            echo "$ALIGNS"
+            for A in $ALIGNS; do
+              VAL=$((A))
+              if [ "$VAL" -lt 16384 ]; then
+                echo "ERROR: $SO LOAD segment align $A (< 0x4000 / 16 KB)"
+                exit 1
+              fi
+            done
+          done
+          echo "All three ABIs satisfy >= 16 KB LOAD alignment."
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.9'
 
       # ---- 可选正式签名：Secrets 齐全才启用，否则构建 debug 包 ----
       - name: Detect signing secrets
@@ -102,26 +142,29 @@ jobs:
           mkdir -p android/app/keystore
           echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android/app/keystore/release.keystore
 
-      - name: Build Signed Release APK
+      - name: Build Signed Release APK & AAB
         if: steps.signing.outputs.enabled == 'true'
         working-directory: android
         env:
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle assembleRelease
+        run: gradle assembleRelease bundleRelease
 
       - name: Build Debug APK
         if: steps.signing.outputs.enabled != 'true'
         working-directory: android
         run: gradle assembleDebug
 
-      - name: Collect APKs
+      - name: Collect APKs & AAB
         run: |
           VER=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
           mkdir -p dist
           if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
             cp android/app/build/outputs/apk/release/app-release.apk "dist/MinesweeperRust-v${VER}-release.apk"
+          fi
+          if [ -f android/app/build/outputs/bundle/release/app-release.aab ]; then
+            cp android/app/build/outputs/bundle/release/app-release.aab "dist/MinesweeperRust-v${VER}-release.aab"
           fi
           if [ -f android/app/build/outputs/apk/debug/app-debug.apk ]; then
             cp android/app/build/outputs/apk/debug/app-debug.apk "dist/MinesweeperRust-v${VER}-debug.apk"
@@ -135,29 +178,28 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Artifact | Size |" >> $GITHUB_STEP_SUMMARY
           echo "|---|---|" >> $GITHUB_STEP_SUMMARY
-          for f in dist/MinesweeperRust-v*.apk; do
+          for f in dist/MinesweeperRust-v*.*; do
             [ -f "$f" ] || continue
             SZ=$(du -h "$f" | cut -f1)
             echo "| $(basename "$f") | $SZ |" >> $GITHUB_STEP_SUMMARY
           done
-          # 各 .so 体积（Native 库是 APK 体积大头，单独列出）
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Native libraries (.so)" >> $GITHUB_STEP_SUMMARY
           find android/app/src/main/jniLibs -name "*.so" -exec du -h {} \; \
             | while read -r sz path; do echo "- \`$(basename "$path")\` ($sz)"; done \
             >> $GITHUB_STEP_SUMMARY
-          # 构建耗时（GitHub 提供 step 时间，这里汇总关键步骤）
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "构建总耗时见上方各 step 的 Duration 列；Rust 交叉编译（cargo ndk）通常占大头。" >> $GITHUB_STEP_SUMMARY
-          RUST_V=$(cargo --version)
+          echo "### Assets total" >> $GITHUB_STEP_SUMMARY
+          du -sh android/app/src/main/assets 2>/dev/null || true >> $GITHUB_STEP_SUMMARY
+          RUST_V=$(cargo --version || true)
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Rust 工具链：$RUST_V" >> $GITHUB_STEP_SUMMARY
 
-      - name: Upload APK Artifact
+      - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: minesweeper-rust-apk
-          path: dist/MinesweeperRust-v*.apk
+          name: minesweeper-rust-android
+          path: dist/MinesweeperRust-v*.*
           retention-days: 30
           if-no-files-found: error
 
@@ -165,6 +207,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/MinesweeperRust-v*.apk
+          files: dist/MinesweeperRust-v*.*
           generate_release_notes: true
           fail_on_unmatched_files: true

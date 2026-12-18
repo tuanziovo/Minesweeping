@@ -1,0 +1,289 @@
+{
+  "version": 1,
+  "total": 15,
+  "lessons": [
+    {
+      "id": 1,
+      "slug": "basic_count",
+      "title": "基础计数：满雷即标旗",
+      "tip": "当数字等于周围未翻开格数时，这些格全部是雷。",
+      "highlight_links": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "diagram_asset": "docs/patterns/basic_count.webp"
+    },
+    {
+      "id": 2,
+      "slug": "basic_safe",
+      "title": "基础安全：满旗即排空",
+      "tip": "当数字周围的旗子数已等于数字本身，其余未翻开格全部安全。",
+      "highlight_links": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "diagram_asset": "docs/patterns/basic_safe.webp"
+    },
+    {
+      "id": 3,
+      "slug": "pat_1_1",
+      "title": "经典 1-1 定式",
+      "tip": "靠边出现相邻的 1-1 时，外侧第三格必然安全。",
+      "highlight_links": [
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "diagram_asset": "docs/patterns/pat_1_1.webp"
+    },
+    {
+      "id": 4,
+      "slug": "pat_1_2",
+      "title": "经典 1-2 定式",
+      "tip": "1-2 相邻且靠边时，2 独有的那一侧必为雷。",
+      "highlight_links": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "diagram_asset": "docs/patterns/pat_1_2.webp"
+    },
+    {
+      "id": 5,
+      "slug": "pat_1_2_1",
+      "title": "经典 1-2-1 定式",
+      "tip": "1-2-1 直线排列时，两颗雷必在两侧 1 的正前方，中间格安全。",
+      "highlight_links": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "diagram_asset": "docs/patterns/pat_1_2_1.webp"
+    },
+    {
+      "id": 6,
+      "slug": "pat_1_2_2_1",
+      "title": "经典 1-2-2-1 定式",
+      "tip": "两颗雷必在两个 2 的正前方，两侧 1 的外侧格安全。",
+      "highlight_links": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ],
+        [
+          1,
+          4
+        ]
+      ],
+      "diagram_asset": "docs/patterns/pat_1_2_2_1.webp"
+    },
+    {
+      "id": 7,
+      "slug": "subtraction_1",
+      "title": "集合减法入门",
+      "tip": "大数字区间减去被完全包含的小数字区间，差值决定剩余格属性。",
+      "highlight_links": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "diagram_asset": "docs/patterns/subtraction_1.webp"
+    },
+    {
+      "id": 8,
+      "slug": "subtraction_2",
+      "title": "高级减法：跨行包含",
+      "tip": "将两个相邻线索都视为未知格集合，再做差集消元。",
+      "highlight_links": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "diagram_asset": "docs/patterns/subtraction_2.webp"
+    },
+    {
+      "id": 9,
+      "slug": "pat_2_3_2",
+      "title": "经典 2-3-2 定式",
+      "tip": "两侧 2 与中间 3 的重叠区域可推导出唯一安全格与雷位。",
+      "highlight_links": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "diagram_asset": "docs/patterns/pat_2_3_2.webp"
+    },
+    {
+      "id": 10,
+      "slug": "pat_1_3_1",
+      "title": "经典 1-3-1 定式",
+      "tip": "角位与边位出现 1-3-1 时，外侧必有确定安全格。",
+      "highlight_links": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "diagram_asset": "docs/patterns/pat_1_3_1.webp"
+    },
+    {
+      "id": 11,
+      "slug": "equivalence",
+      "title": "等价替换法",
+      "tip": "将已标旗数从线索中扣除，把复杂数字化简为 1-1 / 1-2。",
+      "highlight_links": [
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "diagram_asset": "docs/patterns/equivalence.webp"
+    },
+    {
+      "id": 12,
+      "slug": "edge_constraint",
+      "title": "边角约束压缩",
+      "tip": "利用棋盘边界减少邻居数量，强制锁定雷位。",
+      "highlight_links": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "diagram_asset": "docs/patterns/edge_constraint.webp"
+    },
+    {
+      "id": 13,
+      "slug": "mine_count_1",
+      "title": "余雷计数（全局）",
+      "tip": "当全局剩余雷数等于边界候选格数时，所有剩余未知格全部是雷。",
+      "highlight_links": [
+        [
+          2,
+          2
+        ]
+      ],
+      "diagram_asset": "docs/patterns/mine_count_1.webp"
+    },
+    {
+      "id": 14,
+      "slug": "mine_count_2",
+      "title": "余雷计数（零余雷）",
+      "tip": "当某个连通分量已消耗完所有剩余雷时，隔离区全部安全。",
+      "highlight_links": [
+        [
+          2,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ],
+      "diagram_asset": "docs/patterns/mine_count_2.webp"
+    },
+    {
+      "id": 15,
+      "slug": "final_exam",
+      "title": "综合定式试炼",
+      "tip": "综合运用 1-2-1、集合减法与余雷计数完成整局无猜残局。",
+      "highlight_links": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ],
+        [
+          2,
+          2
+        ]
+      ],
+      "diagram_asset": "docs/patterns/final_exam.webp"
+    }
+  ]
+}

@@ -33,29 +33,24 @@ pub fn take_pending_file_import() -> Option<String> {
 pub fn copy_clipboard_android(text: &str) -> bool {
     #[cfg(target_os = "android")]
     {
-        let ctx = ndk_context::android_context();
-        let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
-            return false;
-        };
-        let Ok(mut env) = vm.attach_current_thread() else {
-            return false;
-        };
-        let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
-        let Ok(jtext) = env.new_string(text) else {
-            clear_jni_exception(&mut env);
-            return false;
-        };
-        let res = env.call_method(
-            &activity,
-            "copyToClipboard",
-            "(Ljava/lang/String;)V",
-            &[(&jtext).into()],
-        );
-        if res.is_err() {
-            clear_jni_exception(&mut env);
-            return false;
-        }
-        return true;
+        return super::jni_bridge::with_env(|env, activity| {
+            let Ok(jtext) = env.new_string(text) else {
+                clear_jni_exception(env);
+                return Some(false);
+            };
+            let res = env.call_method(
+                activity,
+                "copyToClipboard",
+                "(Ljava/lang/String;)V",
+                &[(&jtext).into()],
+            );
+            if res.is_err() {
+                clear_jni_exception(env);
+                return Some(false);
+            }
+            Some(true)
+        })
+        .unwrap_or(false);
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -68,31 +63,29 @@ pub fn copy_clipboard_android(text: &str) -> bool {
 pub fn read_clipboard_android() -> Option<String> {
     #[cfg(target_os = "android")]
     {
-        let ctx = ndk_context::android_context();
-        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
-        let mut env = vm.attach_current_thread().ok()?;
-        let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
-        let obj = match env
-            .call_method(&activity, "readFromClipboard", "()Ljava/lang/String;", &[])
-            .and_then(|v| v.l())
-        {
-            Ok(o) => o,
-            Err(_) => {
-                clear_jni_exception(&mut env);
+        return super::jni_bridge::with_env(|env, activity| {
+            let obj = match env
+                .call_method(activity, "readFromClipboard", "()Ljava/lang/String;", &[])
+                .and_then(|v| v.l())
+            {
+                Ok(o) => o,
+                Err(_) => {
+                    clear_jni_exception(env);
+                    return None;
+                }
+            };
+            if obj.is_null() {
                 return None;
             }
-        };
-        if obj.is_null() {
-            return None;
-        }
-        let jstr = jni::objects::JString::from(obj);
-        return match env.get_string(&jstr) {
-            Ok(s) => Some(s.into()),
-            Err(_) => {
-                clear_jni_exception(&mut env);
-                None
+            let jstr = jni::objects::JString::from(obj);
+            match env.get_string(&jstr) {
+                Ok(s) => Some(s.into()),
+                Err(_) => {
+                    clear_jni_exception(env);
+                    None
+                }
             }
-        };
+        });
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -104,29 +97,24 @@ pub fn read_clipboard_android() -> Option<String> {
 pub fn export_json_file_android(suggested_name: &str, json: &str) -> bool {
     #[cfg(target_os = "android")]
     {
-        let ctx = ndk_context::android_context();
-        let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
-            return false;
-        };
-        let Ok(mut env) = vm.attach_current_thread() else {
-            return false;
-        };
-        let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
-        let (Ok(jname), Ok(jjson)) = (env.new_string(suggested_name), env.new_string(json)) else {
-            clear_jni_exception(&mut env);
-            return false;
-        };
-        let res = env.call_method(
-            &activity,
-            "exportJsonToFile",
-            "(Ljava/lang/String;Ljava/lang/String;)V",
-            &[(&jname).into(), (&jjson).into()],
-        );
-        if res.is_err() {
-            clear_jni_exception(&mut env);
-            return false;
-        }
-        return true;
+        return super::jni_bridge::with_env(|env, activity| {
+            let (Ok(jname), Ok(jjson)) = (env.new_string(suggested_name), env.new_string(json)) else {
+                clear_jni_exception(env);
+                return Some(false);
+            };
+            let res = env.call_method(
+                activity,
+                "exportJsonToFile",
+                "(Ljava/lang/String;Ljava/lang/String;)V",
+                &[(&jname).into(), (&jjson).into()],
+            );
+            if res.is_err() {
+                clear_jni_exception(env);
+                return Some(false);
+            }
+            Some(true)
+        })
+        .unwrap_or(false);
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -139,19 +127,14 @@ pub fn export_json_file_android(suggested_name: &str, json: &str) -> bool {
 pub fn import_json_file_android() -> bool {
     #[cfg(target_os = "android")]
     {
-        let ctx = ndk_context::android_context();
-        let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
-            return false;
-        };
-        let Ok(mut env) = vm.attach_current_thread() else {
-            return false;
-        };
-        let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
-        if env.call_method(&activity, "importJsonFromFile", "()V", &[]).is_err() {
-            clear_jni_exception(&mut env);
-            return false;
-        }
-        return true;
+        return super::jni_bridge::with_env(|env, activity| {
+            if env.call_method(activity, "importJsonFromFile", "()V", &[]).is_err() {
+                clear_jni_exception(env);
+                return Some(false);
+            }
+            Some(true)
+        })
+        .unwrap_or(false);
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -251,7 +234,7 @@ pub fn is_active() -> bool {
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_com_minesweeper_game_MainActivity_onPlatformStateChanged(
+pub extern "system" fn Java_io_github_logicmine_sweep_MainActivity_onPlatformStateChanged(
     _env: jni::JNIEnv,
     _class: jni::objects::JClass,
     active: jni::sys::jboolean,
@@ -346,16 +329,11 @@ mod lifecycle_tests {
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn clear_jni_exception(env: &mut jni::JNIEnv) {
-    if env.exception_check().unwrap_or(false) {
-        let _ = env.exception_describe();
-        let _ = env.exception_clear();
-    }
-}
+pub(crate) use super::jni_bridge::clear_jni_exception;
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_com_minesweeper_game_MainActivity_canHandleSystemBack(
+pub extern "system" fn Java_io_github_logicmine_sweep_MainActivity_canHandleSystemBack(
     _env: jni::JNIEnv,
     _class: jni::objects::JClass,
 ) -> jni::sys::jboolean {
@@ -364,7 +342,7 @@ pub extern "system" fn Java_com_minesweeper_game_MainActivity_canHandleSystemBac
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_com_minesweeper_game_MainActivity_onSystemBackPressed(
+pub extern "system" fn Java_io_github_logicmine_sweep_MainActivity_onSystemBackPressed(
     _env: jni::JNIEnv,
     _class: jni::objects::JClass,
 ) -> jni::sys::jboolean {
@@ -379,7 +357,7 @@ pub extern "system" fn Java_com_minesweeper_game_MainActivity_onSystemBackPresse
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_com_minesweeper_game_MainActivity_onFileImportResult(
+pub extern "system" fn Java_io_github_logicmine_sweep_MainActivity_onFileImportResult(
     mut env: jni::JNIEnv,
     _class: jni::objects::JClass,
     content: jni::objects::JString,
