@@ -542,9 +542,7 @@ fn date_label(t: i64) -> String {
 // #sub 子页面：主题
 // ============================================================================
 
-/// 主题页交互结果。
-#[derive(Default)]
-
+/// 回放页交互结果。
 #[derive(Default)]
 pub struct ReplayResult {
     pub back: bool,
