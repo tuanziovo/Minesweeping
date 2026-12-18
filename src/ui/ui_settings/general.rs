@@ -108,7 +108,13 @@ pub fn draw_settings(
     let pressed_inside =
         body.rect_contains_pointer(content_rect) && ctx.input(|i| i.pointer.any_down());
     let max_scroll = (last_total - content_rect.height()).max(0.0);
-    inertial_scroll_step(ctx, &drag, wheel_dy, pressed_inside, &mut scroll, &mut vel, max_scroll);
+    if is_number_keypad_open(ctx) {
+        // 键盘弹窗盖在设置页上：保持底层控件静止，避免下一次点按命中漂移。
+        vel = 0.0;
+        scroll = scroll.clamp(0.0, max_scroll);
+    } else {
+        inertial_scroll_step(ctx, &drag, wheel_dy, pressed_inside, &mut scroll, &mut vel, max_scroll);
+    }
     ctx.data_mut(|d| d.insert_temp(vel_id, vel));
     let base_y = content_top - scroll;
     let mut y = base_y;
@@ -953,7 +959,11 @@ pub fn is_number_keypad_open(ctx: &egui::Context) -> bool {
 
 /// 关闭并清理内置数字键盘弹窗状态（离开设置页时调用）。
 pub fn close_number_keypad(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.remove::<NumberKeypadState>(egui::Id::new(NUMBER_KEYPAD_KEY)));
+    ctx.data_mut(|d| {
+        d.remove::<NumberKeypadState>(egui::Id::new(NUMBER_KEYPAD_KEY));
+        d.insert_temp(egui::Id::new("settings_scroll_vel"), 0.0_f32);
+        d.insert_temp(egui::Id::new("nk_modal_scroll_vel"), 0.0_f32);
+    });
     crate::ui::md3::reset_enter_anim(ctx, "nk_enter");
 }
 
@@ -965,6 +975,9 @@ pub fn open_number_keypad(
     allow_decimal: bool,
 ) {
     ctx.data_mut(|d| {
+        // 打开弹窗时清掉底层页面与上次键盘残留的惯性速度，避免点按命中漂移。
+        d.insert_temp(egui::Id::new("settings_scroll_vel"), 0.0_f32);
+        d.insert_temp(egui::Id::new("nk_modal_scroll_vel"), 0.0_f32);
         d.insert_temp(
             egui::Id::new(NUMBER_KEYPAD_KEY),
             NumberKeypadState {
@@ -1308,4 +1321,60 @@ fn draw_number_keypad_modal(
     }
     ctx.data_mut(|d| d.insert_temp(id, st));
     false
+}
+
+#[cfg(test)]
+mod keypad_tests {
+    use super::*;
+    use crate::platform::android_input::NumberField;
+
+    #[test]
+    fn apply_number_field_reclamps_mines_and_rounds_noguess_time() {
+        let mut s = Settings::default();
+        s.custom_rows = 20;
+        s.custom_cols = 20;
+        s.custom_mines = 300;
+        assert!(apply_number_field_str(&mut s, NumberField::CustomRows, "5"));
+        assert_eq!(s.custom_rows, 5);
+        // 5 * 20 - 9 = 91
+        assert_eq!(s.custom_mines, 91);
+
+        assert!(apply_number_field_str(&mut s, NumberField::CustomCols, "3"));
+        assert_eq!(s.custom_cols, 5);
+        assert_eq!(s.custom_mines, 5 * 5 - 9);
+
+        assert!(apply_number_field_str(&mut s, NumberField::NoGuessTime, "12.34"));
+        assert!((s.noguess_time_seconds - 12.3).abs() < 1e-4);
+        assert!(apply_number_field_str(&mut s, NumberField::NoGuessTime, "99"));
+        assert!((s.noguess_time_seconds - 30.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn push_keypad_char_handles_replace_leading_zero_and_decimals() {
+        let mut st = NumberKeypadState {
+            field: NumberField::NoGuessTime,
+            title: "t".into(),
+            buf: "6.0".into(),
+            allow_decimal: true,
+            replace_on_next_digit: true,
+        };
+        push_keypad_char(&mut st, '.');
+        assert_eq!(st.buf, "0.");
+        assert!(!st.replace_on_next_digit);
+        push_keypad_char(&mut st, '5');
+        push_keypad_char(&mut st, '.'); // second dot ignored
+        assert_eq!(st.buf, "0.5");
+
+        let mut int_st = NumberKeypadState {
+            field: NumberField::CustomRows,
+            title: "r".into(),
+            buf: "0".into(),
+            allow_decimal: false,
+            replace_on_next_digit: false,
+        };
+        push_keypad_char(&mut int_st, '.'); // ignored for integer
+        push_keypad_char(&mut int_st, '1');
+        push_keypad_char(&mut int_st, '6');
+        assert_eq!(int_st.buf, "16");
+    }
 }
