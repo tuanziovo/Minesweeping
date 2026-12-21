@@ -318,7 +318,14 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
         </section>
         <section class="settings-section">
           <div class="settings-label">其他</div>
-          <div style="padding:0 16px 14px"><button class="btn" id="btn-reset-settings" style="width:100%;justify-content:center;color:var(--err);border-color:var(--err)">重置所有设置</button></div>
+          <div style="padding:0 16px 14px;display:flex;flex-direction:column;gap:8px">
+            <div style="display:flex;gap:8px">
+              <button class="btn" id="btn-export-data" style="flex:1;justify-content:center">导出数据</button>
+              <button class="btn" id="btn-import-data" style="flex:1;justify-content:center">导入数据</button>
+              <input type="file" id="import-data-file" accept="application/json,.json" hidden>
+            </div>
+            <button class="btn" id="btn-reset-settings" style="width:100%;justify-content:center;color:var(--err);border-color:var(--err)">重置所有设置</button>
+          </div>
         </section>
       </div>
     </div>
@@ -373,7 +380,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
   const DIFFS = { easy: { rows: 9, cols: 9, mines: 10 }, medium: { rows: 16, cols: 16, mines: 40 }, hard: { rows: 16, cols: 30, mines: 99 }, custom: { rows: 12, cols: 16, mines: 20 }, screen: { rows: 16, cols: 16, mines: 40 } };
   const ENUMS = { difficulty: ["easy", "medium", "hard", "custom", "screen"], mode: ["traditional", "noguess"], actionMode: ["normal", "swap"] };
   const ARROWS = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
-  const SETTINGS_KEY = "minesweeper_settings", META_KEY = "minesweeper_meta", THEME_KEY = "minesweeper_theme";
+  const SETTINGS_KEY = "minesweeper_settings", META_KEY = "minesweeper_meta", THEME_KEY = "minesweeper_theme", SAVE_KEY = "minesweeper_save";
   const SOLVER_LIMITS = { maxVars: 22, maxSolutions: 6e4 };
   const PERSIST_BITS = ["kb-focus", "hint-flash"];
   const TRANSIENT_BITS = [...PERSIST_BITS, "anim-flag", "anim-unflag", "anim-reveal"];
@@ -433,7 +440,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     touch: null, currentCell: null, mouseCell: null, chord: null, snap: null,
     audio: null, confirmReset: null, settingsPaused: false, hiddenPaused: false, homePaused: false,
     panFrame: 0, darkManual: false, wave: null, waveToken: 0, rngSeed: null,
-    timers: { save: null, modal: null, resize: null, toast: null, longPress: null, ignoreMouse: null },
+    timers: { save: null, gameSave: null, modal: null, resize: null, toast: null, longPress: null, ignoreMouse: null },
   };
 
   // Viewport height sync for mobile virtual keyboard / URL bar
@@ -881,6 +888,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
 
   function newGame() {
     recordSettlementIfNeeded();
+    clearSavedGame();
     if (R.audio) playFeedback("newgame");
     hideToast(); stopWave(); abortWorkers(); abortHint();
     G.hintBusy = false; dom.warning.hidden = true; clearTimer("modal");
@@ -924,7 +932,6 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
       this.row = r; this.col = c; this.idx = r * cols + c;
       this.mask = 0; this.num = 0; this.starts = null; this.spill = false;
     }
-    contains(name) { return !!(this.mask & (MASK[name] || 0)); }
     add(...names) { for (const n of names) this.setBit(MASK[n], true); }
     remove(...names) { for (const n of names) this.setBit(MASK[n], false); }
     setBit(bit, on, animSet = R.animating, dirtySet = R.dirty, onDirty = schedulePaint) {
@@ -1541,6 +1548,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     if (wasOver) syncAllCells();
     updateCounters(); syncUndoButtons(); playFeedback("undo");
     captureReplayStep("撤销", false, G.keyboardRow, G.keyboardCol);
+    scheduleGameSave();
   }
   function syncUndoButtons() { const en = canUndo(); dom.undoTop.disabled = !en; dom.undoModal.disabled = !en; }
 
@@ -1567,7 +1575,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
   function startReplay() {
     if (!G.board.length) return;
     G.replay = {
-      v: 1, r: G.rows, c: G.cols, n: G.mines,
+      r: G.rows, c: G.cols,
       b: G.board.flat().map((v) => (v === -1 ? "m" : String(v))).join(""),
       steps: [{ t: 0, a: "开始", c: "" }], track: [], _last: new Uint8Array(G.rows * G.cols),
     };
@@ -1611,6 +1619,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     }
     updateCounters();
     captureReplayStep("标记", true, r, c);
+    scheduleGameSave();
   }
   async function revealCell(r, c) {
     if (G.flagged[r][c] || G.revealed[r][c] || G.placing) return;
@@ -1655,6 +1664,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     if (q.length) playFeedback("reveal", { count: q.length, value: G.board[q[0][0]][q[0][1]] });
     runWave(q, ox, oy);
     captureReplayStep("翻开", true, ox, oy);
+    scheduleGameSave();
     return false;
   }
   function placeTraditionalBoard(sr, sc) {
@@ -1834,13 +1844,13 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
       return eqs.filter((e) => e.variables.size > 0).map((e) => ({ need: e.need, variables: [...e.variables] }));
     }
     const toRC = (k, cols) => [Math.floor(k / cols), k % cols];
-    function analyze(board, rev, flg, rows, cols, maxVars, maxSol, withProbs, reduce) {
+    function analyze(board, rev, flg, rows, cols, maxVars, maxSol, withProbs) {
       const built = buildCons(board, rev, flg, rows, cols);
       if (!built) return { safe: [], mines: [], invalid: true, probs: [], frontierKeys: [] };
       const { keys } = built;
       if (!keys.length) return { safe: [], mines: [], invalid: false, probs: [], frontierKeys: [] };
       const fixed = new Uint8Array(keys.length), safe = new Set(), mines = new Set(), probs = new Map();
-      const cons = withProbs || reduce ? reduceSubsets(keys.length, built.constraints, fixed, safe, mines) : built.constraints;
+      const cons = reduceSubsets(keys.length, built.constraints, fixed, safe, mines);
       const skipped = [];
       let timedOut = false;
       for (const comp of components(keys.length, cons, fixed)) {
@@ -1917,7 +1927,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
           }
         }
         if (prog) continue;
-        const res = analyze(board, rev, flg, rows, cols, maxVars, maxSol, false, true);
+        const res = analyze(board, rev, flg, rows, cols, maxVars, maxSol, false);
         if (res.invalid) return false;
         for (const [r, c] of res.mines) prog = doFlag(r, c) || prog;
         for (const [r, c] of res.safe) { if (!doOpen(r, c)) return false; prog = true; }
@@ -1944,7 +1954,6 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
         };
         return void step();
       }
-      self.postMessage({ id: d.id, result: isSolvable(d.board, d.rows, d.cols, d.mines, d.startRow, d.startCol, d.maxVars, d.maxSolutions) });
     };
   }
 
@@ -2118,12 +2127,13 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
   }
 
   // Settlement & End Modal
-  function ensureSettlement() { return G.settlement || (G.settlement = { cheated: G.cheated, undoUsed: G.undoUsed, recorded: false }); }
+  function ensureSettlement() { return G.settlement || (G.settlement = { cheated: G.cheated, recorded: false }); }
   function recordSettlementIfNeeded() { const s = G.settlement; if (G.gameOver && s && !s.recorded) { s.recorded = true; window.MineHome?.onEnd?.(s.win); } }
   function checkWin() { if (G.revealedCount >= G.nonMineCount) endGame(true); }
   function endGame(win, boomR = -1, boomC = -1) {
     ensureSettlement().win = win;
     G.gameOver = true;
+    clearSavedGame();
     syncUndoButtons();
     if (G.timer) setElapsed(performance.now() - G.timerStart);
     stopTimer(); renderTimer();
@@ -2287,6 +2297,189 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     if (cell) { cell.add("kb-focus"); scrollCellIntoView(cell, 40); }
   }
 
+  // Ongoing game auto-save & restore
+  function clearSavedGame() { clearTimer("gameSave"); store.remove(SAVE_KEY); }
+  function saveGameNow() {
+    clearTimer("gameSave");
+    if (G.firstClick || G.gameOver || G.placing || !G.board.length) return;
+    if (G.timer) setElapsed(performance.now() - G.timerStart);
+    const bits = [];
+    for (let r = 0; r < G.rows; r++) for (let c = 0; c < G.cols; c++) {
+      bits.push((G.revealed[r][c] ? 1 : 0) | (G.flagged[r][c] ? 2 : 0) | (G.questioned[r][c] ? 4 : 0));
+    }
+    const payload = {
+      v: 1,
+      difficulty: G.difficulty, mode: G.mode,
+      rows: G.rows, cols: G.cols, mines: G.mines,
+      b: G.board.flat().map((v) => (v === -1 ? "m" : String(v))).join(""),
+      bits,
+      flagCount: G.flagCount, revealedCount: G.revealedCount, nonMineCount: G.nonMineCount,
+      timeMs: Math.round(G.timeMs || 0),
+      bv3: G.bv3, usefulClicks: G.usefulClicks, hintsUsed: G.hintsUsed,
+      cheated: !!G.cheated, undoUsed: !!G.undoUsed, noguessFallback: !!G.noguessFallback,
+      run: MineHome.run ? { ...MineHome.run } : null,
+      rngSeed: R.rngSeed ?? null,
+    };
+    store.set(SAVE_KEY, JSON.stringify(payload));
+  }
+  function scheduleGameSave() {
+    if (G.firstClick || G.gameOver || G.placing) return;
+    clearTimer("gameSave");
+    R.timers.gameSave = setTimeout(saveGameNow, 300);
+  }
+  function restoreSavedGame() {
+    const raw = store.get(SAVE_KEY);
+    if (!raw) return false;
+    const sv = parseJson(raw);
+    if (sv.v !== 1 || !Number.isInteger(sv.rows) || !Number.isInteger(sv.cols) || sv.rows < 5 || sv.rows > 100 || sv.cols < 5 || sv.cols > 100) return clearSavedGame(), false;
+    const n = sv.rows * sv.cols;
+    if (typeof sv.b !== "string" || sv.b.length !== n || !/^[0-8m]+$/.test(sv.b) || !Array.isArray(sv.bits) || sv.bits.length !== n) return clearSavedGame(), false;
+    const board = grid2D(sv.rows, sv.cols, 0), revealed = grid2D(sv.rows, sv.cols, false), flagged = grid2D(sv.rows, sv.cols, false), questioned = grid2D(sv.rows, sv.cols, false);
+    let fl = 0, rv = 0, mn = 0;
+    for (let r = 0, i = 0; r < sv.rows; r++) for (let c = 0; c < sv.cols; c++, i++) {
+      const ch = sv.b[i];
+      board[r][c] = ch === "m" ? (mn++, -1) : +ch;
+      const b = sv.bits[i] | 0;
+      if (b & 1) { revealed[r][c] = true; rv++; }
+      else if (b & 2) { flagged[r][c] = true; fl++; }
+      else if (b & 4) questioned[r][c] = true;
+    }
+    const diff = (validOpt("difficulty", sv.difficulty) || sv.difficulty === "daily" || sv.difficulty === "camp") ? sv.difficulty : "medium";
+    const mode = validOpt("mode", sv.mode) ? sv.mode : "traditional";
+    if (diff === "daily" || diff === "camp") {
+      MineHome.base = G.difficulty; MineHome.baseMode = G.mode;
+      DIFFS[diff] = { rows: sv.rows, cols: sv.cols, mines: mn };
+      MineHome.run = isObj(sv.run) ? sv.run : { key: diff };
+      R.rngSeed = Number.isFinite(sv.rngSeed) ? sv.rngSeed : null;
+    } else {
+      MineHome.run = null; R.rngSeed = null;
+    }
+    G.difficulty = diff; setSetting("mode", mode, false);
+    Object.assign(G, {
+      rows: sv.rows, cols: sv.cols, mines: mn,
+      board, revealed, flagged, questioned,
+      flagCount: fl, revealedCount: rv, nonMineCount: n - mn,
+      firstClick: false, placing: false, gameOver: false,
+      undo: [], hinted: [], settlement: null,
+      bv3: Number.isFinite(sv.bv3) ? sv.bv3 : 0,
+      usefulClicks: Number.isFinite(sv.usefulClicks) ? sv.usefulClicks : 0,
+      hintsUsed: Number.isFinite(sv.hintsUsed) ? sv.hintsUsed : 0,
+      cheated: !!sv.cheated, undoUsed: !!sv.undoUsed, noguessFallback: !!sv.noguessFallback,
+      keyboardRow: -1, keyboardCol: -1, replay: null, gameId: G.gameId + 1,
+    });
+    setElapsed(Math.max(0, Number(sv.timeMs) || 0));
+    stopTimer(); resetPan(); clearTouchState(); layoutBoard(); buildCells(); updateCounters(); syncUndoButtons();
+    startReplay();
+    R.homePaused = true;
+    return true;
+  }
+
+  // JSON Export / Import (aligned with Rust export_all_compat / import_all_compat)
+  function buildSettingsPayload() {
+    const special = G.difficulty === "camp" || G.difficulty === "daily";
+    return {
+      difficulty: special ? window.MineHome?.base || "medium" : G.difficulty,
+      mode: special ? window.MineHome?.baseMode || "traditional" : G.mode,
+      actionMode: G.actionMode,
+      dark: R.darkManual ? document.body.classList.contains("dark") : undefined,
+      soundEnabled: G.soundEnabled,
+      questionMarkEnabled: G.questionMarkEnabled,
+      customRows: DIFFS.custom.rows, customCols: DIFFS.custom.cols, customMines: DIFFS.custom.mines,
+      noguessTimeSeconds: G.noguessTimeSeconds, longPressDelay: G.longPressDelay,
+    };
+  }
+  function exportAllData() {
+    const data = {
+      version: 1,
+      settings: buildSettingsPayload(),
+      meta,
+      theme: { ...themeState },
+    };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `minesweeper-backup-${todayStr()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("已导出备份 JSON", 2000);
+  }
+  function applyImportedSettings(sv) {
+    if (!isObj(sv)) return false;
+    const mapped = {
+      difficulty: sv.difficulty,
+      mode: sv.mode,
+      actionMode: sv.actionMode ?? sv.action_mode,
+      dark: sv.dark,
+      soundEnabled: sv.soundEnabled ?? sv.sound_enabled,
+      questionMarkEnabled: sv.questionMarkEnabled ?? sv.question_mark_enabled,
+      customRows: sv.customRows ?? sv.custom_rows,
+      customCols: sv.customCols ?? sv.custom_cols,
+      customMines: sv.customMines ?? sv.custom_mines,
+      noguessTimeSeconds: sv.noguessTimeSeconds ?? sv.noguess_time_seconds,
+      longPressDelay: sv.longPressDelay ?? sv.long_press_delay_ms,
+    };
+    if (mapped.dark !== undefined) { R.darkManual = true; setDark(!!mapped.dark); }
+    if (mapped.soundEnabled !== undefined) { G.soundEnabled = !!mapped.soundEnabled; $("toggle-sound").checked = G.soundEnabled; }
+    if (mapped.questionMarkEnabled !== undefined) { G.questionMarkEnabled = !!mapped.questionMarkEnabled; $("toggle-question").checked = G.questionMarkEnabled; }
+    if (mapped.longPressDelay !== undefined) syncLongPressUI(clampDelay(mapped.longPressDelay));
+    if (mapped.noguessTimeSeconds !== undefined) syncNgTimeUI(clampNgSec(mapped.noguessTimeSeconds, 6));
+    syncCustomInputs(Object.assign(DIFFS.custom, sanitizeBoardCfg({ rows: mapped.customRows ?? DIFFS.custom.rows, cols: mapped.customCols ?? DIFFS.custom.cols, mines: mapped.customMines ?? DIFFS.custom.mines }, DIFFS.custom)));
+    ["difficulty", "mode", "actionMode"].forEach((k) => { if (validOpt(k, mapped[k])) setSetting(k, mapped[k], false); });
+    saveSettings();
+    return true;
+  }
+  function applyImportedMeta(mv) {
+    if (!isObj(mv)) return false;
+    for (const k of ["played", "wins", "ng", "clean", "camp"]) if (Number.isFinite(mv[k])) meta[k] = Math.max(0, Math.floor(mv[k]));
+    meta.camp = clamp(meta.camp, 0, 8);
+    for (const k of ["best", "bestNg", "daily", "ach"]) if (isObj(mv[k])) {
+      for (const j in mv[k]) if (Number.isFinite(mv[k][j])) meta[k][j] = mv[k][j];
+    }
+    if (isObj(mv.mp)) for (const k of ["t", "n"]) {
+      if (Array.isArray(mv.mp[k]) && mv.mp[k].length === 2 && mv.mp[k].every(Number.isFinite)) meta.mp[k] = mv.mp[k].slice();
+    }
+    if (Array.isArray(mv.hist)) meta.hist = mv.hist.filter((e) => isObj(e) && Number.isFinite(e.t)).slice(0, 200);
+    saveMeta();
+    return true;
+  }
+  function applyImportedTheme(tv) {
+    if (!isObj(tv)) return false;
+    const p = tv.preset;
+    if (typeof p === "string" && PRESETS.some((x) => x[0] === p)) themeState.preset = p;
+    const ch = tv.custom !== undefined ? tv.custom : tv.custom_hex;
+    if (ch !== undefined) themeState.custom = typeof ch === "string" && /^#[0-9a-fA-F]{6}$/.test(ch) ? ch : null;
+    if (typeof tv.amoled === "boolean") themeState.amoled = tv.amoled;
+    const nm = tv.nums === "colorblind" ? "cb" : tv.nums === "high_contrast" ? "hc" : tv.nums;
+    if (["classic", "cb", "hc"].includes(nm)) themeState.nums = nm;
+    applyThemeCss();
+    saveTheme();
+    return true;
+  }
+  function importAllDataText(text) {
+    let val;
+    try { val = JSON.parse(String(text || "").trim()); } catch { return showToast("导入失败：JSON 格式无效", 2400); }
+    if (!isObj(val)) return showToast("导入失败：内容必须是 JSON 对象", 2400);
+    let hit = [];
+    if (isObj(val.settings) || isObj(val.meta) || isObj(val.theme)) {
+      if (applyImportedSettings(val.settings)) hit.push("设置");
+      if (applyImportedMeta(val.meta)) hit.push("战绩");
+      if (applyImportedTheme(val.theme)) hit.push("主题");
+    } else if ("played" in val || "hist" in val || "best" in val || "mp" in val) {
+      if (applyImportedMeta(val)) hit.push("战绩");
+    } else if ("difficulty" in val || "customRows" in val || "custom_rows" in val || "longPressDelay" in val || "long_press_delay_ms" in val) {
+      if (applyImportedSettings(val)) hit.push("设置");
+    } else if ("preset" in val || "custom" in val || "custom_hex" in val || "nums" in val || "appearance" in val) {
+      if (applyImportedTheme(val)) hit.push("主题");
+    }
+    if (!hit.length) return showToast("未识别的数据格式", 2400);
+    MineHome.sync();
+    if (!MineHome.open && $("sub").classList.contains("show")) MineHome.paint();
+    showToast("已导入：" + hit.join("、"), 2200);
+  }
+
   function bindEvents() {
     const clicks = {
       "btn-newgame": () => {
@@ -2302,6 +2495,8 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
       "btn-undo-topbar": performUndo,
       "btn-hint": requestHint,
       "btn-apply-custom": () => { applyCustomInputs({ selectDifficulty: true }); R.snap = null; dom.settings.classList.remove("show"); if (MineHome.open) { R.homePaused = false; MineHome.close(); } newGame(); },
+      "btn-export-data": exportAllData,
+      "btn-import-data": () => $("import-data-file")?.click(),
       "btn-reset-settings"() {
         if (R.confirmReset) { clearTimeout(R.confirmReset); R.confirmReset = null; this.textContent = "重置所有设置"; return resetAllSettings(); }
         this.textContent = "再点一次确认重置";
@@ -2315,6 +2510,12 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     $("longpress-delay").addEventListener("input", (e) => { syncLongPressUI(e.target.value); scheduleSave(); });
     ["input", "blur"].forEach((ev) => $("noguess-time-seconds").addEventListener(ev, (e) => onNgTimeInput(e.target, ev === "blur")));
     ["c-rows", "c-cols", "c-mines"].forEach((id) => $(id).addEventListener("input", updateDensityHint));
+    $("import-data-file")?.addEventListener("change", (e) => {
+      const f = e.target.files?.[0];
+      e.target.value = "";
+      if (!f) return;
+      f.text().then(importAllDataText, () => showToast("读取文件失败", 2200));
+    });
     dom.settings.addEventListener("click", (e) => {
       const opt = e.target.closest("[data-set]");
       opt ? setSetting(opt.dataset.set, opt.dataset.val) : e.target === e.currentTarget && closeSettings();
@@ -2323,12 +2524,12 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("click", (e) => { if (e.detail) e.target.closest?.("button")?.blur(); });
     addEventListener("resize", () => { clearTimer("resize"); R.timers.resize = setTimeout(() => layoutBoard(true), 100); });
-    addEventListener("pagehide", () => { if (R.timers.save) { clearTimer("save"); saveSettings(); } R.audio?.close(); });
+    addEventListener("pagehide", () => { if (R.timers.save) { clearTimer("save"); saveSettings(); } saveGameNow(); R.audio?.close(); });
     bindAreaGestures();
   }
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => { if (!R.darkManual) setDark(e.matches); });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { if (G.timer && !G.gameOver) { setElapsed(performance.now() - G.timerStart); stopTimer(); R.hiddenPaused = true; } }
+    if (document.hidden) { if (G.timer && !G.gameOver) { setElapsed(performance.now() - G.timerStart); stopTimer(); R.hiddenPaused = true; } saveGameNow(); }
     else if (R.hiddenPaused) {
       R.hiddenPaused = false;
       if (!G.timer && !G.gameOver && !G.firstClick && !G.placing && !R.settingsPaused && !R.homePaused && !dom.settings.classList.contains("show")) startTimer();
@@ -2342,7 +2543,6 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
   if (!isObj(meta.mp)) meta.mp = {};
   for (const k of ["t", "n"]) if (!Array.isArray(meta.mp[k]) || meta.mp[k].length !== 2 || !meta.mp[k].every(Number.isFinite)) meta.mp[k] = [0, 0];
   meta.hist = (Array.isArray(meta.hist) ? meta.hist : []).filter((e) => isObj(e) && Number.isFinite(e.t)).slice(0, 200);
-  delete meta.lessons;
   meta.camp = clamp(Math.floor(meta.camp), 0, 8);
   for (const k of ["best", "bestNg", "daily"]) for (const j in meta[k]) if (!Number.isFinite(meta[k][j])) delete meta[k][j];
   const saveMeta = () => {
@@ -3181,7 +3381,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
   applyThemeCss(false);
   loadSettings();
   bindEvents();
-  newGame();
+  if (!restoreSavedGame()) newGame();
   MineHome.diff0 = G.difficulty;
   MineHome.render();
   syncThemeMeta();

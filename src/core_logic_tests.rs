@@ -476,7 +476,7 @@ fn timer_stop_freezes_elapsed() {
 #[test]
 fn hint_before_first_click_rejected() {
     let mut g = game_traditional(9, 9, 10);
-    g.request_hint(&settings(), &mut audio(), &mut meta());
+    g.request_hint();
     assert!(g.toast_msg.is_some(), "首触前用提示应有提示文案");
     let (msg, _) = g.toast_msg.clone().unwrap();
     assert!(msg.contains("先翻开"), "提示文案应对齐网页版");
@@ -487,7 +487,7 @@ fn hint_after_game_over_rejected() {
     let mut g = game_traditional(9, 9, 10);
     g.first_click = false; // 跳过「首触前」分支，直达终局分支
     g.game_over = true;
-    g.request_hint(&settings(), &mut audio(), &mut meta());
+    g.request_hint();
     let (msg, _) = g.toast_msg.clone().unwrap();
     assert!(msg.contains("已结束"));
 }
@@ -502,7 +502,7 @@ fn hint_with_wrong_flag_marks_cheated() {
         g.revealed[i] = true;
     }
     g.flagged[0] = true; // 旗插在非雷上
-    g.request_hint(&settings(), &mut audio(), &mut meta());
+    g.request_hint();
     assert!(g.cheated && g.hints_used == 1, "错旗提示应计 cheated + hintsUsed");
     let (msg, _) = g.toast_msg.clone().unwrap();
     assert!(msg.contains("旗子插错了"), "提示文案应对齐网页版");

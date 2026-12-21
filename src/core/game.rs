@@ -17,9 +17,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 pub struct UndoSnapshot {
-    pub revealed: Vec<bool>,
-    pub flagged: Vec<bool>,
-    pub questioned: Vec<bool>,
+    pub bits: Vec<u8>,
     pub flag_count: usize,
     pub revealed_count: usize,
     pub mines: usize,
@@ -580,7 +578,10 @@ impl GameState {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.first_click && !self.placing && !self.undo.is_empty()
+        !self.first_click
+            && !self.placing
+            && !(self.game_over && self.settlement.as_ref().is_some_and(|s| s.win))
+            && !self.undo.is_empty()
     }
 
     /// 测试专用：暴露撤销快照入栈，用于验证 50 步上限等不变量。
@@ -593,10 +594,15 @@ impl GameState {
         if self.first_click {
             return;
         }
+        let bits = (0..self.revealed.len())
+            .map(|i| {
+                u8::from(self.revealed[i])
+                    | (u8::from(self.flagged[i]) << 1)
+                    | (u8::from(self.questioned[i]) << 2)
+            })
+            .collect();
         let snap = UndoSnapshot {
-            revealed: self.revealed.clone(),
-            flagged: self.flagged.clone(),
-            questioned: self.questioned.clone(),
+            bits,
             flag_count: self.flag_count,
             revealed_count: self.revealed_count,
             mines: self.mines,
@@ -636,9 +642,13 @@ impl GameState {
         }
         self.cheated = true;
         self.undo_used = true;
-        self.revealed = u.revealed;
-        self.flagged = u.flagged;
-        self.questioned = u.questioned;
+        for (i, &b) in u.bits.iter().enumerate() {
+            if i < self.revealed.len() {
+                self.revealed[i] = (b & 1) != 0;
+                self.flagged[i] = (b & 2) != 0;
+                self.questioned[i] = (b & 4) != 0;
+            }
+        }
         self.flag_count = u.flag_count;
         self.revealed_count = u.revealed_count;
         self.mines = u.mines;
@@ -1311,7 +1321,7 @@ impl GameState {
         is_new_record
     }
 
-    pub fn request_hint(&mut self, _settings: &Settings, _audio: &mut AudioEngine, _meta: &mut MetaData) {
+    pub fn request_hint(&mut self) {
         if self.first_click {
             self.show_toast("先翻开一格再用提示", 1800);
             return;

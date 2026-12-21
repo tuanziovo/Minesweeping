@@ -489,8 +489,7 @@ impl MinesweeperApp {
             }
         }
         if hint {
-            self.game
-                .request_hint(&self.settings, &mut self.audio, &mut self.meta);
+            self.game.request_hint();
         }
         if self.game.game_over || self.game.placing {
             return;
@@ -726,8 +725,7 @@ impl MinesweeperApp {
         .clicked()
             && hint_ok
         {
-            self.game
-                .request_hint(&self.settings, &mut self.audio, &mut self.meta);
+            self.game.request_hint();
         }
 
         // 撤销（描边箭头图标）

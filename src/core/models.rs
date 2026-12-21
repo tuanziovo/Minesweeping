@@ -56,13 +56,6 @@ pub enum GameMode {
 }
 
 impl GameMode {
-    pub fn short_code(self) -> &'static str {
-        match self {
-            GameMode::Traditional => "t",
-            GameMode::NoGuess => "n",
-        }
-    }
-
     pub fn display_name(self) -> &'static str {
         match self {
             GameMode::Traditional => "传统",

@@ -212,14 +212,21 @@ impl ReplayPlayer {
         let ch = &self.steps_changes[step_idx];
         let act = &self.steps_actions[step_idx];
         let pos = self.steps_pos[step_idx];
+        if act == "撤销" {
+            self.wrong_flags.fill(false);
+            self.exploded_idx = None;
+        }
         if !ch.is_empty() {
             for tok in ch.split(',') {
                 if let Some((i_str, v_str)) = tok.split_once(':') {
                     if let (Ok(i), Ok(v)) = (usize::from_str_radix(i_str, 36), v_str.parse::<u8>()) {
                         if i < self.state.len() && v <= 3 {
                             self.state[i] = v;
-                            if v == 0 {
+                            if v != 2 {
                                 self.wrong_flags[i] = false;
+                            }
+                            if v != 1 && self.exploded_idx == Some(i) {
+                                self.exploded_idx = None;
                             }
                         }
                     }

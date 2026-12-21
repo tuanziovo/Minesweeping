@@ -59,40 +59,48 @@ pub fn gen_board(
 ) -> Vec<i8> {
     let total = rows * cols;
     let mut b = vec![0i8; total];
-    let mut safe = vec![false; total];
-    safe[sr * cols + sc] = true;
-    neighbors(sr, sc, rows, cols, |r, c| {
-        safe[r * cols + c] = true;
-    });
-    let safe_count = safe.iter().filter(|&&x| x).count();
-    let need = mines.min(total.saturating_sub(safe_count));
+    let is_safe = |k: usize| {
+        let r = k / cols;
+        let c = k % cols;
+        r.abs_diff(sr) <= 1 && c.abs_diff(sc) <= 1
+    };
+    let safe_r = (sr + 1).min(rows - 1) - sr.saturating_sub(1) + 1;
+    let safe_c = (sc + 1).min(cols - 1) - sc.saturating_sub(1) + 1;
+    let need = mines.min(total.saturating_sub(safe_r * safe_c));
 
-    let mut picked = Vec::with_capacity(need);
-    if let Some(ref mut rng) = seeded {
-        let mut pool: Vec<usize> = (0..total).collect();
-        for i in (1..total).rev() {
-            let j = (rng.next_f64() * ((i + 1) as f64)).floor() as usize;
-            pool.swap(i, j);
-        }
-        for &k in &pool {
-            if !safe[k] {
-                picked.push(k);
-                if picked.len() == need {
-                    break;
+    thread_local! {
+        static POOL: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let mut placed = Vec::with_capacity(need);
+    POOL.with(|cell| {
+        let mut pool = cell.borrow_mut();
+        pool.clear();
+        if let Some(ref mut rng) = seeded {
+            pool.extend(0..total);
+            for i in (1..total).rev() {
+                let j = (rng.next_f64() * ((i + 1) as f64)).floor() as usize;
+                pool.swap(i, j);
+            }
+            for &k in pool.iter() {
+                if !is_safe(k) {
+                    placed.push(k);
+                    if placed.len() == need {
+                        break;
+                    }
                 }
             }
+        } else {
+            pool.extend((0..total).filter(|&k| !is_safe(k)));
+            let mut rng = rand::thread_rng();
+            for i in 0..need {
+                let j = i + rng.gen_range(0..(pool.len() - i));
+                pool.swap(i, j);
+                placed.push(pool[i]);
+            }
         }
-    } else {
-        let mut rng = rand::thread_rng();
-        let mut avail: Vec<usize> = (0..total).filter(|&k| !safe[k]).collect();
-        for i in 0..need {
-            let j = i + rng.gen_range(0..(avail.len() - i));
-            avail.swap(i, j);
-            picked.push(avail[i]);
-        }
-    }
+    });
 
-    for k in picked {
+    for k in placed {
         b[k] = -1;
         let r = k / cols;
         let c = k % cols;
@@ -406,6 +414,7 @@ fn reduce_subsets(
     fixed: &mut [u8],
     safe_set: &mut HashSet<usize>,
     mine_set: &mut HashSet<usize>,
+    deadline: Instant,
 ) -> Vec<Constraint> {
     struct Eq {
         need: i32,
@@ -512,7 +521,13 @@ fn reduce_subsets(
 
     drain(&mut q, &mut eqs, &mut v2e, fixed, safe_set, mine_set);
 
+    let max_eqs = (cons.len() * 4).clamp(512, 4096);
+    let mut ops: usize = 0;
+    let mut timed_out = false;
     for _pass in 0..6 {
+        if Instant::now() > deadline {
+            break;
+        }
         let mut changed = false;
         let mut by_var: HashMap<usize, Vec<usize>> = HashMap::new();
         for (ei, e) in eqs.iter().enumerate() {
@@ -524,9 +539,14 @@ fn reduce_subsets(
         }
         let mut pairs = HashSet::new();
         let mut new_eqs = Vec::new();
-        for list in by_var.values() {
+        'outer: for list in by_var.values() {
             for &a in list {
                 for &b in list {
+                    ops = ops.wrapping_add(1);
+                    if (ops & 255) == 0 && Instant::now() > deadline {
+                        timed_out = true;
+                        break 'outer;
+                    }
                     if a == b || !eqs[a].alive || !eqs[b].alive {
                         continue;
                     }
@@ -557,7 +577,7 @@ fn reduce_subsets(
                                 mark_m(v, fixed, mine_set, &mut q);
                             }
                             changed = true;
-                        } else {
+                        } else if eqs.len() + new_eqs.len() < max_eqs {
                             let set: HashSet<usize> = diff.into_iter().collect();
                             let sg = sig(need, &set);
                             if seen.insert(sg) {
@@ -581,7 +601,7 @@ fn reduce_subsets(
             });
         }
         drain(&mut q, &mut eqs, &mut v2e, fixed, safe_set, mine_set);
-        if !changed {
+        if !changed || timed_out {
             break;
         }
     }
@@ -642,7 +662,7 @@ pub fn analyze(
     let mut mines = HashSet::new();
     let mut probs = HashMap::new();
     let cons = if with_probs || reduce {
-        reduce_subsets(keys.len(), &raw_cons, &mut fixed, &mut safe, &mut mines)
+        reduce_subsets(keys.len(), &raw_cons, &mut fixed, &mut safe, &mut mines, deadline)
     } else {
         raw_cons
     };
