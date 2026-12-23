@@ -1209,7 +1209,7 @@ impl GameState {
             meta.played += 1;
             let mp = if m_code == "n" { &mut meta.mp_n } else { &mut meta.mp_t };
             mp.played += 1;
-            if win && !self.cheated && !self.noguess_fallback {
+            if win && !self.cheated {
                 mp.wins += 1;
             }
             let entry = HistoryEntry {
@@ -1251,9 +1251,7 @@ impl GameState {
 
         if win && !self.cheated {
             let ms = self.time_ms;
-            if !self.noguess_fallback {
-                meta.wins += 1;
-            }
+            meta.wins += 1;
             if self.mode == GameMode::NoGuess && !self.noguess_fallback {
                 meta.ng += 1;
             }

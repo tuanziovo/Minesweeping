@@ -384,7 +384,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
   const SOLVER_LIMITS = { maxVars: 22, maxSolutions: 6e4 };
   const PERSIST_BITS = ["kb-focus", "hint-flash"];
   const TRANSIENT_BITS = [...PERSIST_BITS, "anim-flag", "anim-unflag", "anim-reveal"];
-  const WORKER_COUNT = Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 4) - 1));
+  const WORKER_COUNT = Math.min(8, Math.max(1, (navigator.hardwareConcurrency || 4) - 1));
   const MAX_PIXELS = 12e6, OV_MAX_PIXELS = 7e6;
 
   const $ = (id) => document.getElementById(id);
@@ -1738,48 +1738,227 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
   }
   function workerMain(self) {
     let deadline = Infinity;
-    function backtrack(vars, cIds, cons, maxSol) {
-      const idxMap = new Map(); vars.forEach((v, i) => idxMap.set(v, i));
-      const eqs = cIds.map((id) => ({ need: cons[id].need, vars: cons[id].variables.map((v) => idxMap.get(v)).filter((x) => x !== undefined) }));
-      const n = vars.length, vToEq = Array.from({ length: n }, () => []);
-      eqs.forEach((eq, ei) => eq.vars.forEach((v) => vToEq[v].push(ei)));
-      const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => vToEq[b].length - vToEq[a].length);
-      const val = new Int8Array(n), sum = eqs.map(() => 0), rem = eqs.map((e) => e.vars.length), mineCounts = new Int32Array(n);
-      let solutions = 0, incomplete = false, steps = 0;
-      (function dfs(depth) {
+    const popcnt32 = (x) => {
+      x = x - ((x >>> 1) & 0x55555555);
+      x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+      return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+    };
+    const ctz32 = (x) => 31 - Math.clz32(x & -x);
+    const flattenBoard = (b, rows, cols) => {
+      if (b instanceof Int8Array) return b;
+      const out = new Int8Array(rows * cols);
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) out[r * cols + c] = b[r][c];
+      return out;
+    };
+    const flattenBool = (a, rows, cols) => {
+      if (a instanceof Uint8Array) return a;
+      const out = new Uint8Array(rows * cols);
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) out[r * cols + c] = a[r][c] ? 1 : 0;
+      return out;
+    };
+    const to2D = (flat, rows, cols) => {
+      const out = new Array(rows);
+      for (let r = 0; r < rows; r++) {
+        const row = new Array(cols);
+        const off = r * cols;
+        for (let c = 0; c < cols; c++) row[c] = flat[off + c];
+        out[r] = row;
+      }
+      return out;
+    };
+    function backtrack(nTotalVars, vars, cIds, cons, maxSol) {
+      const n = vars.length;
+      if (!n) return { invalid: false, incomplete: false, solutions: 0, mineCounts: new Int32Array(0), minMines: 0, maxMines: 0 };
+      if (n > 64) return { invalid: false, incomplete: true, solutions: 0, mineCounts: new Int32Array(n), minMines: 0, maxMines: n };
+      const idxMap = new Int32Array(nTotalVars);
+      idxMap.fill(-1);
+      for (let i = 0; i < n; i++) idxMap[vars[i]] = i;
+      const eqMaskLo = [], eqMaskHi = [], eqNeed = [];
+      for (let ci = 0; ci < cIds.length; ci++) {
+        const c = cons[cIds[ci]];
+        let lo = 0, hi = 0;
+        for (let j = 0; j < c.variables.length; j++) {
+          const local = idxMap[c.variables[j]];
+          if (local >= 0) {
+            if (local < 32) lo |= (1 << local);
+            else hi |= (1 << (local - 32));
+          }
+        }
+        if ((lo | hi) !== 0) { eqMaskLo.push(lo >>> 0); eqMaskHi.push(hi >>> 0); eqNeed.push(c.need); }
+        else if (c.need !== 0) return { invalid: true, incomplete: false, solutions: 0, mineCounts: new Int32Array(n), minMines: 0, maxMines: 0 };
+      }
+      const m = eqNeed.length;
+      const vToEq = Array.from({ length: n }, () => []);
+      for (let ei = 0; ei < m; ei++) {
+        let lo = eqMaskLo[ei], hi = eqMaskHi[ei];
+        while (lo) { const b = ctz32(lo); lo &= lo - 1; vToEq[b].push(ei); }
+        while (hi) { const b = ctz32(hi); hi &= hi - 1; vToEq[32 + b].push(ei); }
+      }
+      const deg = new Int32Array(n);
+      for (let i = 0; i < n; i++) deg[i] = vToEq[i].length;
+      const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => deg[b] - deg[a]);
+      const fullLo = n >= 32 ? 0xffffffff : (((1 << n) - 1) >>> 0);
+      const fullHi = n <= 32 ? 0 : (n === 64 ? 0xffffffff : (((1 << (n - 32)) - 1) >>> 0));
+
+      const propagate = (state, q, qlenRef) => {
+        let head = 0;
+        while (head < qlenRef.len) {
+          const u = q[head++];
+          const list = vToEq[u];
+          for (let j = 0; j < list.length; j++) {
+            const ei = list[j];
+            const ml = eqMaskLo[ei], mh = eqMaskHi[ei];
+            const rl = (ml & ~state.aLo) >>> 0, rh = (mh & ~state.aHi) >>> 0;
+            const am = popcnt32(ml & state.mLo) + popcnt32(mh & state.mHi);
+            const needLeft = eqNeed[ei] - am;
+            const remCnt = popcnt32(rl) + popcnt32(rh);
+            if (needLeft < 0 || needLeft > remCnt) return false;
+            if ((rl | rh) !== 0 && (needLeft === 0 || needLeft === remCnt)) {
+              state.aLo = (state.aLo | rl) >>> 0;
+              state.aHi = (state.aHi | rh) >>> 0;
+              if (needLeft === remCnt) {
+                state.mLo = (state.mLo | rl) >>> 0;
+                state.mHi = (state.mHi | rh) >>> 0;
+              }
+              let t = rl;
+              while (t) { const b = ctz32(t); t &= t - 1; q[qlenRef.len++] = b; }
+              t = rh;
+              while (t) { const b = ctz32(t); t &= t - 1; q[qlenRef.len++] = 32 + b; }
+            }
+          }
+        }
+        return true;
+      };
+
+      const pickVar = (aLo, aHi) => {
+        let bestRem = 1e9, bestV = -1, bestDeg = -1;
+        for (let ei = 0; ei < m; ei++) {
+          const rl = (eqMaskLo[ei] & ~aLo) >>> 0, rh = (eqMaskHi[ei] & ~aHi) >>> 0;
+          const rem = popcnt32(rl) + popcnt32(rh);
+          if (!rem) continue;
+          if (rem < bestRem) {
+            bestRem = rem; bestV = -1; bestDeg = -1;
+            let t = rl;
+            while (t) { const b = ctz32(t); t &= t - 1; if (deg[b] > bestDeg) { bestV = b; bestDeg = deg[b]; } }
+            t = rh;
+            while (t) { const b = ctz32(t); t &= t - 1; if (deg[32 + b] > bestDeg) { bestV = 32 + b; bestDeg = deg[32 + b]; } }
+            if (bestRem <= 2) return bestV;
+          } else if (rem === bestRem) {
+            let t = rl;
+            while (t) { const b = ctz32(t); t &= t - 1; if (deg[b] > bestDeg) { bestV = b; bestDeg = deg[b]; } }
+            t = rh;
+            while (t) { const b = ctz32(t); t &= t - 1; if (deg[32 + b] > bestDeg) { bestV = 32 + b; bestDeg = deg[32 + b]; } }
+          }
+        }
+        if (bestV >= 0) return bestV;
+        for (let i = 0; i < n; i++) {
+          const c = order[i];
+          if (c < 32 ? !(aLo & (1 << c)) : !(aHi & (1 << (c - 32)))) return c;
+        }
+        return 0;
+      };
+
+      const init = { aLo: 0, aHi: 0, mLo: 0, mHi: 0 };
+      const initQ = new Uint8Array(64), initQL = { len: 0 };
+      for (let ei = 0; ei < m; ei++) {
+        const ml = eqMaskLo[ei], mh = eqMaskHi[ei];
+        const rl = (ml & ~init.aLo) >>> 0, rh = (mh & ~init.aHi) >>> 0;
+        const am = popcnt32(ml & init.mLo) + popcnt32(mh & init.mHi);
+        const needLeft = eqNeed[ei] - am;
+        const remCnt = popcnt32(rl) + popcnt32(rh);
+        if (needLeft < 0 || needLeft > remCnt) return { invalid: true, incomplete: false, solutions: 0, mineCounts: new Int32Array(n), minMines: 0, maxMines: 0 };
+        if ((rl | rh) !== 0 && (needLeft === 0 || needLeft === remCnt)) {
+          init.aLo = (init.aLo | rl) >>> 0;
+          init.aHi = (init.aHi | rh) >>> 0;
+          if (needLeft === remCnt) {
+            init.mLo = (init.mLo | rl) >>> 0;
+            init.mHi = (init.mHi | rh) >>> 0;
+          }
+          let t = rl;
+          while (t) { const b = ctz32(t); t &= t - 1; initQ[initQL.len++] = b; }
+          t = rh;
+          while (t) { const b = ctz32(t); t &= t - 1; initQ[initQL.len++] = 32 + b; }
+        }
+      }
+      if (initQL.len > 0 && !propagate(init, initQ, initQL)) {
+        return { invalid: true, incomplete: false, solutions: 0, mineCounts: new Int32Array(n), minMines: 0, maxMines: 0 };
+      }
+
+      const mineCounts = new Int32Array(n);
+      let solutions = 0, incomplete = false, steps = 0, minMines = 1e9, maxMines = -1;
+      (function dfs(aLo, aHi, mLo, mHi) {
         if (incomplete) return;
         if (!(++steps & 4095) && Date.now() > deadline) { incomplete = true; return; }
-        if (depth === order.length) { solutions++; for (let i = 0; i < n; i++) mineCounts[i] += val[i]; if (solutions >= maxSol) incomplete = true; return; }
-        const v = order[depth];
+        if (aLo === fullLo && aHi === fullHi) {
+          solutions++;
+          const mc = popcnt32(mLo) + popcnt32(mHi);
+          if (mc < minMines) minMines = mc;
+          if (mc > maxMines) maxMines = mc;
+          let t = mLo;
+          while (t) { const b = ctz32(t); t &= t - 1; mineCounts[b]++; }
+          t = mHi;
+          while (t) { const b = ctz32(t); t &= t - 1; mineCounts[32 + b]++; }
+          if (solutions >= maxSol) incomplete = true;
+          return;
+        }
+        const v = pickVar(aLo, aHi);
+        const bitLo = v < 32 ? ((1 << v) >>> 0) : 0;
+        const bitHi = v >= 32 ? ((1 << (v - 32)) >>> 0) : 0;
         for (let b = 0; b < 2; b++) {
-          val[v] = b; let ok = true;
-          for (const ei of vToEq[v]) { rem[ei]--; sum[ei] += b; if (sum[ei] > eqs[ei].need || sum[ei] + rem[ei] < eqs[ei].need) ok = false; }
-          if (ok) dfs(depth + 1);
-          for (const ei of vToEq[v]) { rem[ei]++; sum[ei] -= b; }
+          const st = {
+            aLo: (aLo | bitLo) >>> 0,
+            aHi: (aHi | bitHi) >>> 0,
+            mLo: b ? ((mLo | bitLo) >>> 0) : mLo,
+            mHi: b ? ((mHi | bitHi) >>> 0) : mHi,
+          };
+          const q = new Uint8Array(64);
+          q[0] = v;
+          if (propagate(st, q, { len: 1 })) dfs(st.aLo, st.aHi, st.mLo, st.mHi);
           if (incomplete) return;
         }
-      })(0);
-      return { invalid: solutions === 0 && !incomplete, incomplete, solutions, mineCounts };
+      })(init.aLo, init.aHi, init.mLo, init.mHi);
+      if (!solutions) { minMines = 0; maxMines = 0; }
+      return { invalid: solutions === 0 && !incomplete, incomplete, solutions, mineCounts, minMines, maxMines };
     }
     function buildCons(board, rev, flg, rows, cols) {
-      const k2i = new Map(), keys = [], constraints = [];
-      const reg = (k) => { if (!k2i.has(k)) { k2i.set(k, keys.length); keys.push(k); } return k2i.get(k); };
+      const total = rows * cols;
+      const k2i = new Int32Array(total);
+      k2i.fill(-1);
+      const keys = [], constraints = [], unk = [];
       for (let r = 0; r < rows; r++) {
         if (!(r & 7) && Date.now() > deadline) return null;
         for (let c = 0; c < cols; c++) {
-          if (!rev[r][c] || board[r][c] <= 0) continue;
-          let f = 0; const unk = [];
-          nbrs(r, c, rows, cols, (nr, nc) => { flg[nr][nc] ? f++ : !rev[nr][nc] && unk.push(nr * cols + nc); });
-          const need = board[r][c] - f;
+          const idx = r * cols + c;
+          if (!rev[idx] || board[idx] <= 0) continue;
+          let f = 0;
+          unk.length = 0;
+          nbrs(r, c, rows, cols, (nr, nc) => {
+            const ni = nr * cols + nc;
+            if (flg[ni]) f++;
+            else if (!rev[ni]) unk.push(ni);
+          });
+          const need = board[idx] - f;
           if (need < 0 || need > unk.length) return null;
-          if (unk.length) constraints.push({ need, variables: unk.map(reg) });
+          if (unk.length) {
+            const vars = new Array(unk.length);
+            for (let i = 0; i < unk.length; i++) {
+              const k = unk[i];
+              if (k2i[k] < 0) { k2i[k] = keys.length; keys.push(k); }
+              vars[i] = k2i[k];
+            }
+            vars.sort((a, b) => a - b);
+            constraints.push({ need, variables: vars });
+          }
         }
       }
       return { keys, constraints };
     }
     function components(nVars, cons, fixed) {
       const v2c = Array.from({ length: nVars }, () => []);
-      cons.forEach((c, ci) => c.variables.forEach((v) => v2c[v].push(ci)));
+      for (let ci = 0; ci < cons.length; ci++) {
+        const vs = cons[ci].variables;
+        for (let j = 0; j < vs.length; j++) v2c[vs[j]].push(ci);
+      }
       const visV = new Uint8Array(nVars), visC = new Uint8Array(cons.length), out = [];
       for (let i = 0; i < nVars; i++) {
         if (visV[i] || fixed[i]) continue;
@@ -1793,108 +1972,244 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
       return out;
     }
     function reduceSubsets(nVars, cons, fixed, safeSet, mineSet) {
-      let nextId = 0;
-      const eqs = cons.map((c) => ({ id: nextId++, need: c.need, variables: new Set(c.variables) }));
-      const sig = (e) => e.need + "|" + [...e.variables].sort((a, b) => a - b).join(",");
-      const seen = new Set(eqs.map(sig)), v2e = Array.from({ length: nVars }, () => new Set());
-      eqs.forEach((e) => e.variables.forEach((v) => v2e[v].add(e)));
-      const q = [], markS = (v) => { if (!fixed[v]) { fixed[v] = 1; safeSet.add(v); q.push(v); } };
-      const markM = (v) => { if (!fixed[v]) { fixed[v] = 2; mineSet.add(v); q.push(v); } };
-      const checkEq = (e) => {
-        if (!e.variables.size) return;
-        if (e.need === 0) { for (const v of e.variables) markS(v); e.variables.clear(); }
-        else if (e.need === e.variables.size) { for (const v of e.variables) markM(v); e.variables.clear(); }
+      const hashEq = (need, vars) => {
+        let h = (2166136261 ^ need) >>> 0;
+        for (let i = 0; i < vars.length; i++) h = Math.imul(h ^ vars[i], 16777619) >>> 0;
+        return h;
+      };
+      const seenBuckets = new Map();
+      const insertEqKey = (need, vars) => {
+        const h = hashEq(need, vars);
+        let bucket = seenBuckets.get(h);
+        if (bucket) {
+          for (let i = 0; i < bucket.length; i++) {
+            const it = bucket[i];
+            if (it.need === need && it.vars.length === vars.length) {
+              let same = true;
+              for (let j = 0; j < vars.length; j++) if (it.vars[j] !== vars[j]) { same = false; break; }
+              if (same) return false;
+            }
+          }
+          bucket.push({ need, vars });
+        } else {
+          seenBuckets.set(h, [{ need, vars }]);
+        }
+        return true;
+      };
+      const eqs = [];
+      for (let i = 0; i < cons.length; i++) {
+        const c = cons[i];
+        const vars = c.variables.slice().sort((a, b) => a - b);
+        if (c.need < 0 || c.need > vars.length) return { cons: [], invalid: true };
+        if (vars.length && insertEqKey(c.need, vars)) eqs.push({ need: c.need, vars, alive: true });
+      }
+      let aliveEqs = eqs.length;
+      const v2e = Array.from({ length: nVars }, () => []);
+      for (let ei = 0; ei < eqs.length; ei++) for (const v of eqs[ei].vars) v2e[v].push(ei);
+      const q = [];
+      let invalid = false;
+      const markS = (v) => { if (fixed[v] === 2) { invalid = true; return; } if (!fixed[v]) { fixed[v] = 1; safeSet.add(v); q.push(v); } };
+      const markM = (v) => { if (fixed[v] === 1) { invalid = true; return; } if (!fixed[v]) { fixed[v] = 2; mineSet.add(v); q.push(v); } };
+      const killEq = (ei) => { if (eqs[ei].alive) { eqs[ei].alive = false; eqs[ei].vars.length = 0; aliveEqs--; } };
+      const checkEq = (ei) => {
+        const e = eqs[ei];
+        if (!e.alive) return;
+        if (e.need < 0 || e.need > e.vars.length) { invalid = true; return; }
+        if (!e.vars.length) { killEq(ei); return; }
+        if (e.need === 0) { const vs = e.vars.slice(); killEq(ei); for (const v of vs) markS(v); }
+        else if (e.need === e.vars.length) { const vs = e.vars.slice(); killEq(ei); for (const v of vs) markM(v); }
       };
       const drain = () => {
-        while (q.length) {
-          const v = q.pop(), isM = fixed[v] === 2;
-          for (const e of [...v2e[v]]) if (e.variables.has(v)) { e.variables.delete(v); if (isM) e.need--; checkEq(e); }
-          v2e[v].clear();
-        }
-      };
-      eqs.forEach(checkEq); drain();
-      const maxEqs = Math.min(4096, Math.max(512, cons.length * 4));
-      let ops = 0, timedOut = false;
-      for (let pass = 0; pass < 6 && !timedOut; pass++) {
-        if (Date.now() > deadline) break;
-        let changed = false; const byVar = new Map(), pairs = new Set();
-        for (const e of eqs) if (e.variables.size) for (const v of e.variables) { if (!byVar.has(v)) byVar.set(v, []); byVar.get(v).push(e); }
-        outer: for (const list of byVar.values()) for (let a = 0; a < list.length; a++) for (let b = 0; b < list.length; b++) {
-          if (!(++ops & 255) && Date.now() > deadline) { timedOut = true; break outer; }
-          if (a === b) continue;
-          const ea = list[a], eb = list[b];
-          if (ea.variables.size >= eb.variables.size) continue;
-          const pid = ea.id * 1048576 + eb.id;
-          if (pairs.has(pid)) continue; pairs.add(pid);
-          let sub = true; for (const v of ea.variables) if (!eb.variables.has(v)) { sub = false; break; }
-          if (!sub) continue;
-          const diff = []; for (const v of eb.variables) if (!ea.variables.has(v)) diff.push(v);
-          const need = eb.need - ea.need;
-          if (need < 0 || need > diff.length) continue;
-          if (need === 0) { for (const v of diff) markS(v); changed = true; }
-          else if (need === diff.length) { for (const v of diff) markM(v); changed = true; }
-          else if (eqs.length < maxEqs) {
-            const ne = { id: nextId++, need, variables: new Set(diff) }, sg = sig(ne);
-            if (!seen.has(sg)) { seen.add(sg); eqs.push(ne); ne.variables.forEach((v) => v2e[v].add(ne)); changed = true; }
+        while (q.length && !invalid) {
+          const v = q.pop(), isM = fixed[v] === 2, list = v2e[v];
+          v2e[v] = [];
+          for (let i = 0; i < list.length; i++) {
+            const ei = list[i], e = eqs[ei];
+            if (!e.alive) continue;
+            const vs = e.vars;
+            let lo = 0, hi = vs.length - 1, pos = -1;
+            while (lo <= hi) { const mid = (lo + hi) >> 1; if (vs[mid] === v) { pos = mid; break; } if (vs[mid] < v) lo = mid + 1; else hi = mid - 1; }
+            if (pos >= 0) {
+              vs.splice(pos, 1);
+              if (isM) e.need--;
+              checkEq(ei);
+              if (invalid) return;
+            }
           }
         }
+      };
+      for (let ei = 0; ei < eqs.length && !invalid; ei++) checkEq(ei);
+      drain();
+      if (invalid) return { cons: [], invalid: true };
+      const maxEqs = Math.min(4096, Math.max(512, cons.length * 4));
+      let ops = 0, timedOut = false;
+      const diffAB = [], diffBA = [];
+      for (let pass = 0; pass < 6 && !timedOut; pass++) {
+        if (Date.now() > deadline) break;
+        let changed = false;
+        const byVar = Array.from({ length: nVars }, () => []);
+        for (let ei = 0; ei < eqs.length; ei++) {
+          const e = eqs[ei];
+          if (e.alive && e.vars.length) for (let j = 0; j < e.vars.length; j++) byVar[e.vars[j]].push(ei);
+        }
+        const pairs = new Set(), newEqs = [];
+        const stride = eqs.length + 1;
+        outer: for (let vi = 0; vi < nVars; vi++) {
+          const list = byVar[vi];
+          if (list.length < 2) continue;
+          for (let i = 0; i < list.length; i++) {
+            const ea = list[i];
+            if (!eqs[ea].alive) continue;
+            for (let j = i + 1; j < list.length; j++) {
+              if (!(++ops & 511) && Date.now() > deadline) { timedOut = true; break outer; }
+              const eb = list[j];
+              if (!eqs[eb].alive) continue;
+              const a = ea < eb ? ea : eb, b = ea < eb ? eb : ea;
+              const pid = a * stride + b;
+              if (pairs.has(pid)) continue;
+              pairs.add(pid);
+              diffAB.length = 0; diffBA.length = 0;
+              const va = eqs[a].vars, vb = eqs[b].vars;
+              let ia = 0, ib = 0;
+              while (ia < va.length && ib < vb.length) {
+                if (va[ia] < vb[ib]) diffAB.push(va[ia++]);
+                else if (va[ia] > vb[ib]) diffBA.push(vb[ib++]);
+                else { ia++; ib++; }
+              }
+              while (ia < va.length) diffAB.push(va[ia++]);
+              while (ib < vb.length) diffBA.push(vb[ib++]);
+              if (!diffAB.length && !diffBA.length) continue;
+              const diffNeed = eqs[a].need - eqs[b].need;
+              if (diffNeed > diffAB.length || -diffNeed > diffBA.length) return { cons: [], invalid: true };
+              if (diffNeed === diffAB.length) {
+                for (const v of diffAB) markM(v);
+                for (const v of diffBA) markS(v);
+                changed = true;
+              } else if (-diffNeed === diffBA.length) {
+                for (const v of diffBA) markM(v);
+                for (const v of diffAB) markS(v);
+                changed = true;
+              } else if (!diffAB.length) {
+                const need = eqs[b].need - eqs[a].need;
+                if (need === 0) { for (const v of diffBA) markS(v); changed = true; }
+                else if (need === diffBA.length) { for (const v of diffBA) markM(v); changed = true; }
+                else if (aliveEqs + newEqs.length < maxEqs) {
+                  const nv = diffBA.slice();
+                  if (insertEqKey(need, nv)) { newEqs.push({ need, vars: nv }); changed = true; }
+                }
+              } else if (!diffBA.length) {
+                const need = eqs[a].need - eqs[b].need;
+                if (need === 0) { for (const v of diffAB) markS(v); changed = true; }
+                else if (need === diffAB.length) { for (const v of diffAB) markM(v); changed = true; }
+                else if (aliveEqs + newEqs.length < maxEqs) {
+                  const nv = diffAB.slice();
+                  if (insertEqKey(need, nv)) { newEqs.push({ need, vars: nv }); changed = true; }
+                }
+              }
+              if (invalid) return { cons: [], invalid: true };
+            }
+          }
+        }
+        for (let i = 0; i < newEqs.length; i++) {
+          const ne = newEqs[i], ei = eqs.length;
+          eqs.push({ need: ne.need, vars: ne.vars, alive: true });
+          aliveEqs++;
+          for (const v of ne.vars) v2e[v].push(ei);
+        }
         drain();
+        if (invalid) return { cons: [], invalid: true };
         if (!changed) break;
       }
-      return eqs.filter((e) => e.variables.size > 0).map((e) => ({ need: e.need, variables: [...e.variables] }));
+      const out = [];
+      for (let i = 0; i < eqs.length; i++) if (eqs[i].alive && eqs[i].vars.length) out.push({ need: eqs[i].need, variables: eqs[i].vars });
+      return { cons: out, invalid: false };
     }
     const toRC = (k, cols) => [Math.floor(k / cols), k % cols];
-    function analyze(board, rev, flg, rows, cols, maxVars, maxSol, withProbs) {
+    function analyze(boardIn, revIn, flgIn, rows, cols, maxVars, maxSol, withProbs, remMines, unflaggedCnt) {
+      const board = flattenBoard(boardIn, rows, cols);
+      const rev = flattenBool(revIn, rows, cols);
+      const flg = flattenBool(flgIn, rows, cols);
       const built = buildCons(board, rev, flg, rows, cols);
-      if (!built) return { safe: [], mines: [], invalid: true, probs: [], frontierKeys: [] };
+      if (!built) return { safe: [], mines: [], invalid: true, probs: [], frontierKeys: [], unsolved: [], outsideSafe: false, outsideMines: false };
       const { keys } = built;
-      if (!keys.length) return { safe: [], mines: [], invalid: false, probs: [], frontierKeys: [] };
+      if (!keys.length) return { safe: [], mines: [], invalid: false, probs: [], frontierKeys: [], unsolved: [], outsideSafe: false, outsideMines: false };
       const fixed = new Uint8Array(keys.length), safe = new Set(), mines = new Set(), probs = new Map();
-      const cons = reduceSubsets(keys.length, built.constraints, fixed, safe, mines);
+      const red = reduceSubsets(keys.length, built.constraints, fixed, safe, mines);
+      if (red.invalid) return { safe: [], mines: [], invalid: true, probs: [], frontierKeys: [], unsolved: [], outsideSafe: false, outsideMines: false };
+      const cons = red.cons;
+      const fixedMinesCnt = mines.size;
       const skipped = [];
-      let timedOut = false;
+      let allComplete = true, sumMin = 0, sumMax = 0, timedOut = false;
       for (const comp of components(keys.length, cons, fixed)) {
-        if (withProbs && !timedOut && Date.now() > deadline) timedOut = true;
-        if (timedOut || comp.variables.length > maxVars) { if (withProbs) skipped.push(...comp.variables); continue; }
-        const res = backtrack(comp.variables, comp.constraintIds, cons, maxSol);
-        if (res.invalid) return { safe: [], mines: [], invalid: true, probs: [], frontierKeys: [] };
-        if (res.incomplete && withProbs) skipped.push(...comp.variables);
-        if (!res.incomplete) for (let i = 0; i < comp.variables.length; i++) {
-          const vi = comp.variables[i];
-          if (res.mineCounts[i] === 0) safe.add(vi);
-          else if (res.mineCounts[i] === res.solutions) mines.add(vi);
-          else if (withProbs) probs.set(keys[vi], res.mineCounts[i] / res.solutions);
+        if (!timedOut && Date.now() > deadline) timedOut = true;
+        if (timedOut || comp.variables.length > maxVars) {
+          allComplete = false;
+          if (withProbs) skipped.push(...comp.variables);
+          continue;
+        }
+        const res = backtrack(keys.length, comp.variables, comp.constraintIds, cons, maxSol);
+        if (res.invalid) return { safe: [], mines: [], invalid: true, probs: [], frontierKeys: [], unsolved: [], outsideSafe: false, outsideMines: false };
+        if (res.incomplete) { allComplete = false; if (withProbs) skipped.push(...comp.variables); }
+        else {
+          sumMin += res.minMines; sumMax += res.maxMines;
+          for (let i = 0; i < comp.variables.length; i++) {
+            const vi = comp.variables[i];
+            if (res.mineCounts[i] === 0) safe.add(vi);
+            else if (res.mineCounts[i] === res.solutions) mines.add(vi);
+            else if (withProbs) probs.set(keys[vi], res.mineCounts[i] / res.solutions);
+          }
+        }
+      }
+      let outsideSafe = false, outsideMines = false;
+      if (remMines !== undefined && remMines !== null && allComplete) {
+        const outside = Math.max(0, unflaggedCnt - keys.length);
+        const remEff = remMines - fixedMinesCnt;
+        if (sumMin > remEff || sumMax + outside < remEff) {
+          return { safe: [], mines: [], invalid: true, probs: [], frontierKeys: [], unsolved: [], outsideSafe: false, outsideMines: false };
+        }
+        if (outside > 0) {
+          if (sumMax === remEff) outsideSafe = true;
+          else if (sumMin + outside === remEff) outsideMines = true;
         }
       }
       return {
         safe: [...safe].filter((i) => !mines.has(i)).map((i) => toRC(keys[i], cols)),
         mines: [...mines].map((i) => toRC(keys[i], cols)),
-        invalid: false, probs: withProbs ? [...probs.entries()] : [], frontierKeys: keys, unsolved: skipped.map((v) => keys[v]),
+        invalid: false,
+        probs: withProbs ? [...probs.entries()] : [],
+        frontierKeys: keys,
+        unsolved: skipped.map((v) => keys[v]),
+        outsideSafe,
+        outsideMines,
       };
     }
-    function isSolvable(board, rows, cols, mines, sr, sc, maxVars, maxSol) {
-      const total = rows * cols, rev = Array.from({ length: rows }, () => Array(cols).fill(false)), flg = Array.from({ length: rows }, () => Array(cols).fill(false));
+    function solveWithState(boardFlat, rows, cols, mines, sr, sc, maxVars, maxSol, captureStuck) {
+      const total = rows * cols;
+      const rev = new Uint8Array(total), flg = new Uint8Array(total);
       let revCnt = 0, flgCnt = 0;
-      const frontier = new Set();
-      const addFront = (r, c) => nbrs(r, c, rows, cols, (nr, nc) => { if (rev[nr][nc] && board[nr][nc] > 0) frontier.add(nr * cols + nc); });
-      const unkNbs = (r, c) => { const u = []; nbrs(r, c, rows, cols, (nr, nc) => { if (!rev[nr][nc] && !flg[nr][nc]) u.push([nr, nc]); }); return u; };
-      const flgNbs = (r, c) => { let n = 0; nbrs(r, c, rows, cols, (nr, nc) => { if (flg[nr][nc]) n++; }); return n; };
-      const openFlood = (r, c, opened) => {
-        if (!inB(r, c, rows, cols) || rev[r][c] || flg[r][c]) return true;
-        if (board[r][c] === -1) return false;
-        rev[r][c] = true; revCnt++; if (opened) opened.push(r * cols + c);
-        const q = [[r, c]];
+      const inFrontier = new Uint8Array(total), frontierQ = [], snap = [], unk = [];
+      const addFront = (r, c) => nbrs(r, c, rows, cols, (nr, nc) => {
+        const ni = nr * cols + nc;
+        if (rev[ni] && boardFlat[ni] > 0 && !inFrontier[ni]) { inFrontier[ni] = 1; frontierQ.push(ni); }
+      });
+      const openFlood = (r, c) => {
+        const idx = r * cols + c;
+        if (!inB(r, c, rows, cols) || rev[idx] || flg[idx]) return true;
+        if (boardFlat[idx] === -1) return false;
+        rev[idx] = 1; revCnt++;
+        const q = [idx];
         for (let i = 0; i < q.length; i++) {
           if (!(i & 255) && Date.now() > deadline) return false;
-          const [cr, cc] = q[i];
-          if (board[cr][cc] > 0) frontier.add(cr * cols + cc);
+          const ci = q[i], cr = Math.floor(ci / cols), cc = ci % cols;
+          if (boardFlat[ci] > 0 && !inFrontier[ci]) { inFrontier[ci] = 1; frontierQ.push(ci); }
           addFront(cr, cc);
-          if (board[cr][cc] === 0) {
+          if (boardFlat[ci] === 0) {
             let bad = false;
             nbrs(cr, cc, rows, cols, (nr, nc) => {
-              if (!bad && !rev[nr][nc] && !flg[nr][nc]) {
-                if (board[nr][nc] === -1) bad = true;
-                else { rev[nr][nc] = true; revCnt++; if (opened) opened.push(nr * cols + nc); q.push([nr, nc]); }
+              const ni = nr * cols + nc;
+              if (!bad && !rev[ni] && !flg[ni]) {
+                if (boardFlat[ni] === -1) bad = true;
+                else { rev[ni] = 1; revCnt++; q.push(ni); }
               }
             });
             if (bad) return false;
@@ -1902,50 +2217,123 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
         }
         return true;
       };
-      if (!openFlood(sr, sc)) return false;
-      const unflagged = new Set();
-      for (let r = 0; r < rows; r++) { if (!(r & 7) && Date.now() > deadline) return false; for (let c = 0; c < cols; c++) if (!rev[r][c] && !flg[r][c]) unflagged.add(r * cols + c); }
-      const doOpen = (r, c) => { const o = []; if (!openFlood(r, c, o)) return false; for (const k of o) unflagged.delete(k); return true; };
-      const doFlag = (r, c) => { if (!inB(r, c, rows, cols) || rev[r][c] || flg[r][c]) return false; flg[r][c] = true; flgCnt++; addFront(r, c); unflagged.delete(r * cols + c); return true; };
+      if (!openFlood(sr, sc)) return { solved: false };
       for (let iter = 0; iter < 4 * total; iter++) {
-        if (!(iter & 7) && Date.now() > deadline) return false;
-        if (revCnt >= total - mines) return true;
+        if (!(iter & 7) && Date.now() > deadline) return { solved: false };
+        if (revCnt >= total - mines) return { solved: true };
         let prog = false;
-        const remM = mines - flgCnt, remU = unflagged.size;
-        if (remM < 0 || remU < remM) return false;
-        if (remM === 0) { for (const k of unflagged) { if (!doOpen(Math.floor(k / cols), k % cols)) return false; prog = true; } if (prog) continue; }
-        if (remU && remM === remU) { for (const k of unflagged) prog = doFlag(Math.floor(k / cols), k % cols) || prog; if (prog) continue; }
-        const snap = [...frontier]; frontier.clear();
-        for (const k of snap) {
+        const remM = mines - flgCnt, unflaggedCnt = total - revCnt - flgCnt;
+        if (remM < 0 || unflaggedCnt < remM) return { solved: false };
+        if (remM === 0) {
+          for (let k = 0; k < total; k++) if (!rev[k] && !flg[k]) { if (!openFlood(Math.floor(k / cols), k % cols)) return { solved: false }; prog = true; }
+          if (prog) continue;
+        }
+        if (unflaggedCnt && remM === unflaggedCnt) {
+          for (let k = 0; k < total; k++) if (!rev[k] && !flg[k]) { flg[k] = 1; flgCnt++; addFront(Math.floor(k / cols), k % cols); prog = true; }
+          if (prog) continue;
+        }
+        snap.length = 0;
+        for (let i = 0; i < frontierQ.length; i++) { const k = frontierQ[i]; snap.push(k); inFrontier[k] = 0; }
+        frontierQ.length = 0;
+        for (let i = 0; i < snap.length; i++) {
+          const k = snap[i];
+          if (!rev[k] || boardFlat[k] <= 0) continue;
           const r = Math.floor(k / cols), c = k % cols;
-          if (!rev[r][c] || board[r][c] <= 0) continue;
-          const unk = unkNbs(r, c), need = board[r][c] - flgNbs(r, c);
-          if (need < 0 || need > unk.length) return false;
+          let fCnt = 0;
+          unk.length = 0;
+          nbrs(r, c, rows, cols, (nr, nc) => {
+            const ni = nr * cols + nc;
+            if (flg[ni]) fCnt++;
+            else if (!rev[ni]) unk.push(ni);
+          });
+          const need = boardFlat[k] - fCnt;
+          if (need < 0 || need > unk.length) return { solved: false };
           if (unk.length) {
-            if (need === 0) { for (const [nr, nc] of unk) { if (!doOpen(nr, nc)) return false; prog = true; } }
-            else if (need === unk.length) { for (const [nr, nc] of unk) prog = doFlag(nr, nc) || prog; }
+            if (need === 0) {
+              for (let j = 0; j < unk.length; j++) { const ni = unk[j]; if (!openFlood(Math.floor(ni / cols), ni % cols)) return { solved: false }; prog = true; }
+            } else if (need === unk.length) {
+              for (let j = 0; j < unk.length; j++) { const ni = unk[j]; if (!rev[ni] && !flg[ni]) { flg[ni] = 1; flgCnt++; addFront(Math.floor(ni / cols), ni % cols); prog = true; } }
+            }
           }
         }
         if (prog) continue;
-        const res = analyze(board, rev, flg, rows, cols, maxVars, maxSol, false);
-        if (res.invalid) return false;
-        for (const [r, c] of res.mines) prog = doFlag(r, c) || prog;
-        for (const [r, c] of res.safe) { if (!doOpen(r, c)) return false; prog = true; }
-        if (!prog) return false;
+        const res = analyze(boardFlat, rev, flg, rows, cols, maxVars, maxSol, false, remM, unflaggedCnt);
+        if (res.invalid) return { solved: false };
+        for (const [r, c] of res.mines) {
+          const ni = r * cols + c;
+          if (!rev[ni] && !flg[ni]) { flg[ni] = 1; flgCnt++; addFront(r, c); prog = true; }
+        }
+        for (const [r, c] of res.safe) { if (!openFlood(r, c)) return { solved: false }; prog = true; }
+        if (res.outsideSafe || res.outsideMines) {
+          const isF = new Uint8Array(total);
+          for (let i = 0; i < res.frontierKeys.length; i++) isF[res.frontierKeys[i]] = 1;
+          if (res.outsideSafe) {
+            for (let k = 0; k < total; k++) if (!rev[k] && !flg[k] && !isF[k]) { if (!openFlood(Math.floor(k / cols), k % cols)) return { solved: false }; prog = true; }
+          } else {
+            for (let k = 0; k < total; k++) if (!rev[k] && !flg[k] && !isF[k]) { flg[k] = 1; flgCnt++; addFront(Math.floor(k / cols), k % cols); prog = true; }
+          }
+        }
+        if (!prog) return captureStuck ? { solved: false, rev, flg, frontier: res.frontierKeys } : { solved: false };
       }
-      return revCnt >= total - mines;
+      return { solved: revCnt >= total - mines };
+    }
+    const swapMine = (boardFlat, rows, cols, mIdx, sIdx) => {
+      boardFlat[mIdx] = 0; boardFlat[sIdx] = -1;
+      const mr = Math.floor(mIdx / cols), mc = mIdx % cols;
+      let adj = 0;
+      nbrs(mr, mc, rows, cols, (nr, nc) => { const ni = nr * cols + nc; if (boardFlat[ni] === -1) adj++; else boardFlat[ni]--; });
+      boardFlat[mIdx] = adj;
+      const sr = Math.floor(sIdx / cols), sc = sIdx % cols;
+      nbrs(sr, sc, rows, cols, (nr, nc) => { const ni = nr * cols + nc; if (boardFlat[ni] !== -1) boardFlat[ni]++; });
+    };
+    function tryRepair(boardFlat, rows, cols, mines, sr, sc, maxVars, maxSol, outcome) {
+      const total = rows * cols;
+      const isStartSafe = (k) => Math.abs(Math.floor(k / cols) - sr) <= 1 && Math.abs((k % cols) - sc) <= 1;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        if (Date.now() > deadline || !outcome.frontier || !outcome.frontier.length) return false;
+        const isF = new Uint8Array(total), fMines = [], targets = [];
+        for (let i = 0; i < outcome.frontier.length; i++) {
+          const fk = outcome.frontier[i];
+          isF[fk] = 1;
+          if (boardFlat[fk] === -1 && !outcome.rev[fk] && !outcome.flg[fk]) fMines.push(fk);
+        }
+        if (!fMines.length) return false;
+        for (let k = 0; k < total; k++) {
+          if (boardFlat[k] !== -1 && !outcome.rev[k] && !outcome.flg[k] && !isF[k] && !isStartSafe(k)) targets.push(k);
+        }
+        if (!targets.length) {
+          for (let i = 0; i < outcome.frontier.length; i++) {
+            const fk = outcome.frontier[i];
+            if (boardFlat[fk] !== -1 && !outcome.rev[fk] && !outcome.flg[fk] && !isStartSafe(fk)) targets.push(fk);
+          }
+        }
+        if (!targets.length) return false;
+        const mIdx = fMines[Math.floor(Math.random() * fMines.length)];
+        const sIdx = targets[Math.floor(Math.random() * targets.length)];
+        swapMine(boardFlat, rows, cols, mIdx, sIdx);
+        outcome = solveWithState(boardFlat, rows, cols, mines, sr, sc, maxVars, maxSol, true);
+        if (outcome.solved) return true;
+      }
+      return false;
     }
     self.onmessage = (ev) => {
       const d = ev.data, now = Date.now();
       deadline = d.mode === "hint" ? now + 2500 : Number.isFinite(d.deadline) ? d.deadline : now + 5e3;
-      if (d.mode === "hint") return self.postMessage({ id: d.id, result: analyze(d.board, d.revealed, d.flagged, d.rows, d.cols, d.maxVars, d.maxSolutions, true) });
+      if (d.mode === "hint") return self.postMessage({ id: d.id, result: analyze(d.board, d.revealed, d.flagged, d.rows, d.cols, d.maxVars, d.maxSolutions, true, null, 0) });
       if (d.mode === "generate") {
+        const enableRepair = (d.mines / Math.max(1, d.rows * d.cols)) >= 0.18;
         const step = () => {
           while (Date.now() < deadline) {
             if (self.dead) return;
-            const b = genBoard(d.rows, d.cols, d.mines, d.startRow, d.startCol);
-            if (isSolvable(b, d.rows, d.cols, d.mines, d.startRow, d.startCol, d.maxVars, d.maxSolutions)) {
-              if (Date.now() < deadline) return self.postMessage({ id: d.id, result: { board: b, bv3: bv3(b, d.rows, d.cols) } });
+            const b2d = genBoard(d.rows, d.cols, d.mines, d.startRow, d.startCol);
+            const bf = flattenBoard(b2d, d.rows, d.cols);
+            const outcome = solveWithState(bf, d.rows, d.cols, d.mines, d.startRow, d.startCol, d.maxVars, d.maxSolutions, enableRepair);
+            const ok = outcome.solved || (enableRepair && tryRepair(bf, d.rows, d.cols, d.mines, d.startRow, d.startCol, d.maxVars, d.maxSolutions, outcome));
+            if (ok) {
+              if (Date.now() < deadline) {
+                const outB = outcome.solved ? b2d : to2D(bf, d.rows, d.cols);
+                return self.postMessage({ id: d.id, result: { board: outB, bv3: bv3(outB, d.rows, d.cols) } });
+              }
               break;
             }
             if (self.coop) return void setTimeout(step, 0);
@@ -1995,7 +2383,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
       w.postMessage({ mode: "hint", id, board: G.board, revealed: G.revealed, flagged: G.flagged, rows: G.rows, cols: G.cols, ...SOLVER_LIMITS, maxVars: 40 });
     });
   }
-  function pickLowestProb(probs, frontier, unsolved) {
+  function pickLowestProb(probs, frontier, unsolved, knownMines = 0) {
     let unrev = 0;
     for (let r = 0; r < G.rows; r++) for (let c = 0; c < G.cols; c++) if (!G.revealed[r][c] && !G.flagged[r][c]) unrev++;
     if (!unrev) return null;
@@ -2004,7 +2392,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     probs.forEach((p, k) => { if (!best || p < best.prob) best = { row: Math.floor(k / G.cols), col: k % G.cols, prob: p }; });
     const fSet = frontier instanceof Set ? frontier : new Set(frontier || []), outside = unrev - fSet.size;
     if (outside > 0) {
-      let sum = 0; probs.forEach((p) => { sum += p; });
+      let sum = knownMines; probs.forEach((p) => { sum += p; });
       const op = clamp((remM - sum) / (outside + (unsolved?.length || 0)), 0, 1);
       if (!best || op < best.prob - 1e-9) {
         for (let r = 0; r < G.rows; r++) for (let c = 0; c < G.cols; c++)
@@ -2052,7 +2440,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
       captureReplayStep("提示标记", false, r, c); flashHint(r, c);
       return showToast("没有安全格，已标出一颗确定的雷", 2400);
     }
-    const guess = pickLowestProb(new Map(res.probs), res.frontierKeys, res.unsolved);
+    const guess = pickLowestProb(new Map(res.probs), res.frontierKeys, res.unsolved, res.mines.length);
     if (!guess) return showToast("当前推不出确定的格子", 1800);
     G.cheated = true; G.hintsUsed++; flashHint(guess.row, guess.col);
     showToast(`没有确定的格子，已高亮雷概率最低的格子（约 ${Math.round(100 * guess.prob)}%）`, 2800);
