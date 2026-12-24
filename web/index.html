@@ -3026,7 +3026,8 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
         const [a, b] = e.touches, cx = (a.clientX + b.clientX) / 2, cy = (a.clientY + b.clientY) / 2;
         const ns = clamp((R.pinch.scale * Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY)) / R.pinch.distance, R.minScale, R.maxScale);
         const ctr = boardCenter(), k = 1 - ns / R.scale;
-        R.offset = { x: R.offset.x + (R.pinch.centerX - ctr.x) * k + (cx - R.pinch.centerX), y: R.offset.y + (R.pinch.centerY - ctr.y) * k + (cy - R.pinch.centerY) };
+        const dx = Math.abs(cx - R.pinch.centerX), dy = Math.abs(cy - R.pinch.centerY);
+        R.offset = { x: R.offset.x + (R.pinch.centerX - ctr.x) * k + (dx > 30 ? 0 : cx - R.pinch.centerX), y: R.offset.y + (R.pinch.centerY - ctr.y) * k + (dy > 30 ? 0 : cy - R.pinch.centerY) };
         R.scale = ns; R.pinch.centerX = cx; R.pinch.centerY = cy;
         applyTransform(); return void settleZoom();
       }
