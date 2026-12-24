@@ -3035,7 +3035,13 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
       R.offset = { x: R.pan.startOffsetX + dx, y: R.pan.startOffsetY + dy };
       applyTransform();
     }, { passive: true });
-    document.addEventListener("touchend", (e) => { if (R.pinch && e.touches.length < 2) R.pinch = null; if (!e.touches.length) resetPan(); }, { passive: true });
+    document.addEventListener("touchend", (e) => {
+      if (R.pinch && e.touches.length === 1) {
+        R.pinch = null;
+        startPan(e.touches[0].clientX, e.touches[0].clientY);
+      }
+      if (!e.touches.length) { R.pinch = null; resetPan(); }
+    }, { passive: true });
     document.addEventListener("touchcancel", () => { R.pinch = null; resetPan(); }, { passive: true });
   }
 
