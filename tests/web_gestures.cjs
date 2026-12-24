@@ -30,7 +30,7 @@ const path = require('node:path');
           const before = matrix();
           check(before.a === 5, 'zoom limit');
           fire('end', -65); fire('move', -31);
-          check(Math.abs(matrix().e - before.e - 34) < 1, `single-finger pan after pinch (before=${before.e}, after=${matrix().e}, wrap=${wrap.id}, home=${document.querySelector('#home').className})`);
+          check(Math.abs(matrix().e - before.e - 34) < 1, 'single-finger pan after pinch');
           fire('end');
         }
         const area = $('#game-area');
@@ -44,7 +44,7 @@ const path = require('node:path');
           await new Promise(resolve => requestAnimationFrame(resolve));
         }
         const view = () => new DOMMatrix($('#board-wrapper').style.transform);
-        check(view().e > 2000, `free pan outside viewport (got ${view().e})`);
+        check(view().e > 2000, 'free pan outside viewport');
         area.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 50, clientY: 150 }));
         check(view().isIdentity, 'offscreen board reset');
         pinch($('#board'), $('#board-wrapper'));
