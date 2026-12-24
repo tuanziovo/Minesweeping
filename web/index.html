@@ -1490,6 +1490,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     if (R.chord) cell.remove("pressing");
   }, { passive: true });
   dom.board.addEventListener("touchmove", (e) => {
+    if (R.pinch) { clearTimer("longPress"); return; }
     if (!R.touch || G.gameOver || G.placing || R.longPress || R.pan || R.moved) { clearTimer("longPress"); return R.currentCell?.remove("pressing"); }
     const t = e.touches[0];
     if (t) recordReplayPointer(t.clientX, t.clientY);
