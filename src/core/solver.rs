@@ -2375,28 +2375,30 @@ fn is_solvable_internal(
 /// 局部改雷：交换 (m_idx: 雷) 与 (s_idx: 安全格)，增量更新 3x3 数字。
 #[inline]
 pub(crate) fn swap_mine(board: &mut [i8], rows: usize, cols: usize, m_idx: usize, s_idx: usize) {
-    board[m_idx] = 0;
-    board[s_idx] = -1;
     let mr = m_idx / cols;
     let mc = m_idx % cols;
+    let sr = s_idx / cols;
+    let sc = s_idx % cols;
     let mut adj_m = 0i8;
     neighbors(mr, mc, rows, cols, |nr, nc| {
         let ni = nr * cols + nc;
-        if board[ni] == -1 {
+        if ni == s_idx {
+            adj_m += 1;
+        } else if board[ni] == -1 {
             adj_m += 1;
         } else {
             board[ni] -= 1;
         }
     });
-    board[m_idx] = adj_m;
-    let sr = s_idx / cols;
-    let sc = s_idx % cols;
+    board[m_idx] = 0;
+    board[s_idx] = -1;
     neighbors(sr, sc, rows, cols, |nr, nc| {
         let ni = nr * cols + nc;
-        if board[ni] != -1 {
+        if ni != m_idx && board[ni] != -1 {
             board[ni] += 1;
         }
     });
+    board[m_idx] = adj_m;
 }
 
 /// 高密度盘面构造性修复：当求解卡在未解边界时，尝试把边界上 1 颗雷与合法的非安全区/非边界安全格互换并从头重验。

@@ -842,10 +842,6 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
   }
   function boardCenter() { const d = getDims(); return { x: d.cx + R.offset.x, y: d.cy + R.offset.y }; }
   function applyTransform() {
-    const d = getDims(), sw = d.ww * R.scale, sh = d.wh * R.scale;
-    const mx = Math.max(0, (d.aw + sw) / 2 - Math.min(64, sw / 2, d.aw / 2));
-    const my = Math.max(0, (d.ah + sh) / 2 - Math.min(64, sh / 2, d.ah / 2));
-    R.offset = { x: clamp(R.offset.x, -mx, mx), y: clamp(R.offset.y, -my, my) };
     dom.wrapper.style.transform = `translate3d(${R.offset.x}px,${R.offset.y}px,0) scale(${R.scale})`;
     ovApply();
     ovSchedule();
