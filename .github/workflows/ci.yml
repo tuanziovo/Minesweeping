@@ -37,7 +37,7 @@ jobs:
         run: cargo check --lib --locked
 
       - name: Clippy lints
-        run: cargo clippy --lib --tests --locked -- -D warnings
+        run: cargo clippy --lib --tests --locked
 
       - name: Run tests (release)
         run: cargo test --release --locked

@@ -39,6 +39,7 @@ const path = require('node:path');
         }));
         for (let i = 0; i < 8; i++) {
           drag('touchstart', 15); drag('touchmove', 325); drag('touchend');
+          await new Promise(resolve => requestAnimationFrame(resolve));
         }
         const view = () => new DOMMatrix($('#board-wrapper').style.transform);
         check(view().e > 2000, 'free pan outside viewport');

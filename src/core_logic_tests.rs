@@ -1062,7 +1062,7 @@ fn g9_flag_toggle_invalidates_pending_hint() {
     });
     g.toggle_flag(0, 0, &settings(), &mut audio());
     assert_ne!(g.board_version, before, "插旗应递增 board_version");
-    let mut m = crate::platform::storage::MetaData::default();
+    let mut m = crate::core::models::MetaData::default();
     g.poll_pending_hint(&settings(), &mut audio(), &mut m);
     assert!(cancel.load(std::sync::atomic::Ordering::SeqCst), "插旗后旧提示必须被取消");
     assert!(g.pending_hint.is_none());
