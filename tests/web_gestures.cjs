@@ -12,6 +12,8 @@ const path = require('node:path');
       page.on('pageerror', e => errors.push(e.message));
       await page.goto(pathToFileURL(path.resolve(__dirname, '../web/index.html')).href);
       await page.getByText('经典模式', { exact: true }).first().click({ timeout: 5000 });
+      await page.waitForFunction(() => !document.querySelector('#home').classList.contains('show'), { timeout: 5000 });
+      await page.waitForTimeout(200);
       await page.evaluate(async () => {
         const $ = s => document.querySelector(s);
         const check = (ok, msg) => { if (!ok) throw Error(msg); };
@@ -28,7 +30,7 @@ const path = require('node:path');
           const before = matrix();
           check(before.a === 5, 'zoom limit');
           fire('end', -65); fire('move', -31);
-          check(Math.abs(matrix().e - before.e - 34) < 1, 'single-finger pan after pinch');
+          check(Math.abs(matrix().e - before.e - 34) < 1, `single-finger pan after pinch (before=${before.e}, after=${matrix().e}, wrap=${wrap.id}, home=${document.querySelector('#home').className})`);
           fire('end');
         }
         const area = $('#game-area');
@@ -42,7 +44,7 @@ const path = require('node:path');
           await new Promise(resolve => requestAnimationFrame(resolve));
         }
         const view = () => new DOMMatrix($('#board-wrapper').style.transform);
-        check(view().e > 2000, 'free pan outside viewport');
+        check(view().e > 2000, `free pan outside viewport (got ${view().e})`);
         area.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 50, clientY: 150 }));
         check(view().isIdentity, 'offscreen board reset');
         pinch($('#board'), $('#board-wrapper'));

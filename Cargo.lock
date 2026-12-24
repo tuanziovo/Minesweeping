@@ -1165,7 +1165,7 @@ dependencies = [
 
 [[package]]
 name = "minesweeper_apk"
-version = "2.2.5"
+version = "2.2.6"
 dependencies = [
  "android-activity",
  "chrono",
