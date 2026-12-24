@@ -3039,8 +3039,12 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     }, { passive: true });
     document.addEventListener("touchend", (e) => {
       if (R.pinch && e.touches.length === 1) {
+        const t = e.touches[0];
         R.pinch = null;
-        startPan(e.touches[0].clientX, e.touches[0].clientY);
+        R.wasPinching = true;
+        R.touch = null; R.currentCell = null; R.dragging = false;
+        clearTouchState();
+        startPan(t.clientX, t.clientY);
       }
       if (!e.touches.length) { R.pinch = null; resetPan(); }
     }, { passive: true });
