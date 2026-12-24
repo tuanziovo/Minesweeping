@@ -435,7 +435,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
     cells: null, dirty: new Set(), animating: new Set(),
     canvas: null, ctx: null, geo: null, palette: null,
     paintFrame: 0, fullRepaint: false, repaintProgress: null, hoverCell: null,
-    scale: 1, minScale: 0.5, maxScale: 4, offset: { x: 0, y: 0 }, cellSize: 30,
+    scale: 1, minScale: 0.5, maxScale: 5, offset: { x: 0, y: 0 }, cellSize: 30,
     pan: null, panArm: null, pinch: null, moved: false, longPress: false, dragging: false,
     pressCancelled: false, ignoreMouse: false, wasPinching: false,
     touch: null, currentCell: null, mouseCell: null, chord: null, snap: null,
@@ -3015,7 +3015,7 @@ body.dark #rp-wrap{box-shadow:0 1px 2px #00000059,0 8px 24px #00000047}
       if (e.touches.length === 2) {
         const [a, b] = e.touches;
         R.pinch = { distance: Math.max(1, Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY)), scale: R.scale, centerX: (a.clientX + b.clientX) / 2, centerY: (a.clientY + b.clientY) / 2 };
-        R.wasPinching = true; resetPan(); e.preventDefault();
+        clearTouchState(); R.wasPinching = true; resetPan(); e.preventDefault();
       } else if (e.touches.length === 1 && (!hitCell(e.touches[0].clientX, e.touches[0].clientY) || G.gameOver || G.placing)) {
         startPan(e.touches[0].clientX, e.touches[0].clientY);
       }
