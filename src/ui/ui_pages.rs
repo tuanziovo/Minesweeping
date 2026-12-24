@@ -1008,7 +1008,8 @@ pub fn draw_home_with_campaign(
             let cols = if screen.width() >= 640.0 { 3 } else { 2 };
             let gap = 10.0;
             let card_w = (content_w - gap * (cols as f32 - 1.0)) / cols as f32;
-            let stacked = card_w < 190.0;
+            // 与网页端横排模式卡对齐：常规手机宽度保持左图标+右文字，仅极窄屏退回竖排防截断
+            let stacked = card_w < 145.0;
             let card_h = if stacked { 100.0 } else { 72.0 };
             let full_row_h = 72.0;
             let defs = mode_defs();

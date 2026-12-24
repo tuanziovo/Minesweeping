@@ -66,6 +66,23 @@ pub fn neighbors(r: usize, c: usize, rows: usize, cols: usize, mut f: impl FnMut
     }
 }
 
+/// 判断指定首触位置是否能够保证完整的 3×3（边界处 2×3/2×2）安全区。
+/// 当 `mines > rows * cols - safe_cells` 时返回 `false`（极端高密度下规则自动降级）。
+pub fn has_full_first_click_safe_zone(
+    rows: usize,
+    cols: usize,
+    mines: usize,
+    sr: usize,
+    sc: usize,
+) -> bool {
+    if rows == 0 || cols == 0 || sr >= rows || sc >= cols {
+        return false;
+    }
+    let safe_r = (sr + 1).min(rows - 1) - sr.saturating_sub(1) + 1;
+    let safe_c = (sc + 1).min(cols - 1) - sc.saturating_sub(1) + 1;
+    mines <= (rows * cols).saturating_sub(safe_r * safe_c)
+}
+
 pub fn gen_board(
     rows: usize,
     cols: usize,
@@ -83,6 +100,7 @@ pub fn gen_board(
     };
     let safe_r = (sr + 1).min(rows - 1) - sr.saturating_sub(1) + 1;
     let safe_c = (sc + 1).min(cols - 1) - sc.saturating_sub(1) + 1;
+    // BUG-6: 极端高密度（mines > total - safe_r * safe_c）时会显式截断至可放雷上限
     let need = mines.min(total.saturating_sub(safe_r * safe_c));
 
     thread_local! {
@@ -178,6 +196,8 @@ struct BacktrackResult {
     incomplete: bool,
     solutions: usize,
     mine_counts: Vec<usize>,
+    sol_by_k: Vec<usize>,
+    mine_by_k: Vec<usize>,
     min_mines: i32,
     max_mines: i32,
 }
@@ -308,6 +328,8 @@ fn backtrack(
             incomplete: false,
             solutions: 0,
             mine_counts: Vec::new(),
+            sol_by_k: Vec::new(),
+            mine_by_k: Vec::new(),
             min_mines: 0,
             max_mines: 0,
         };
@@ -319,6 +341,8 @@ fn backtrack(
             incomplete: true,
             solutions: 0,
             mine_counts: vec![0; n],
+            sol_by_k: Vec::new(),
+            mine_by_k: Vec::new(),
             min_mines: 0,
             max_mines: n as i32,
         };
@@ -349,7 +373,9 @@ fn backtrack(
                 incomplete: false,
                 solutions: 0,
                 mine_counts: vec![0; n],
-                min_mines: 0,
+                sol_by_k: Vec::new(),
+            mine_by_k: Vec::new(),
+            min_mines: 0,
                 max_mines: 0,
             };
         }
@@ -385,7 +411,9 @@ fn backtrack(
                 incomplete: false,
                 solutions: 0,
                 mine_counts: vec![0; n],
-                min_mines: 0,
+                sol_by_k: Vec::new(),
+            mine_by_k: Vec::new(),
+            min_mines: 0,
                 max_mines: 0,
             };
         }
@@ -427,6 +455,8 @@ fn backtrack(
             incomplete: false,
             solutions: 0,
             mine_counts: vec![0; n],
+            sol_by_k: Vec::new(),
+            mine_by_k: Vec::new(),
             min_mines: 0,
             max_mines: 0,
         };
@@ -434,6 +464,8 @@ fn backtrack(
 
     let full_mask = if n == 64 { u64::MAX } else { (1u64 << n) - 1 };
     let mut mine_counts = vec![0usize; n];
+    let mut sol_by_k = vec![0usize; n + 1];
+    let mut mine_by_k = vec![0usize; (n + 1) * n];
     let mut solutions = 0usize;
     let mut incomplete = false;
     let mut steps = 0usize;
@@ -450,6 +482,9 @@ fn backtrack(
         v_to_eq: &[Vec<usize>],
         eqs: &[BitEq],
         mine_counts: &mut [usize],
+        sol_by_k: &mut [usize],
+        mine_by_k: &mut [usize],
+        n_vars: usize,
         solutions: &mut usize,
         incomplete: &mut bool,
         steps: &mut usize,
@@ -471,17 +506,21 @@ fn backtrack(
         if assigned == full_mask {
             *solutions += 1;
             let mc = mines.count_ones() as i32;
+            let mc_u = mc as usize;
             if mc < *min_mines {
                 *min_mines = mc;
             }
             if mc > *max_mines {
                 *max_mines = mc;
             }
+            sol_by_k[mc_u] += 1;
+            let row_off = mc_u * n_vars;
             let mut bits = mines;
             while bits != 0 {
                 let bit = bits.trailing_zeros() as usize;
                 bits &= bits - 1;
                 mine_counts[bit] += 1;
+                mine_by_k[row_off + bit] += 1;
             }
             if *solutions >= max_sol {
                 *incomplete = true;
@@ -508,6 +547,9 @@ fn backtrack(
                     v_to_eq,
                     eqs,
                     mine_counts,
+                    sol_by_k,
+                    mine_by_k,
+                    n_vars,
                     solutions,
                     incomplete,
                     steps,
@@ -534,6 +576,9 @@ fn backtrack(
         &v_to_eq,
         &eqs,
         &mut mine_counts,
+        &mut sol_by_k,
+        &mut mine_by_k,
+        n,
         &mut solutions,
         &mut incomplete,
         &mut steps,
@@ -555,9 +600,16 @@ fn backtrack(
         incomplete,
         solutions,
         mine_counts,
+        sol_by_k,
+        mine_by_k,
         min_mines,
         max_mines,
     }
+}
+
+enum BuildConstraintsError {
+    Invalid,
+    Aborted,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -570,7 +622,7 @@ fn build_constraints(
     deadline: Instant,
     cancel: Option<&AtomicBool>,
     found: Option<&AtomicBool>,
-) -> Option<(Vec<usize>, Vec<Constraint>)> {
+) -> Result<(Vec<usize>, Vec<Constraint>), BuildConstraintsError> {
     let total = rows * cols;
     let mut k2i = vec![usize::MAX; total];
     let mut keys = Vec::new();
@@ -578,7 +630,7 @@ fn build_constraints(
 
     for r in 0..rows {
         if (r & 7) == 0 && should_abort(deadline, cancel, found) {
-            return None;
+            return Err(BuildConstraintsError::Aborted);
         }
         for c in 0..cols {
             let idx = r * cols + c;
@@ -597,7 +649,7 @@ fn build_constraints(
             });
             let need = (board[idx] as i32) - f;
             if need < 0 || need > unk.len() as i32 {
-                return None;
+                return Err(BuildConstraintsError::Invalid);
             }
             if !unk.is_empty() {
                 let mut vars: Vec<u32> = unk
@@ -619,7 +671,7 @@ fn build_constraints(
             }
         }
     }
-    Some((keys, constraints))
+    Ok((keys, constraints))
 }
 
 struct Component {
@@ -916,6 +968,9 @@ fn reduce_subsets(
                         timed_out = true;
                         break 'outer;
                     }
+                    if !eqs[ea].alive {
+                        break;
+                    }
                     if !eqs[eb].alive {
                         continue;
                     }
@@ -1019,6 +1074,18 @@ fn reduce_subsets(
                         }
                     }
 
+                    if !q.is_empty() {
+                        drain(
+                            &mut q,
+                            &mut eqs,
+                            &mut alive_eqs,
+                            &mut v2e,
+                            fixed,
+                            safe_set,
+                            mine_set,
+                            &mut invalid,
+                        );
+                    }
                     if invalid {
                         return (Vec::new(), true);
                     }
@@ -1026,17 +1093,44 @@ fn reduce_subsets(
             }
         }
 
-        for (need, vars) in new_eqs {
-            let ei = eqs.len();
-            for &v in &vars {
-                v2e[v as usize].push(ei);
+        for (mut need, vars) in new_eqs {
+            let mut rem = Vec::with_capacity(vars.len());
+            for v in vars {
+                match fixed[v as usize] {
+                    1 => {}
+                    2 => need -= 1,
+                    _ => rem.push(v),
+                }
             }
-            eqs.push(Eq {
-                need,
-                vars,
-                alive: true,
-            });
-            alive_eqs += 1;
+            if need < 0 || need > rem.len() as i32 {
+                return (Vec::new(), true);
+            }
+            if rem.is_empty() {
+                continue;
+            }
+            if need == 0 {
+                for v in rem {
+                    mark_s(v as usize, fixed, safe_set, &mut q, &mut invalid);
+                }
+            } else if need == rem.len() as i32 {
+                for v in rem {
+                    mark_m(v as usize, fixed, mine_set, &mut q, &mut invalid);
+                }
+            } else {
+                let ei = eqs.len();
+                for &v in &rem {
+                    v2e[v as usize].push(ei);
+                }
+                eqs.push(Eq {
+                    need,
+                    vars: rem,
+                    alive: true,
+                });
+                alive_eqs += 1;
+            }
+            if invalid {
+                return (Vec::new(), true);
+            }
         }
 
         drain(
@@ -1068,15 +1162,241 @@ fn reduce_subsets(
     (out, false)
 }
 
+
+#[inline]
+fn gcd_i64(mut a: i64, mut b: i64) -> i64 {
+    a = a.abs();
+    b = b.abs();
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    a.max(1)
+}
+
+/// ALG-B2 / ALG-B3: 精确整数高斯消元（RREF）+ 区间界传播（Bounds Consistency）。
+/// 无浮点误差；若系数可能溢出 i64 则安全跳过该行消元，保证 100% 声音性。
+fn rref_bounds_reduce(
+    n_vars: usize,
+    cons: Vec<Constraint>,
+    fixed: &mut [u8],
+    safe_set: &mut HashSet<usize>,
+    mine_set: &mut HashSet<usize>,
+) -> (Vec<Constraint>, bool) {
+    if cons.len() < 2 || cons.len() > 96 {
+        return (cons, false);
+    }
+    // 仅收集未固定活跃变量
+    let mut active_map = vec![usize::MAX; n_vars];
+    let mut active_vars: Vec<usize> = Vec::new();
+    for c in &cons {
+        for &v in &c.variables {
+            let vi = v as usize;
+            if fixed[vi] == 0 && active_map[vi] == usize::MAX {
+                active_map[vi] = active_vars.len();
+                active_vars.push(vi);
+            }
+        }
+    }
+    let m_cols = active_vars.len();
+    if m_cols == 0 || m_cols > 96 {
+        return (cons, false);
+    }
+
+    // 构造精确整数矩阵（最后一列为右端项 b）
+    let mut mat: Vec<Vec<i64>> = Vec::with_capacity(cons.len());
+    for c in &cons {
+        let mut row = vec![0i64; m_cols + 1];
+        let mut rhs = c.need as i64;
+        for &v in &c.variables {
+            let vi = v as usize;
+            match fixed[vi] {
+                1 => {}
+                2 => rhs -= 1,
+                _ => row[active_map[vi]] += 1,
+            }
+        }
+        row[m_cols] = rhs;
+        mat.push(row);
+    }
+
+    // 精确整数行最简化（遇到可能溢出 i64 的消元步直接跳过该行，绝不丢声音性）
+    let n_rows = mat.len();
+    let mut pivot_row = 0usize;
+    for col in 0..m_cols {
+        if pivot_row >= n_rows {
+            break;
+        }
+        let Some(mut found) = (pivot_row..n_rows).find(|&r| mat[r][col] != 0) else {
+            continue;
+        };
+        if found != pivot_row {
+            mat.swap(pivot_row, found);
+        }
+        found = pivot_row;
+        let piv = mat[found][col];
+        let mut safe_piv = true;
+        for r in 0..n_rows {
+            if r == found || mat[r][col] == 0 {
+                continue;
+            }
+            let factor = mat[r][col];
+            let g = gcd_i64(piv, factor);
+            let s_row = piv / g;
+            let s_piv = factor / g;
+            let mut next_row = vec![0i64; m_cols + 1];
+            let mut ok = true;
+            for k in 0..=m_cols {
+                let a = mat[r][k].checked_mul(s_row);
+                let b = mat[found][k].checked_mul(s_piv);
+                match (a, b) {
+                    (Some(av), Some(bv)) => {
+                        if let Some(dv) = av.checked_sub(bv) {
+                            next_row[k] = dv;
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                safe_piv = false;
+                break;
+            }
+            // GCD 约分保持系数紧凑
+            let mut row_g = 0i64;
+            for &val in &next_row {
+                if val != 0 {
+                    row_g = if row_g == 0 { val.abs() } else { gcd_i64(row_g, val) };
+                    if row_g == 1 {
+                        break;
+                    }
+                }
+            }
+            if row_g > 1 {
+                for val in &mut next_row {
+                    *val /= row_g;
+                }
+            }
+            mat[r] = next_row;
+        }
+        if safe_piv {
+            pivot_row += 1;
+        }
+    }
+
+    // 区间界传播（Bounds Consistency）：迭代至不动点
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for row in &mat {
+            let mut rhs = row[m_cols];
+            let mut lo = 0i64;
+            let mut hi = 0i64;
+            let mut nnz = 0usize;
+            for (c, &orig_v) in active_vars.iter().enumerate() {
+                let a = row[c];
+                if a == 0 {
+                    continue;
+                }
+                match fixed[orig_v] {
+                    1 => {}
+                    2 => rhs -= a,
+                    _ => {
+                        nnz += 1;
+                        if a < 0 {
+                            lo += a;
+                        } else {
+                            hi += a;
+                        }
+                    }
+                }
+            }
+            if nnz == 0 {
+                if rhs != 0 {
+                    return (Vec::new(), true);
+                }
+                continue;
+            }
+            if rhs < lo || rhs > hi {
+                return (Vec::new(), true);
+            }
+            for (c, &orig_v) in active_vars.iter().enumerate() {
+                let a = row[c];
+                if a == 0 || fixed[orig_v] != 0 {
+                    continue;
+                }
+                let lo_rest = if a < 0 { lo - a } else { lo };
+                let hi_rest = if a > 0 { hi - a } else { hi };
+                let can_zero = rhs >= lo_rest && rhs <= hi_rest;
+                let can_one = rhs - a >= lo_rest && rhs - a <= hi_rest;
+                if !can_zero && !can_one {
+                    return (Vec::new(), true);
+                } else if !can_zero {
+                    fixed[orig_v] = 2;
+                    mine_set.insert(orig_v);
+                    changed = true;
+                } else if !can_one {
+                    fixed[orig_v] = 1;
+                    safe_set.insert(orig_v);
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    // 过滤已固定变量并保留原有 0/1 系数方程给回溯
+    let mut out = Vec::with_capacity(cons.len());
+    for c in cons {
+        let mut need = c.need;
+        let mut vars = Vec::with_capacity(c.variables.len());
+        for v in c.variables {
+            match fixed[v as usize] {
+                1 => {}
+                2 => need -= 1,
+                _ => vars.push(v),
+            }
+        }
+        if need < 0 || need > vars.len() as i32 {
+            return (Vec::new(), true);
+        }
+        if !vars.is_empty() {
+            out.push(Constraint {
+                need,
+                variables: vars,
+            });
+        }
+    }
+    (out, false)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SolveStatus {
+    Solved,
+    UnsolvableProven,
+    UnknownLimitReached,
+    InvalidState,
+    Cancelled,
+    TimedOut,
+}
+
 pub struct AnalyzeResult {
     pub safe: Vec<(usize, usize)>,
     pub mines: Vec<(usize, usize)>,
     pub invalid: bool,
+    pub aborted: bool,
     pub probs: HashMap<usize, f64>,
     pub frontier_keys: Vec<usize>,
     pub unsolved: Vec<usize>,
     pub outside_safe: bool,
     pub outside_mines: bool,
+    pub exact_probs: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1100,28 +1420,45 @@ fn analyze_internal(
         safe: Vec::new(),
         mines: Vec::new(),
         invalid: true,
+        aborted: false,
         probs: HashMap::new(),
         frontier_keys: Vec::new(),
         unsolved: Vec::new(),
         outside_safe: false,
         outside_mines: false,
+        exact_probs: true,
+    };
+    let empty_aborted = || AnalyzeResult {
+        safe: Vec::new(),
+        mines: Vec::new(),
+        invalid: false,
+        aborted: true,
+        probs: HashMap::new(),
+        frontier_keys: Vec::new(),
+        unsolved: Vec::new(),
+        outside_safe: false,
+        outside_mines: false,
+        exact_probs: true,
     };
 
-    let Some((keys, raw_cons)) =
-        build_constraints(board, rev, flg, rows, cols, deadline, cancel, found)
-    else {
-        return empty_invalid();
-    };
+    let (keys, raw_cons) =
+        match build_constraints(board, rev, flg, rows, cols, deadline, cancel, found) {
+            Ok(v) => v,
+            Err(BuildConstraintsError::Invalid) => return empty_invalid(),
+            Err(BuildConstraintsError::Aborted) => return empty_aborted(),
+        };
     if keys.is_empty() {
         return AnalyzeResult {
             safe: Vec::new(),
             mines: Vec::new(),
             invalid: false,
+            aborted: false,
             probs: HashMap::new(),
             frontier_keys: Vec::new(),
             unsolved: Vec::new(),
             outside_safe: false,
             outside_mines: false,
+            exact_probs: true,
         };
     }
 
@@ -1143,13 +1480,18 @@ fn analyze_internal(
         if invalid {
             return empty_invalid();
         }
-        c
+        let (c2, rref_inv) = rref_bounds_reduce(keys.len(), c, &mut fixed, &mut safe, &mut mines);
+        if rref_inv {
+            return empty_invalid();
+        }
+        c2
     } else {
         raw_cons
     };
 
     let fixed_mines_cnt = mines.len() as i32;
     let mut skipped = Vec::new();
+    let mut solved_comps: Vec<(Vec<usize>, BacktrackResult)> = Vec::new();
     let mut all_complete = true;
     let mut sum_min = 0i32;
     let mut sum_max = 0i32;
@@ -1161,8 +1503,125 @@ fn analyze_internal(
         }
         if timed_out || comp.variables.len() > max_vars {
             all_complete = false;
+            // 单步假设试探（Probing）：对超限/未完成分量尝试固定 x=0/1 做单位传播，
+            // 若产生矛盾则可 100% 声音地确定必雷/必安全，无需等待全枚举或重型 CDCL。
+            if !timed_out {
+                // BUG-5: 预建 var_to_cons 邻接表与可复用状态缓冲，消除 try_fix 内反复克隆约束集合
+                let p_count = comp.constraint_ids.len();
+                let eq_vars: Vec<&[u32]> = comp
+                    .constraint_ids
+                    .iter()
+                    .map(|&cid| cons[cid].variables.as_slice())
+                    .collect();
+                let mut base_need = Vec::with_capacity(p_count);
+                let mut base_rem = Vec::with_capacity(p_count);
+                let mut var_to_cons: HashMap<usize, Vec<usize>> = HashMap::new();
+                for (ci, &cid) in comp.constraint_ids.iter().enumerate() {
+                    base_need.push(cons[cid].need);
+                    base_rem.push(cons[cid].variables.len() as i32);
+                    for &vv in &cons[cid].variables {
+                        var_to_cons.entry(vv as usize).or_default().push(ci);
+                    }
+                }
+                let mut base_applied = vec![false; keys.len()];
+                let mut pf = Vec::with_capacity(keys.len());
+                let mut applied = Vec::with_capacity(keys.len());
+                let mut p_need = Vec::with_capacity(p_count);
+                let mut p_rem = Vec::with_capacity(p_count);
+                let mut pq = VecDeque::with_capacity(comp.variables.len() + 1);
+                for &pv in &comp.variables {
+                    if should_abort(deadline, cancel, found) {
+                        timed_out = true;
+                        break;
+                    }
+                    if fixed[pv] != 0 {
+                        continue;
+                    }
+                    let mut try_fix = |val: u8| -> bool {
+                        pf.clear();
+                        pf.extend_from_slice(&fixed);
+                        applied.clear();
+                        applied.extend_from_slice(&base_applied);
+                        p_need.clear();
+                        p_need.extend_from_slice(&base_need);
+                        p_rem.clear();
+                        p_rem.extend_from_slice(&base_rem);
+                        pq.clear();
+                        pf[pv] = val;
+                        pq.push_back(pv);
+                        while let Some(u) = pq.pop_front() {
+                            if applied[u] {
+                                continue;
+                            }
+                            applied[u] = true;
+                            let is_m = pf[u] == 2;
+                            if let Some(adj) = var_to_cons.get(&u) {
+                                for &ci in adj {
+                                    if p_rem[ci] == 0 {
+                                        continue;
+                                    }
+                                    p_rem[ci] -= 1;
+                                    if is_m {
+                                        p_need[ci] -= 1;
+                                    }
+                                    let need = p_need[ci];
+                                    let rem = p_rem[ci];
+                                    if need < 0 || need > rem {
+                                        return false;
+                                    }
+                                    if rem > 0 && (need == 0 || need == rem) {
+                                        let target = if need == 0 { 1 } else { 2 };
+                                        for &vv in eq_vars[ci] {
+                                            let vi = vv as usize;
+                                            if applied[vi] {
+                                                continue;
+                                            }
+                                            if pf[vi] == 0 {
+                                                pf[vi] = target;
+                                                pq.push_back(vi);
+                                            } else if pf[vi] != target {
+                                                return false;
+                                            }
+                                        }
+                                        p_rem[ci] = 0;
+                                    }
+                                }
+                            }
+                        }
+                        true
+                    };
+                    let ok0 = try_fix(1);
+                    let ok1 = try_fix(2);
+                    if !ok0 && !ok1 {
+                        return empty_invalid();
+                    } else if !ok0 || !ok1 {
+                        let is_mine = !ok0;
+                        fixed[pv] = if is_mine { 2 } else { 1 };
+                        base_applied[pv] = true;
+                        if is_mine {
+                            mines.insert(pv);
+                        } else {
+                            safe.insert(pv);
+                        }
+                        if let Some(adj) = var_to_cons.get(&pv) {
+                            for &ci in adj {
+                                if base_rem[ci] == 0 {
+                                    continue;
+                                }
+                                base_rem[ci] -= 1;
+                                if is_mine {
+                                    base_need[ci] -= 1;
+                                }
+                                if base_need[ci] < 0 || base_need[ci] > base_rem[ci] {
+                                    return empty_invalid();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if with_probs {
-                skipped.extend(comp.variables);
+                skipped.extend(comp.variables.into_iter().filter(|&v| fixed[v] == 0));
             }
             continue;
         }
@@ -1196,6 +1655,9 @@ fn analyze_internal(
                     probs.insert(keys[vi], res.mine_counts[i] as f64 / res.solutions as f64);
                 }
             }
+            if rem_mines.is_some() {
+                solved_comps.push((comp.variables, res));
+            }
         }
     }
 
@@ -1210,10 +1672,225 @@ fn analyze_internal(
                 return empty_invalid();
             }
             if outside > 0 {
-                if sum_max == rem_eff {
+                if sum_min == rem_eff {
                     outside_safe = true;
-                } else if sum_min + outside == rem_eff {
+                } else if sum_max + outside == rem_eff {
                     outside_mines = true;
+                }
+            }
+            // ALG-B5: 跨分量精确 Mine-Count 卷积 DP（u128 检查溢出；溢出时安全退回上下界判定）
+            if !solved_comps.is_empty() && rem_eff >= 0 {
+                let rem_u = rem_eff as usize;
+                let out_u = outside as usize;
+                let ncr_len = out_u.min(rem_u) + 1;
+                let mut ncr = vec![0u128; ncr_len];
+                ncr[0] = 1;
+                let mut dp_ok = true;
+                let gcd_u128 = |mut a: u128, mut b: u128| -> u128 {
+                    while b != 0 {
+                        let t = a % b;
+                        a = b;
+                        b = t;
+                    }
+                    a
+                };
+                for r in 1..ncr_len {
+                    let mut num = (out_u - r + 1) as u128;
+                    let mut den = r as u128;
+                    let g1 = gcd_u128(num, den);
+                    num /= g1;
+                    den /= g1;
+                    let prev = ncr[r - 1] / den;
+                    let Some(val) = prev.checked_mul(num) else {
+                        dp_ok = false;
+                        break;
+                    };
+                    ncr[r] = val;
+                }
+                if dp_ok {
+                    let get_comb = |r: usize| -> u128 { ncr.get(r).copied().unwrap_or(0) };
+                    let conv_add = |dp: &[u128], res: &BacktrackResult| -> Option<Vec<u128>> {
+                        let mut next = vec![0u128; rem_u + 1];
+                        let k_lo = res.min_mines.max(0) as usize;
+                        let k_hi = (res.max_mines.max(0) as usize).min(rem_u);
+                        for (s, &base) in dp.iter().enumerate() {
+                            if base == 0 {
+                                continue;
+                            }
+                            for k in k_lo..=k_hi.min(rem_u - s) {
+                                let cnt = res.sol_by_k[k] as u128;
+                                if cnt == 0 {
+                                    continue;
+                                }
+                                let term = base.checked_mul(cnt)?;
+                                next[s + k] = next[s + k].checked_add(term)?;
+                            }
+                        }
+                        Some(next)
+                    };
+                    let m = solved_comps.len();
+                    let mut pref: Vec<Vec<u128>> = Vec::with_capacity(m + 1);
+                    let mut p0 = vec![0u128; rem_u + 1];
+                    p0[0] = 1;
+                    pref.push(p0);
+                    for (_, res) in &solved_comps {
+                        if let Some(next) = conv_add(pref.last().unwrap(), res) {
+                            pref.push(next);
+                        } else {
+                            dp_ok = false;
+                            break;
+                        }
+                    }
+                    let mut suff: Vec<Vec<u128>> = vec![Vec::new(); m + 1];
+                    if dp_ok {
+                        let mut s0 = vec![0u128; rem_u + 1];
+                        s0[0] = 1;
+                        suff[m] = s0;
+                        for i in (0..m).rev() {
+                            if let Some(next) = conv_add(&suff[i + 1], &solved_comps[i].1) {
+                                suff[i] = next;
+                            } else {
+                                dp_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if dp_ok {
+                        let mut total_w: u128 = 0;
+                        for (s, &d) in pref[m].iter().enumerate() {
+                            if d == 0 {
+                                continue;
+                            }
+                            if let Some(t) = d.checked_mul(get_comb(rem_u - s)).and_then(|x| total_w.checked_add(x)) {
+                                total_w = t;
+                            } else {
+                                dp_ok = false;
+                                break;
+                            }
+                        }
+                        if dp_ok {
+                            if total_w == 0 {
+                                return empty_invalid();
+                            }
+                            let mut comp_updates: Vec<(usize, Option<f64>, u8)> = Vec::new();
+                            let mut upd_ok = true;
+                            'comp_loop: for (i, (vars, res)) in solved_comps.iter().enumerate() {
+                                let n_v = vars.len();
+                                let mut other = vec![0u128; rem_u + 1];
+                                for (a, &pa) in pref[i].iter().enumerate() {
+                                    if pa == 0 {
+                                        continue;
+                                    }
+                                    for (b, &sb) in suff[i + 1].iter().enumerate().take(rem_u - a + 1) {
+                                        if sb == 0 {
+                                            continue;
+                                        }
+                                        if let Some(t) = pa.checked_mul(sb).and_then(|x| other[a + b].checked_add(x)) {
+                                            other[a + b] = t;
+                                        } else {
+                                            upd_ok = false;
+                                            break 'comp_loop;
+                                        }
+                                    }
+                                }
+                                let k_lo = res.min_mines.max(0) as usize;
+                                let k_hi = (res.max_mines.max(0) as usize).min(rem_u);
+                                let mut wk = vec![0u128; n_v + 1];
+                                for k in k_lo..=k_hi {
+                                    if res.sol_by_k[k] == 0 {
+                                        continue;
+                                    }
+                                    let mut w: u128 = 0;
+                                    for (s, &os) in other.iter().enumerate().take(rem_u - k + 1) {
+                                        if os == 0 {
+                                            continue;
+                                        }
+                                        if let Some(t) = os.checked_mul(get_comb(rem_u - k - s)).and_then(|x| w.checked_add(x)) {
+                                            w = t;
+                                        } else {
+                                            upd_ok = false;
+                                            break 'comp_loop;
+                                        }
+                                    }
+                                    wk[k] = w;
+                                }
+                                for (vi_local, &vi) in vars.iter().enumerate() {
+                                    let mut mw: u128 = 0;
+                                    for k in k_lo..=k_hi {
+                                        let c = res.mine_by_k[k * n_v + vi_local] as u128;
+                                        if c == 0 || wk[k] == 0 {
+                                            continue;
+                                        }
+                                        if let Some(t) = c.checked_mul(wk[k]).and_then(|x| mw.checked_add(x)) {
+                                            mw = t;
+                                        } else {
+                                            upd_ok = false;
+                                            break 'comp_loop;
+                                        }
+                                    }
+                                    if mw == 0 {
+                                        comp_updates.push((vi, None, 1));
+                                    } else if mw == total_w {
+                                        comp_updates.push((vi, None, 2));
+                                    } else if with_probs {
+                                        comp_updates.push((vi, Some((mw as f64) / (total_w as f64)), 0));
+                                    }
+                                }
+                            }
+                            if upd_ok {
+                                for (vi, p_opt, kind) in comp_updates {
+                                    match kind {
+                                        1 => {
+                                            safe.insert(vi);
+                                            probs.remove(&keys[vi]);
+                                        }
+                                        2 => {
+                                            mines.insert(vi);
+                                            probs.remove(&keys[vi]);
+                                        }
+                                        _ => {
+                                            if let Some(pr) = p_opt {
+                                                probs.insert(keys[vi], pr);
+                                            }
+                                        }
+                                    }
+                                }
+                                if out_u > 0 {
+                                    let mut out_w: u128 = 0;
+                                    let mut out_ok = true;
+                                    for (s, &d) in pref[m].iter().enumerate() {
+                                        if d == 0 || rem_u < s + 1 {
+                                            continue;
+                                        }
+                                        let r = rem_u - s - 1;
+                                        if r >= out_u {
+                                            continue;
+                                        }
+                                        let c_out = match get_comb(r).checked_mul((out_u - r) as u128) {
+                                            Some(v) => v / (out_u as u128),
+                                            None => {
+                                                out_ok = false;
+                                                break;
+                                            }
+                                        };
+                                        if let Some(t) = d.checked_mul(c_out).and_then(|x| out_w.checked_add(x)) {
+                                            out_w = t;
+                                        } else {
+                                            out_ok = false;
+                                            break;
+                                        }
+                                    }
+                                    if out_ok {
+                                        if out_w == 0 {
+                                            outside_safe = true;
+                                        } else if out_w == total_w {
+                                            outside_mines = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1234,12 +1911,48 @@ fn analyze_internal(
         safe: safe_rc,
         mines: mines_rc,
         invalid: false,
+        aborted: false,
         probs,
         frontier_keys: keys,
         unsolved,
         outside_safe,
         outside_mines,
+        exact_probs: all_complete,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn analyze_with_rem(
+    board: &[i8],
+    rev: &[bool],
+    flg: &[bool],
+    rows: usize,
+    cols: usize,
+    max_vars: usize,
+    max_sol: usize,
+    with_probs: bool,
+    reduce: bool,
+    rem_mines: Option<usize>,
+    unflagged_cnt: usize,
+    deadline: Instant,
+    cancel: Option<&AtomicBool>,
+) -> AnalyzeResult {
+    analyze_internal(
+        board,
+        rev,
+        flg,
+        rows,
+        cols,
+        max_vars,
+        max_sol,
+        with_probs,
+        reduce,
+        rem_mines,
+        unflagged_cnt,
+        deadline,
+        cancel,
+        None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1255,7 +1968,7 @@ pub fn analyze(
     reduce: bool,
     deadline: Instant,
 ) -> AnalyzeResult {
-    analyze_internal(
+    analyze_with_rem(
         board,
         rev,
         flg,
@@ -1268,7 +1981,6 @@ pub fn analyze(
         None,
         0,
         deadline,
-        None,
         None,
     )
 }
@@ -1288,9 +2000,11 @@ pub fn is_solvable(
 /// 内部求解状态，同时供局部改雷（构造性修复）读取当前卡住的边界。
 struct SolveOutcome {
     solved: bool,
+    status: SolveStatus,
     stuck_rev: Vec<bool>,
     stuck_flg: Vec<bool>,
     stuck_frontier: Vec<usize>,
+    stuck_rev_cnt: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1298,7 +2012,7 @@ fn solve_with_state(
     board: &[i8],
     rows: usize,
     cols: usize,
-    mines: usize,
+    _mines: usize,
     sr: usize,
     sc: usize,
     deadline: Instant,
@@ -1307,6 +2021,7 @@ fn solve_with_state(
     capture_stuck: bool,
 ) -> SolveOutcome {
     let total = rows * cols;
+    let actual_mines = board.iter().filter(|&&v| v == -1).count();
     let mut rev = vec![false; total];
     let mut flg = vec![false; total];
     let mut rev_cnt = 0usize;
@@ -1314,12 +2029,15 @@ fn solve_with_state(
     let mut in_frontier = vec![false; total];
     let mut frontier_q = Vec::with_capacity(total / 2);
 
-    let fail_empty = || SolveOutcome {
+    let fail_with = |status: SolveStatus| SolveOutcome {
         solved: false,
+        status,
         stuck_rev: Vec::new(),
         stuck_flg: Vec::new(),
         stuck_frontier: Vec::new(),
+        stuck_rev_cnt: 0,
     };
+    let fail_empty = || fail_with(SolveStatus::InvalidState);
 
     let add_front =
         |r: usize, c: usize, rev: &[bool], in_frontier: &mut [bool], frontier_q: &mut Vec<usize>| {
@@ -1405,18 +2123,27 @@ fn solve_with_state(
 
     for iter in 0..(4 * total) {
         if (iter & 7) == 0 && should_abort(deadline, cancel, found) {
-            return fail_empty();
+            let st = if cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+                || found.is_some_and(|f| f.load(Ordering::Relaxed))
+            {
+                SolveStatus::Cancelled
+            } else {
+                SolveStatus::TimedOut
+            };
+            return fail_with(st);
         }
-        if rev_cnt >= total - mines {
+        if rev_cnt >= total - actual_mines {
             return SolveOutcome {
                 solved: true,
+                status: SolveStatus::Solved,
                 stuck_rev: Vec::new(),
                 stuck_flg: Vec::new(),
                 stuck_frontier: Vec::new(),
+                stuck_rev_cnt: rev_cnt,
             };
         }
         let mut prog = false;
-        let rem_m = mines as isize - flg_cnt as isize;
+        let rem_m = actual_mines as isize - flg_cnt as isize;
         let unflagged_cnt = total - rev_cnt - flg_cnt;
         let rem_u = unflagged_cnt as isize;
         if rem_m < 0 || rem_u < rem_m {
@@ -1597,22 +2324,36 @@ fn solve_with_state(
             }
         }
         if !prog {
+            let st = if res.exact_probs {
+                SolveStatus::UnsolvableProven
+            } else {
+                SolveStatus::UnknownLimitReached
+            };
             if capture_stuck {
                 return SolveOutcome {
                     solved: false,
+                    status: st,
                     stuck_rev: rev,
                     stuck_flg: flg,
                     stuck_frontier: res.frontier_keys,
+                    stuck_rev_cnt: rev_cnt,
                 };
             }
-            return fail_empty();
+            return fail_with(st);
         }
     }
+    let solved = rev_cnt >= total - actual_mines;
     SolveOutcome {
-        solved: rev_cnt >= total - mines,
+        solved,
+        status: if solved {
+            SolveStatus::Solved
+        } else {
+            SolveStatus::UnknownLimitReached
+        },
         stuck_rev: Vec::new(),
         stuck_flg: Vec::new(),
         stuck_frontier: Vec::new(),
+        stuck_rev_cnt: rev_cnt,
     }
 }
 
@@ -1633,7 +2374,7 @@ fn is_solvable_internal(
 
 /// 局部改雷：交换 (m_idx: 雷) 与 (s_idx: 安全格)，增量更新 3x3 数字。
 #[inline]
-fn swap_mine(board: &mut [i8], rows: usize, cols: usize, m_idx: usize, s_idx: usize) {
+pub(crate) fn swap_mine(board: &mut [i8], rows: usize, cols: usize, m_idx: usize, s_idx: usize) {
     board[m_idx] = 0;
     board[s_idx] = -1;
     let mr = m_idx / cols;
@@ -1686,13 +2427,59 @@ fn try_repair_board(
             return false;
         }
         let mut is_frontier = vec![false; total];
-        let mut frontier_mines = Vec::new();
-        for &fk in &outcome.stuck_frontier {
+        let mut f_idx_map = vec![usize::MAX; total];
+        for (i, &fk) in outcome.stuck_frontier.iter().enumerate() {
             is_frontier[fk] = true;
+            f_idx_map[fk] = i;
+        }
+        // ALG-D2: 通过共享已翻开数字格构建死锁前沿连通分量，优先定位最小冲突核进行定向改雷。
+        let n_f = outcome.stuck_frontier.len();
+        let mut parent: Vec<usize> = (0..n_f).collect();
+        let find = |mut x: usize, parent: &mut [usize]| -> usize {
+            while parent[x] != x {
+                let gp = parent[parent[x]];
+                parent[x] = gp;
+                x = parent[x];
+            }
+            x
+        };
+        for k in 0..total {
+            if !outcome.stuck_rev[k] || board[k] <= 0 {
+                continue;
+            }
+            let mut first = usize::MAX;
+            neighbors(k / cols, k % cols, rows, cols, |nr, nc| {
+                let ni = nr * cols + nc;
+                let fi = f_idx_map[ni];
+                if fi != usize::MAX && !outcome.stuck_rev[ni] && !outcome.stuck_flg[ni] {
+                    if first == usize::MAX {
+                        first = find(fi, &mut parent);
+                    } else {
+                        let rf = find(fi, &mut parent);
+                        if rf != first {
+                            parent[rf] = first;
+                        }
+                    }
+                }
+            });
+        }
+        let mut comp_mines: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut comp_sizes: HashMap<usize, usize> = HashMap::new();
+        let mut all_frontier_mines = Vec::new();
+        for (i, &fk) in outcome.stuck_frontier.iter().enumerate() {
+            let root_id = find(i, &mut parent);
+            *comp_sizes.entry(root_id).or_insert(0) += 1;
             if board[fk] == -1 && !outcome.stuck_rev[fk] && !outcome.stuck_flg[fk] {
-                frontier_mines.push(fk);
+                comp_mines.entry(root_id).or_default().push(fk);
+                all_frontier_mines.push(fk);
             }
         }
+        let frontier_mines = comp_mines
+            .into_iter()
+            .filter(|(_, ms)| !ms.is_empty())
+            .min_by_key(|(rid, _)| comp_sizes.get(rid).copied().unwrap_or(usize::MAX))
+            .map(|(_, ms)| ms)
+            .unwrap_or(all_frontier_mines);
         if frontier_mines.is_empty() {
             return false;
         }
@@ -1719,12 +2506,23 @@ fn try_repair_board(
             return false;
         }
 
+        let prev_rev_cnt = outcome.stuck_rev_cnt;
+        let prev_frontier_len = outcome.stuck_frontier.len();
         let m_idx = frontier_mines[rng.gen_range(0..frontier_mines.len())];
         let s_idx = target_safes[rng.gen_range(0..target_safes.len())];
         swap_mine(board, rows, cols, m_idx, s_idx);
-        outcome = solve_with_state(board, rows, cols, mines, sr, sc, deadline, cancel, found, true);
-        if outcome.solved {
+        let next = solve_with_state(board, rows, cols, mines, sr, sc, deadline, cancel, found, true);
+        if next.solved {
             return true;
+        }
+        // D-3: 若交换后进度倒退或卡住前沿变大，立即回滚交换避免随机游走恶化。
+        let worse = next.status != SolveStatus::UnsolvableProven
+            || next.stuck_rev_cnt < prev_rev_cnt
+            || (next.stuck_rev_cnt == prev_rev_cnt && next.stuck_frontier.len() > prev_frontier_len);
+        if worse {
+            swap_mine(board, rows, cols, s_idx, m_idx);
+        } else {
+            outcome = next;
         }
     }
     false
@@ -1745,31 +2543,59 @@ pub fn pick_lowest_prob(
         return None;
     }
     let rem_m = mines.saturating_sub(flag_count).min(unrev) as f64;
-    let mut best: Option<(usize, usize, f64)> = None;
+    // ALG-E4: 相同最低雷率（差值 < 1e-9）时，按「相邻未翻开非旗格数 + 边缘/角落倾向」做次级排序，
+    // 优先选择信息增量更高、更容易破局的格子（边缘/角落可降低后续猜雷分叉）。
+    let guess_score = |r: usize, c: usize| -> i32 {
+        let mut unk_n = 0i32;
+        let mut rev_n = 0i32;
+        neighbors(r, c, rows, cols, |nr, nc| {
+            let ni = nr * cols + nc;
+            if rev[ni] {
+                rev_n += 1;
+            } else if !flg[ni] {
+                unk_n += 1;
+            }
+        });
+        let is_edge = (r == 0 || r + 1 == rows || c == 0 || c + 1 == cols) as i32;
+        rev_n * 4 + unk_n + is_edge * 2
+    };
+    let mut best: Option<(usize, usize, f64, i32)> = None;
     for (&k, &p) in &res.probs {
-        if best.map_or(true, |b| p < b.2) {
-            best = Some((k / cols, k % cols, p));
+        let r = k / cols;
+        let c = k % cols;
+        let sc = guess_score(r, c);
+        if best.is_none_or(|b| p < b.2 - 1e-9 || ((p - b.2).abs() <= 1e-9 && sc > b.3)) {
+            best = Some((r, c, p, sc));
         }
     }
     let f_set: HashSet<usize> = res.frontier_keys.iter().copied().collect();
     let outside = unrev.saturating_sub(f_set.len());
     if outside > 0 {
-        // 补计未插旗但已确定为必雷的边界格（res.mines），避免高估边界外雷率
+        // BUG-8: 补计未插旗必雷（res.mines）；存在 unsolved 分量时对剩余期望雷数按均值近似（UI 端标注“· 近似”）
         let sum: f64 = res.probs.values().sum::<f64>() + res.mines.len() as f64;
         let denom = (outside + res.unsolved.len()) as f64;
         let op = ((rem_m - sum) / denom).clamp(0.0, 1.0);
-        if best.map_or(true, |b| op < b.2 - 1e-9) {
+        if best.is_none_or(|b| op <= b.2 + 1e-9) {
+            let mut out_best: Option<(usize, usize, f64, i32)> = None;
             for r in 0..rows {
                 for c in 0..cols {
                     let k = r * cols + c;
                     if !rev[k] && !flg[k] && !f_set.contains(&k) {
-                        return Some((r, c, op));
+                        let sc = guess_score(r, c);
+                        if out_best.is_none_or(|b| sc > b.3) {
+                            out_best = Some((r, c, op, sc));
+                        }
                     }
+                }
+            }
+            if let Some((r, c, p, sc)) = out_best {
+                if best.is_none_or(|b| p < b.2 - 1e-9 || ((p - b.2).abs() <= 1e-9 && sc > b.3)) {
+                    return Some((r, c, p));
                 }
             }
         }
     }
-    best
+    best.map(|(r, c, p, _)| (r, c, p))
 }
 
 pub struct GeneratedBoard {
@@ -1855,6 +2681,7 @@ pub fn spawn_noguess_generator_seeded(
                 );
                 let ok = outcome.solved
                     || (enable_repair
+                        && outcome.status == SolveStatus::UnsolvableProven
                         && try_repair_board(
                             &mut b,
                             rows,

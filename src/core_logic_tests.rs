@@ -507,3 +507,563 @@ fn hint_with_wrong_flag_marks_cheated() {
     let (msg, _) = g.toast_msg.clone().unwrap();
     assert!(msg.contains("旗子插错了"), "提示文案应对齐网页版");
 }
+
+// ---------------------------------------------------------------- Phase 0/1 求解器回归矩阵
+
+#[test]
+fn a1_is_solvable_ignores_unclamped_external_mine_count() {
+    // 3×3 实际只有 1 颗雷在 (0,0)，外部误传 mines = 99 时不应提前误判胜利或崩溃。
+    let b = vec![
+        -1, 1, 0, //
+        1, 1, 0, //
+        0, 0, 0,
+    ];
+    let deadline = Instant::now() + Duration::from_secs(2);
+    assert!(
+        is_solvable(&b, 3, 3, 99, 2, 2, deadline),
+        "solve_with_state 应按盘面真实雷数计数，而不是信任外部 mines 参数"
+    );
+}
+
+#[test]
+fn g1_pattern_121_and_1221_deductions() {
+    use crate::core::solver::analyze;
+    // 经典 1-2-1：
+    // row 0 (已翻开): 1 2 1
+    // row 1 (未翻开): u0 u1 u2 -> u0/u2 必雷，u1 必安全
+    let b = vec![
+        1, 2, 1, //
+        -1, 2, -1, //
+    ];
+    let rev = vec![true, true, true, false, false, false];
+    let flg = vec![false; 6];
+    let res = analyze(
+        &b,
+        &rev,
+        &flg,
+        2,
+        3,
+        22,
+        60_000,
+        true,
+        true,
+        Instant::now() + Duration::from_secs(2),
+    );
+    assert!(!res.invalid);
+    assert!(res.safe.contains(&(1, 1)), "1-2-1 中间格必安全");
+    assert!(res.mines.contains(&(1, 0)) && res.mines.contains(&(1, 2)), "1-2-1 两侧必雷");
+
+    // 经典 1-2-2-1：
+    // row 0 (已翻开): 1 2 2 1
+    // row 1 (未翻开): u0 u1 u2 u3 -> u1/u2 必雷，u0/u3 必安全
+    let b2 = vec![
+        1, 2, 2, 1, //
+        1, -1, -1, 1, //
+    ];
+    let rev2 = vec![true, true, true, true, false, false, false, false];
+    let flg2 = vec![false; 8];
+    let res2 = analyze(
+        &b2,
+        &rev2,
+        &flg2,
+        2,
+        4,
+        22,
+        60_000,
+        true,
+        true,
+        Instant::now() + Duration::from_secs(2),
+    );
+    assert!(!res2.invalid);
+    assert!(res2.safe.contains(&(1, 0)) && res2.safe.contains(&(1, 3)), "1-2-2-1 两侧必安全");
+    assert!(res2.mines.contains(&(1, 1)) && res2.mines.contains(&(1, 2)), "1-2-2-1 中间两格必雷");
+}
+
+#[test]
+fn g1_contradictory_board_returns_invalid() {
+    use crate::core::solver::analyze;
+    // (0,0) 为 1 且 (0,1) 为 2，共享唯一未翻开格 (1,0) -> 自相矛盾（build_constraints 仅对正数字建约束）
+    let b = vec![
+        1, 2, //
+        0, 0, //
+    ];
+    let rev = vec![true, true, false, true];
+    let flg = vec![false; 4];
+    let res = analyze(
+        &b,
+        &rev,
+        &flg,
+        2,
+        2,
+        22,
+        60_000,
+        true,
+        true,
+        Instant::now() + Duration::from_secs(2),
+    );
+    assert!(res.invalid, "矛盾约束必须返回 invalid = true");
+}
+
+#[test]
+fn g2_global_remaining_mines_coupling() {
+    use crate::core::solver::analyze_with_rem;
+    // 1×4 盘面：
+    // (0,0)=1 已翻开，(0,1) 为边界未知格，(0,2)/(0,3) 为边界外未知格。
+    // rem_mines=1 => 边界至少/至多 1 雷 => outside_safe = true
+    let b = vec![1, -1, 0, 0];
+    let rev = vec![true, false, false, false];
+    let flg = vec![false; 4];
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let res_safe = analyze_with_rem(&b, &rev, &flg, 1, 4, 22, 60_000, true, true, Some(1), 3, deadline, None);
+    assert!(!res_safe.invalid);
+    assert!(res_safe.outside_safe, "sum_min == rem_eff 时边界外必安全");
+
+    // rem_mines=3 => 边界只有 1 雷 => 边界外 2 格必全雷 (outside_mines = true)
+    let res_mines = analyze_with_rem(&b, &rev, &flg, 1, 4, 22, 60_000, true, true, Some(3), 3, deadline, None);
+    assert!(!res_mines.invalid);
+    assert!(res_mines.outside_mines, "sum_max + outside == rem_eff 时边界外必雷");
+
+    // rem_mines=0 => sum_min(1) > rem_eff(0) => invalid
+    let res_inv1 = analyze_with_rem(&b, &rev, &flg, 1, 4, 22, 60_000, true, true, Some(0), 3, deadline, None);
+    assert!(res_inv1.invalid, "sum_min > rem_eff 必须判矛盾");
+
+    // rem_mines=4 => sum_max(1) + outside(2) < rem_eff(4) => invalid
+    let res_inv2 = analyze_with_rem(&b, &rev, &flg, 1, 4, 22, 60_000, true, true, Some(4), 3, deadline, None);
+    assert!(res_inv2.invalid, "sum_max + outside < rem_eff 必须判矛盾");
+
+    // BUG-1 回归用例：sum_min < sum_max 场景（3×5 盘面）
+    // u0=(0,1), u1=(1,1), u2=(2,1) 为边界未知格；out0=(0,4), out1=(1,4) 为边界外未知格。
+    // (0,0)=1 约束 u0+u1=1；(2,0)=1 约束 u1+u2=1；解集为 {(1,0,1)[2雷], (0,1,0)[1雷]}。
+    // 因此 sum_min=1, sum_max=2, outside=2。
+    let b_g = vec![
+        1, 0, 0, 0, 0,
+        0, 0, 0, 0, 0,
+        1, 0, 0, 0, 0,
+    ];
+    let rev_g = vec![
+        true, false, true, true, false,
+        true, false, true, true, false,
+        true, false, true, true, true,
+    ];
+    let flg_g = vec![false; 15];
+    let unflg_g = 5usize;
+    // rem_eff = 2 == sum_max(2)：仍有 (0,1,0)+1 个边界外雷，严禁判 outside_safe
+    let r_not_safe = analyze_with_rem(
+        &b_g, &rev_g, &flg_g, 3, 5, 22, 60_000, true, true, Some(2), unflg_g, deadline, None,
+    );
+    assert!(!r_not_safe.invalid);
+    assert!(
+        !r_not_safe.outside_safe,
+        "BUG-1 回归：sum_min(1) < sum_max(2) == rem_eff(2) 时边界外可能有雷，严禁判 outside_safe"
+    );
+    // rem_eff = 3 == sum_min(1) + outside(2)：仍有 (1,0,1)+1 个边界外雷，严禁判 outside_mines
+    let r_not_mines = analyze_with_rem(
+        &b_g, &rev_g, &flg_g, 3, 5, 22, 60_000, true, true, Some(3), unflg_g, deadline, None,
+    );
+    assert!(!r_not_mines.invalid);
+    assert!(
+        !r_not_mines.outside_mines,
+        "BUG-1 回归：sum_min(1) + outside(2) == rem_eff(3) 但 sum_max(2)+outside(2)>3，严禁判 outside_mines"
+    );
+    // rem_eff = 1 == sum_min(1)：边界必占 1 雷，边界外必全安全
+    let r_yes_safe = analyze_with_rem(
+        &b_g, &rev_g, &flg_g, 3, 5, 22, 60_000, true, true, Some(1), unflg_g, deadline, None,
+    );
+    assert!(!r_yes_safe.invalid);
+    assert!(r_yes_safe.outside_safe, "sum_min(1) == rem_eff(1) 时边界外必全安全");
+    // rem_eff = 4 == sum_max(2) + outside(2)：边界外 2 格必全雷
+    let r_yes_mines = analyze_with_rem(
+        &b_g, &rev_g, &flg_g, 3, 5, 22, 60_000, true, true, Some(4), unflg_g, deadline, None,
+    );
+    assert!(!r_yes_mines.invalid);
+    assert!(r_yes_mines.outside_mines, "sum_max(2) + outside(2) == rem_eff(4) 时边界外必全雷");
+}
+
+#[test]
+fn g3_swap_mine_roundtrip_and_adjacency() {
+    use crate::core::solver::swap_mine;
+    // 4×4 测试普通互换、正交相邻、对角相邻、角落与边缘互换的往返一致性
+    let base = gen_board(4, 4, 4, 0, 0, Some(&mut Mulberry32::new(7)));
+    let mine_idx = base.iter().position(|&v| v == -1).expect("必有雷");
+    let safe_idx = base.iter().position(|&v| v != -1).expect("必有安全格");
+
+    let mut b = base.clone();
+    swap_mine(&mut b, 4, 4, mine_idx, safe_idx);
+    assert_ne!(b[mine_idx], -1);
+    assert_eq!(b[safe_idx], -1);
+    swap_mine(&mut b, 4, 4, safe_idx, mine_idx);
+    assert_eq!(b, base, "往返 swap_mine 必须逐格还原");
+
+    // 显式校验数字格与邻居雷数完全一致（正交/对角/角落）
+    for &(m, s) in &[(0usize, 1usize), (0, 5), (0, 15)] {
+        let mut t = vec![0i8; 16];
+        t[m] = -1;
+        crate::core::solver::neighbors(m / 4, m % 4, 4, 4, |nr, nc| {
+            t[nr * 4 + nc] += 1;
+        });
+        swap_mine(&mut t, 4, 4, m, s);
+        for r in 0..4 {
+            for c in 0..4 {
+                let i = r * 4 + c;
+                if t[i] == -1 {
+                    continue;
+                }
+                let mut cnt = 0i8;
+                crate::core::solver::neighbors(r, c, 4, 4, |nr, nc| {
+                    if t[nr * 4 + nc] == -1 {
+                        cnt += 1;
+                    }
+                });
+                assert_eq!(t[i], cnt, "swap_mine({m},{s}) 后 ({r},{c}) 邻雷数错误");
+            }
+        }
+    }
+}
+
+#[test]
+fn g4_pick_lowest_prob_accounts_for_known_mines() {
+    use crate::core::solver::{analyze, pick_lowest_prob};
+    // 1×4: (0,0)=1 已翻开，(0,1) 必雷（未插旗），(0,2)/(0,3) 在边界外
+    // 总雷数=1 时，边界外真实雷率应为 0%
+    let b = vec![1, -1, 0, 0];
+    let rev = vec![true, false, false, false];
+    let flg = vec![false; 4];
+    let res = analyze(
+        &b,
+        &rev,
+        &flg,
+        1,
+        4,
+        22,
+        60_000,
+        true,
+        true,
+        Instant::now() + Duration::from_secs(2),
+    );
+    let pick = pick_lowest_prob(&res, &rev, &flg, 1, 4, 1, 0).expect("应返回最低概率格");
+    assert_eq!(pick.0, 0);
+    assert!(pick.1 == 2 || pick.1 == 3);
+    assert!(pick.2 < 1e-9, "补计未插旗必雷后边界外概率应为 0，实际 {}", pick.2);
+}
+
+#[test]
+fn f1_hint_cancel_flag_works_on_cancel_pending_gen() {
+    let mut g = game_traditional(9, 9, 10);
+    let (_tx, rx) = std::sync::mpsc::channel();
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    g.pending_hint = Some(crate::core::game::PendingHint {
+        rx,
+        cancel: cancel.clone(),
+        game_id: g.game_id,
+        snapshot_clicks: g.useful_clicks,
+        snapshot_version: g.board_version,
+        started_at: std::time::Instant::now(),
+    });
+    g.cancel_pending_gen();
+    assert!(cancel.load(std::sync::atomic::Ordering::SeqCst), "取消/重开应置位 PendingHint::cancel");
+    assert!(g.pending_hint.is_none());
+}
+
+#[test]
+fn g5_random_fuzz_soundness_and_bruteforce_dp() {
+    use crate::core::solver::{analyze_with_rem, neighbors};
+    use std::collections::{HashSet, VecDeque};
+
+    let configs: &[(usize, usize, usize, usize, usize)] = &[
+        (9, 9, 10, 200, 18),
+        (16, 16, 40, 100, 12),
+    ];
+
+    for &(rows, cols, mines, games, max_vars) in configs {
+        let total = rows * cols;
+        for g in 0..games {
+            let mut rng = Mulberry32::new(20_260u32.wrapping_add((g as u32) * 31 + (rows as u32) * 7 + (cols as u32) * 13));
+            let sr = (rng.next_f64() * rows as f64) as usize;
+            let sc = (rng.next_f64() * cols as f64) as usize;
+            let board = gen_board(rows, cols, mines, sr, sc, Some(&mut rng));
+            let mut rev = vec![false; total];
+            let mut flg = vec![false; total];
+
+            let flood = |r0: usize, c0: usize, rev: &mut [bool]| {
+                let mut q = VecDeque::new();
+                let i0 = r0 * cols + c0;
+                if rev[i0] || board[i0] == -1 {
+                    return;
+                }
+                rev[i0] = true;
+                q.push_back((r0, c0));
+                while let Some((ur, uc)) = q.pop_front() {
+                    if board[ur * cols + uc] == 0 {
+                        neighbors(ur, uc, rows, cols, |nr, nc| {
+                            let ni = nr * cols + nc;
+                            if !rev[ni] && board[ni] != -1 {
+                                rev[ni] = true;
+                                if board[ni] == 0 {
+                                    q.push_back((nr, nc));
+                                }
+                            }
+                        });
+                    }
+                }
+            };
+
+            flood(sr, sc, &mut rev);
+
+            for step in 0..200 {
+                let mut flag_cnt = 0usize;
+                let mut unflagged_cnt = 0usize;
+                for i in 0..total {
+                    if flg[i] {
+                        flag_cnt += 1;
+                    } else if !rev[i] {
+                        unflagged_cnt += 1;
+                    }
+                }
+                if unflagged_cnt == 0 {
+                    break;
+                }
+                let rem = mines.saturating_sub(flag_cnt);
+                let res = analyze_with_rem(
+                    &board,
+                    &rev,
+                    &flg,
+                    rows,
+                    cols,
+                    max_vars,
+                    60_000,
+                    true,
+                    true,
+                    Some(rem),
+                    unflagged_cnt,
+                    Instant::now() + Duration::from_secs(2),
+                    None,
+                );
+                assert!(
+                    !res.invalid,
+                    "G-5 假矛盾: {rows}×{cols}/{mines} game={g} step={step}"
+                );
+                let fset: HashSet<usize> = res.frontier_keys.iter().copied().collect();
+                for &(r, c) in &res.safe {
+                    assert_ne!(
+                        board[r * cols + c],
+                        -1,
+                        "G-5 假安全: {rows}×{cols}/{mines} game={g} step={step} cell=({r},{c})"
+                    );
+                }
+                for &(r, c) in &res.mines {
+                    assert_eq!(
+                        board[r * cols + c],
+                        -1,
+                        "G-5 假雷: {rows}×{cols}/{mines} game={g} step={step} cell=({r},{c})"
+                    );
+                }
+                if res.outside_safe {
+                    for i in 0..total {
+                        if !rev[i] && !flg[i] && !fset.contains(&i) {
+                            assert_ne!(
+                                board[i],
+                                -1,
+                                "G-5 假 outside_safe: {rows}×{cols}/{mines} game={g} step={step} idx={i}"
+                            );
+                        }
+                    }
+                }
+                if res.outside_mines {
+                    for i in 0..total {
+                        if !rev[i] && !flg[i] && !fset.contains(&i) {
+                            assert_eq!(
+                                board[i],
+                                -1,
+                                "G-5 假 outside_mines: {rows}×{cols}/{mines} game={g} step={step} idx={i}"
+                            );
+                        }
+                    }
+                }
+                let mut progressed = false;
+                for &(r, c) in &res.mines {
+                    let i = r * cols + c;
+                    if !flg[i] {
+                        flg[i] = true;
+                        progressed = true;
+                    }
+                }
+                for &(r, c) in &res.safe {
+                    let i = r * cols + c;
+                    if !rev[i] {
+                        flood(r, c, &mut rev);
+                        progressed = true;
+                    }
+                }
+                if !progressed {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn g6_high_density_and_noguess_generation() {
+    use crate::core::solver::{has_full_first_click_safe_zone, spawn_noguess_generator_seeded};
+    use std::sync::{atomic::AtomicBool, Arc};
+
+    // 高密度首触 3x3 安全区边界验证
+    assert!(has_full_first_click_safe_zone(9, 9, 72, 4, 4), "81-9=72 雷应保留完整 3x3 安全区");
+    assert!(!has_full_first_click_safe_zone(9, 9, 73, 4, 4), "81-8=73 雷无法保留完整 3x3 安全区");
+    assert!(has_full_first_click_safe_zone(9, 9, 77, 0, 0), "角落 3x3 仅 4 格，77 雷应保留");
+    assert!(!has_full_first_click_safe_zone(9, 9, 78, 0, 0), "角落 78 雷无法保留 2x2 安全区");
+
+    let cases: &[(usize, usize, usize, u32, f32)] = &[
+        (16, 16, 40, 42, 6.0),
+        (16, 30, 99, 77, 8.0),
+    ];
+    for &(rows, cols, mines, seed, timeout_secs) in cases {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let rx = spawn_noguess_generator_seeded(
+            rows,
+            cols,
+            mines,
+            rows / 2,
+            cols / 2,
+            timeout_secs,
+            cancel,
+            Some(seed),
+        );
+        let gb = rx
+            .recv()
+            .expect("生成线程必须返回结果")
+            .expect("标准难度固定种子无猜生成不应静默超时");
+        assert_eq!(gb.board.len(), rows * cols);
+        let actual_mines = gb.board.iter().filter(|&&v| v == -1).count();
+        assert_eq!(actual_mines, mines, "无猜生成雷数必须严格匹配");
+        assert_ne!(
+            gb.board[(rows / 2) * cols + (cols / 2)],
+            -1,
+            "首触格严禁是雷"
+        );
+    }
+}
+
+#[test]
+fn g7_bruteforce_dp_cross_validation() {
+    use crate::core::solver::analyze_with_rem;
+    // 2x4 棋盘：仅翻开 (0,1)=1 与 (0,2)=1，其余 6 格未知，共 2 颗雷。
+    // 该布局存在多组可行解与非 0/1 的分数概率，用于交叉验证精确枚举与概率计算。
+    let rows = 2;
+    let cols = 4;
+    let board = vec![0i8, 1, 1, 0, 0, 0, 0, 0];
+    let rev = vec![false, true, true, false, false, false, false, false];
+    let flg = vec![false; rows * cols];
+    let rem_mines = 2usize;
+    let unknown_keys = [0usize, 3, 4, 5, 6, 7];
+
+    let mut total_valid = 0usize;
+    let mut hits = [0usize; 8];
+    for mask in 0u8..64u8 {
+        if mask.count_ones() as usize != rem_mines {
+            continue;
+        }
+        let mut is_mine = [0i8; 8];
+        for (bit, &k) in unknown_keys.iter().enumerate() {
+            is_mine[k] = ((mask >> bit) & 1) as i8;
+        }
+        let n1 = is_mine[0] + is_mine[4] + is_mine[5] + is_mine[6];
+        let n2 = is_mine[3] + is_mine[5] + is_mine[6] + is_mine[7];
+        if n1 == 1 && n2 == 1 {
+            total_valid += 1;
+            for &k in &unknown_keys {
+                if is_mine[k] == 1 {
+                    hits[k] += 1;
+                }
+            }
+        }
+    }
+    assert!(total_valid > 1, "测试用例应包含多组可行解以覆盖分数概率");
+    let res = analyze_with_rem(
+        &board,
+        &rev,
+        &flg,
+        rows,
+        cols,
+        40,
+        10_000,
+        true,
+        true,
+        Some(rem_mines),
+        unknown_keys.len(),
+        std::time::Instant::now() + std::time::Duration::from_secs(2),
+        None,
+    );
+    assert!(!res.invalid && !res.aborted && res.exact_probs);
+    let mut saw_fractional = false;
+    for &k in &unknown_keys {
+        let r = k / cols;
+        let c = k % cols;
+        let expected = hits[k] as f64 / total_valid as f64;
+        if expected > 1e-6 && expected < 1.0 - 1e-6 {
+            saw_fractional = true;
+        }
+        let actual = if res.mines.contains(&(r, c)) {
+            1.0
+        } else if res.safe.contains(&(r, c)) {
+            0.0
+        } else {
+            *res.probs.get(&k).expect("未知边界格必须有精确概率")
+        };
+        assert!(
+            (actual - expected).abs() < 1e-9,
+            "cell ({r},{c}): expected {expected}, got {actual}"
+        );
+    }
+    assert!(saw_fractional, "暴力枚举测试必须实际校验分数概率");
+}
+
+#[test]
+fn g8_cancelled_analyze_sets_aborted_not_invalid() {
+    use crate::core::solver::analyze_with_rem;
+    use std::sync::atomic::AtomicBool;
+    let board = vec![1i8, 0, 0, 0];
+    let rev = vec![true, false, false, false];
+    let flg = vec![false; 4];
+    let cancel = AtomicBool::new(true);
+    let res = analyze_with_rem(
+        &board,
+        &rev,
+        &flg,
+        2,
+        2,
+        40,
+        1000,
+        true,
+        true,
+        Some(1),
+        3,
+        std::time::Instant::now() + std::time::Duration::from_secs(2),
+        Some(&cancel),
+    );
+    assert!(res.aborted, "提前取消应标记 aborted");
+    assert!(!res.invalid, "提前取消不应误报为矛盾盘");
+}
+
+#[test]
+fn g9_flag_toggle_invalidates_pending_hint() {
+    let mut g = game_traditional(9, 9, 10);
+    g.first_click = false;
+    let before = g.board_version;
+    let (_tx, rx) = std::sync::mpsc::channel();
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    g.pending_hint = Some(crate::core::game::PendingHint {
+        rx,
+        cancel: cancel.clone(),
+        game_id: g.game_id,
+        snapshot_clicks: g.useful_clicks,
+        snapshot_version: before,
+        started_at: std::time::Instant::now(),
+    });
+    g.toggle_flag(0, 0, &settings(), &mut audio());
+    assert_ne!(g.board_version, before, "插旗应递增 board_version");
+    let mut m = crate::platform::storage::MetaData::default();
+    g.poll_pending_hint(&settings(), &mut audio(), &mut m);
+    assert!(cancel.load(std::sync::atomic::Ordering::SeqCst), "插旗后旧提示必须被取消");
+    assert!(g.pending_hint.is_none());
+}

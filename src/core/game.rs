@@ -5,7 +5,7 @@ use crate::core::models::{
     ReplayStep, Settings, ACHIEVEMENTS, CAMPAIGN_LEVELS,
 };
 use crate::core::solver::{
-    analyze, daily_seed_legacy, gen_board, neighbors, pick_lowest_prob, spawn_noguess_generator,
+    analyze_with_rem, daily_seed_legacy, gen_board, neighbors, pick_lowest_prob, spawn_noguess_generator,
     GeneratedBoard, Mulberry32, SOLVER_MAX_SOLUTIONS,
 };
 use crate::platform::storage;
@@ -102,8 +102,11 @@ pub struct PendingGenerator {
 
 pub struct PendingHint {
     pub rx: mpsc::Receiver<crate::core::solver::AnalyzeResult>,
+    pub cancel: Arc<AtomicBool>,
     pub game_id: u64,
     pub snapshot_clicks: usize,
+    pub snapshot_version: u64,
+    pub started_at: Instant,
 }
 
 pub struct GameState {
@@ -126,6 +129,7 @@ pub struct GameState {
     pub time_ms: u64,
     pub timer_anchor: Option<Instant>,
     pub game_id: u64,
+    pub board_version: u64,
     pub undo: Vec<UndoSnapshot>,
     pub settlement: Option<SettlementInfo>,
     pub cheated: bool,
@@ -185,6 +189,7 @@ impl GameState {
             time_ms: 0,
             timer_anchor: None,
             game_id: 1,
+            board_version: 0,
             undo: Vec::new(),
             settlement: None,
             cheated: false,
@@ -268,7 +273,11 @@ impl GameState {
         if self.timer_running {
             return;
         }
-        self.timer_anchor = Some(Instant::now() - Duration::from_millis(self.time_ms));
+        self.timer_anchor = Some(
+            Instant::now()
+                .checked_sub(Duration::from_millis(self.time_ms))
+                .unwrap_or_else(Instant::now),
+        );
         self.timer_running = true;
     }
 
@@ -280,11 +289,19 @@ impl GameState {
         }
     }
 
+    pub fn cancel_pending_hint(&mut self) {
+        if let Some(ph) = self.pending_hint.take() {
+            ph.cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
     pub fn cancel_pending_gen(&mut self) {
         if let Some(pg) = self.pending_gen.take() {
             pg.cancel.store(true, Ordering::SeqCst);
         }
-        self.pending_hint = None;
+        if let Some(ph) = self.pending_hint.take() {
+            ph.cancel.store(true, Ordering::SeqCst);
+        }
         self.placing = false;
     }
 
@@ -298,6 +315,7 @@ impl GameState {
         sound_enabled: bool,
     ) {
         self.cancel_pending_gen();
+        self.cancel_pending_hint();
         audio.play(SoundEvent::NewGame, sound_enabled);
         self.clear_toast();
         self.warning_msg = None;
@@ -321,6 +339,7 @@ impl GameState {
         self.stop_timer();
         self.time_ms = 0;
         self.game_id += 1;
+        self.board_version = self.board_version.wrapping_add(1);
         self.undo.clear();
         self.settlement = None;
         self.cheated = false;
@@ -537,6 +556,7 @@ impl GameState {
             time_ms: saved.time_ms.min(9_999_000),
             timer_anchor: None,
             game_id: 1,
+            board_version: 0,
             undo: Vec::new(),
             settlement: None,
             cheated: saved.cheated,
@@ -623,13 +643,15 @@ impl GameState {
         if !self.undo_used
             && self
                 .undo_confirm_at
-                .map_or(true, |t| t.elapsed() > Duration::from_secs(3))
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(3))
         {
             self.undo_confirm_at = Some(Instant::now());
             self.show_toast("撤销后不计成绩，再点一次确认", 2500);
             return;
         }
         self.undo_confirm_at = None;
+        self.cancel_pending_hint();
+        self.board_version = self.board_version.wrapping_add(1);
         self.flush_wave();
         self.pending_modal_at = None;
         let Some(u) = self.undo.pop() else { return };
@@ -659,7 +681,11 @@ impl GameState {
             self.stop_timer();
             self.start_timer();
         } else if self.timer_running {
-            self.timer_anchor = Some(Instant::now() - Duration::from_millis(self.time_ms));
+            self.timer_anchor = Some(
+                Instant::now()
+                    .checked_sub(Duration::from_millis(self.time_ms))
+                    .unwrap_or_else(Instant::now),
+            );
         }
         audio.play(SoundEvent::Undo, sound_enabled);
         let pos = if self.kb_row >= 0 && self.kb_col >= 0 {
@@ -803,6 +829,7 @@ impl GameState {
             audio.play(SoundEvent::Flag, settings.sound_enabled);
             self.flag_anim_start[idx] = Some((Instant::now(), true));
         }
+        self.board_version = self.board_version.wrapping_add(1);
         self.capture_replay_step("标记", true, Some((r, c)));
     }
 
@@ -821,7 +848,7 @@ impl GameState {
         if self.first_click {
             self.first_click = false;
             if self.mode == GameMode::NoGuess {
-                let min_sec = if self.active_run.as_ref().map_or(false, |x| x.is_campaign) {
+                let min_sec = if self.active_run.as_ref().is_some_and(|x| x.is_campaign) {
                     20.0
                 } else {
                     0.0
@@ -897,7 +924,21 @@ impl GameState {
                 self.open_cells(&[(pg.start_row, pg.start_col)], pg.start_row, pg.start_col, settings, audio, meta);
             }
             Err(mpsc::TryRecvError::Empty) => {
-                let left = (pg.timeout_secs - pg.started_at.elapsed().as_secs_f32()).max(0.0);
+                let elapsed = pg.started_at.elapsed().as_secs_f32();
+                if elapsed >= pg.timeout_secs + 0.5 {
+                    pg.cancel.store(true, Ordering::SeqCst);
+                    self.placing = false;
+                    self.clear_toast();
+                    self.warning_msg = Some("无猜生成超时，已改为传统模式".to_string());
+                    self.noguess_fallback = true;
+                    self.place_traditional_board(pg.start_row, pg.start_col);
+                    self.start_replay();
+                    self.start_timer();
+                    self.useful_clicks += 1;
+                    self.open_cells(&[(pg.start_row, pg.start_col)], pg.start_row, pg.start_col, settings, audio, meta);
+                    return;
+                }
+                let left = (pg.timeout_secs - elapsed).max(0.0);
                 self.show_toast(format!("生成无猜棋盘 · {} 秒", left.ceil() as u64), 0);
                 self.pending_gen = Some(pg);
             }
@@ -968,6 +1009,7 @@ impl GameState {
         audio: &mut AudioEngine,
         meta: &mut MetaData,
     ) {
+        self.board_version = self.board_version.wrapping_add(1);
         let mut q = Vec::new();
         let mut seen = HashSet::new();
         for &(r, c) in seeds {
@@ -1198,6 +1240,7 @@ impl GameState {
         sound_enabled: bool,
     ) -> bool {
         let mut is_new_record = false;
+        let mut campaign_toast: Option<String> = None;
         let m_code = if self.mode == GameMode::NoGuess && !self.noguess_fallback {
             "n"
         } else {
@@ -1291,12 +1334,12 @@ impl GameState {
                         } else {
                             "战役已全部通过".to_string()
                         };
+                        campaign_toast = Some(msg.clone());
                         self.show_toast(msg, 2200);
                     }
                 }
             }
         }
-        let campaign_toast = self.toast_msg.as_ref().map(|(m, _)| m.clone());
 
         let mut unlocked_names = Vec::new();
         let now_ts = chrono::Utc::now().timestamp_millis();
@@ -1348,11 +1391,17 @@ impl GameState {
         let flagged = self.flagged.clone();
         let rows = self.rows;
         let cols = self.cols;
+        let rem_mines = Some(self.mines.saturating_sub(self.flag_count));
+        let unflagged_cnt = (rows * cols)
+            .saturating_sub(self.revealed_count)
+            .saturating_sub(self.flag_count);
         let game_id = self.game_id;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_bg = cancel.clone();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_millis(2500);
-            let res = analyze(
+            let res = analyze_with_rem(
                 &board,
                 &revealed,
                 &flagged,
@@ -1362,14 +1411,20 @@ impl GameState {
                 SOLVER_MAX_SOLUTIONS,
                 true,
                 true,
+                rem_mines,
+                unflagged_cnt,
                 deadline,
+                Some(&cancel_bg),
             );
             let _ = tx.send(res);
         });
         self.pending_hint = Some(PendingHint {
             rx,
+            cancel,
             game_id,
             snapshot_clicks: self.useful_clicks,
+            snapshot_version: self.board_version,
+            started_at: Instant::now(),
         });
         self.show_toast("正在分析提示...", 1500);
     }
@@ -1383,17 +1438,31 @@ impl GameState {
         let Some(ph) = self.pending_hint.take() else {
             return;
         };
-        if ph.game_id != self.game_id || self.game_over || ph.snapshot_clicks != self.useful_clicks {
+        if ph.game_id != self.game_id
+            || self.game_over
+            || ph.snapshot_clicks != self.useful_clicks
+            || ph.snapshot_version != self.board_version
+        {
+            ph.cancel.store(true, Ordering::SeqCst);
             return;
         }
         let res = match ph.rx.try_recv() {
             Ok(r) => r,
             Err(mpsc::TryRecvError::Empty) => {
+                if ph.started_at.elapsed() > Duration::from_millis(3200) {
+                    ph.cancel.store(true, Ordering::SeqCst);
+                    self.show_toast("提示分析超时，请重试", 2000);
+                    return;
+                }
                 self.pending_hint = Some(ph);
                 return;
             }
             Err(mpsc::TryRecvError::Disconnected) => return,
         };
+        if res.aborted {
+            self.show_toast("提示分析超时，请重试", 2000);
+            return;
+        }
         if res.invalid {
             self.show_toast("标记自相矛盾", 2400);
             return;
@@ -1444,6 +1513,43 @@ impl GameState {
             self.show_toast("已标出一颗确定雷", 2400);
             return;
         }
+        if res.outside_safe {
+            let f_set: HashSet<usize> = res.frontier_keys.iter().copied().collect();
+            if let Some(idx) = (0..self.rows * self.cols)
+                .find(|&k| !self.revealed[k] && !self.flagged[k] && !f_set.contains(&k))
+            {
+                let pick = (idx / self.cols, idx % self.cols);
+                self.cheated = true;
+                self.hints_used += 1;
+                self.push_undo();
+                self.useful_clicks += 1;
+                self.open_cells(&[pick], pick.0, pick.1, settings, audio, meta);
+                self.hint_flash = Some((idx, Instant::now()));
+                audio.play(SoundEvent::Hint, settings.sound_enabled);
+                self.show_toast("根据剩余雷数推导，已翻开一个安全格", 2400);
+                return;
+            }
+        }
+        if res.outside_mines {
+            let f_set: HashSet<usize> = res.frontier_keys.iter().copied().collect();
+            if let Some(idx) = (0..self.rows * self.cols)
+                .find(|&k| !self.revealed[k] && !self.flagged[k] && !f_set.contains(&k))
+            {
+                let pick = (idx / self.cols, idx % self.cols);
+                self.cheated = true;
+                self.hints_used += 1;
+                self.push_undo();
+                self.flagged[idx] = true;
+                self.flag_count += 1;
+                self.questioned[idx] = false;
+                self.flag_anim_start[idx] = Some((Instant::now(), true));
+                audio.play(SoundEvent::Flag, settings.sound_enabled);
+                self.capture_replay_step("提示标记", false, Some(pick));
+                self.hint_flash = Some((idx, Instant::now()));
+                self.show_toast("根据剩余雷数推导，已标出一颗确定雷", 2400);
+                return;
+            }
+        }
         if let Some((r, c, prob)) = pick_lowest_prob(
             &res,
             &self.revealed,
@@ -1457,8 +1563,13 @@ impl GameState {
             self.hints_used += 1;
             self.hint_flash = Some((r * self.cols + c, Instant::now()));
             audio.play(SoundEvent::Hint, settings.sound_enabled);
+            let approx = if res.exact_probs { "" } else { " · 近似" };
             self.show_toast(
-                format!("已标出最低风险格（约 {}%）", (prob * 100.0).round() as u32),
+                format!(
+                    "已标出最低风险格（约 {}%{}）",
+                    (prob * 100.0).round() as u32,
+                    approx
+                ),
                 2800,
             );
         } else {

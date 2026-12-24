@@ -116,7 +116,7 @@ fn backdrop_click_outside(ctx: &egui::Context, prefix: &str, modal_rect: Rect) -
     resp.clicked()
         && resp
             .interact_pointer_pos()
-            .map_or(false, |pos| !modal_rect.contains(pos))
+            .is_some_and(|pos| !modal_rect.contains(pos))
 }
 
 pub fn draw_settings(
@@ -128,7 +128,7 @@ pub fn draw_settings(
 ) -> SettingsAction {
     let screen = crate::ui::md3::safe_content_rect(ctx);
     let enter_t = crate::ui::md3::ease_out_cubic(crate::ui::md3::enter_anim_t(ctx, "settings_enter", 0.22));
-    let bd_alpha = (140.0 * (0.45 + 0.55 * enter_t)) as u8;
+    let bd_alpha = (185.0 * (0.45 + 0.55 * enter_t)) as u8;
     // `#settings-overlay{background:#0000008c}`
     backdrop(ctx, "settings_backdrop", Color32::from_rgba_unmultiplied(0, 0, 0, bd_alpha));
     let rect = sheet_rect(screen, &SETTINGS_SPEC).translate(Vec2::new(0.0, 16.0 * (1.0 - enter_t)));
@@ -164,13 +164,18 @@ pub fn draw_settings(
             Vec2::splat(TOUCH_TARGET),
         );
         let close_resp = ui.interact(close_r, ui.id().with("settings_close"), Sense::click());
-        if close_resp.hovered() || close_resp.is_pointer_button_down_on() {
-            painter.rect_filled(
-                close_r,
-                Rounding::same(999.0),
-                theme::mix_opaque(pal.on_bg, Color32::TRANSPARENT, 0.08),
-            );
-        }
+        let close_bg_alpha = if close_resp.is_pointer_button_down_on() {
+            0.16
+        } else if close_resp.hovered() {
+            0.12
+        } else {
+            0.05
+        };
+        painter.rect_filled(
+            close_r,
+            Rounding::same(999.0),
+            theme::mix_opaque(pal.on_bg, Color32::TRANSPARENT, close_bg_alpha),
+        );
         crate::ui::md3::draw_x(&painter, close_r.center(), 5.5, 1.8, pal.on_variant);
         if close_resp.clicked() {
             act.close = true;
@@ -1001,8 +1006,26 @@ pub fn draw_settings(
             pal.on_variant,
         );
     }
-    let total = (y + other_h) - base_y + 16.0;
+    let total = (y + other_h) - base_y + 24.0;
     ctx.data_mut(|d| d.insert_temp(scroll_id, (scroll, total)));
+    // D-2: 可继续向下滚动时在底部绘制渐隐提示，避免滑块/控件被弹窗圆角硬截断误解为内容已结束。
+    let cur_max_scroll = (total - content_rect.height()).max(0.0);
+    if scroll + 2.0 < cur_max_scroll {
+        let fade_h = 28.0_f32.min(content_rect.height() * 0.25);
+        let steps = 7usize;
+        let step_h = fade_h / steps as f32;
+        for i in 0..steps {
+            let t_norm = (i + 1) as f32 / steps as f32;
+            let alpha = (t_norm * t_norm * 220.0) as u8;
+            let c = Color32::from_rgba_unmultiplied(pal.surface1.r(), pal.surface1.g(), pal.surface1.b(), alpha);
+            let fy = content_rect.bottom() - fade_h + i as f32 * step_h;
+            p.rect_filled(
+                Rect::from_min_size(Pos2::new(content_rect.left() - 4.0, fy), Vec2::new(content_rect.width() + 8.0, step_h + 0.5)),
+                Rounding::ZERO,
+                c,
+            );
+        }
+    }
     if draw_number_keypad_modal(ctx, pal, settings) {
         act.changed = true;
     }

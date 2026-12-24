@@ -221,7 +221,7 @@ impl MinesweeperApp {
 
     fn flush_pending_saves(&mut self, now: Option<Instant>, ctx: Option<&egui::Context>) {
         if let Some(at) = self.pending_settings_save_at {
-            if now.map_or(true, |n| n >= at) {
+            if now.is_none_or(|n| n >= at) {
                 storage::save_settings(&self.settings);
                 self.pending_settings_save_at = None;
             } else if let (Some(n), Some(c)) = (now, ctx) {
@@ -229,7 +229,7 @@ impl MinesweeperApp {
             }
         }
         if let Some(at) = self.pending_theme_save_at {
-            if now.map_or(true, |n| n >= at) {
+            if now.is_none_or(|n| n >= at) {
                 storage::save_theme(&self.theme_state);
                 self.pending_theme_save_at = None;
             } else if let (Some(n), Some(c)) = (now, ctx) {
@@ -367,7 +367,7 @@ impl MinesweeperApp {
                 // 网页版 `closeSettings()`：难度 / 模式 / 自定义参数变了就重开；
                 // 对局进行中需要 2.5 秒内再关闭一次确认。
                 let now_snap = self.take_settings_snap();
-                let changed = self.settings_snap.map_or(false, |s| {
+                let changed = self.settings_snap.is_some_and(|s| {
                     s.difficulty != now_snap.difficulty
                         || s.mode != now_snap.mode
                         || (s.difficulty == Difficulty::Custom && s.custom != now_snap.custom)
@@ -375,7 +375,7 @@ impl MinesweeperApp {
                 if changed && self.game.can_continue() {
                     let armed = self
                         .close_confirm_at
-                        .map_or(false, |t| t.elapsed() < Duration::from_millis(2500));
+                        .is_some_and(|t| t.elapsed() < Duration::from_millis(2500));
                     if !armed {
                         self.close_confirm_at = Some(Instant::now());
                         self.game.show_toast("改动会重开当前局，再关一次确认", 2200);
@@ -479,7 +479,7 @@ impl MinesweeperApp {
             if self.game.can_continue()
                 && self
                     .confirm_restart_at
-                    .map_or(true, |t| t.elapsed() > Duration::from_millis(1800))
+                    .is_none_or(|t| t.elapsed() > Duration::from_millis(1800))
             {
                 self.confirm_restart_at = Some(Instant::now());
                 self.game.show_toast("再按一次 R 确认重开", 1600);
@@ -543,7 +543,7 @@ impl MinesweeperApp {
         ctx.set_visuals(visuals);
     }
 
-        fn draw_top_bar(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+    fn draw_top_bar(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         // 对应网页版 #top-bar：
         //   `min-height:56px; padding:8px 14px; background:var(--s1);
         //    border-bottom:1px solid var(--border); box-shadow:0 1px 2px #0000000f;
@@ -600,15 +600,47 @@ impl MinesweeperApp {
         // === 右侧操作区宽度先算，剩下的给统计区 ===
         // `.icon-btn{width:36px}` / `.btn-primary{min-height:34px; padding:7px 12px}`
         let bar_gap = if mobile { 5.0 } else { 8.0 };
+        let show_home_btn = full_w >= 440.0;
+        let home_block_w = if show_home_btn { icon_btn_w + item_gap } else { 0.0 };
         let restart_w = 52.0_f32;
         let actions_w = icon_btn_w * 3.0 + restart_w + item_gap * 3.0;
-        let stats_w = (bar_rect.width() - pad_x * 2.0 - actions_w - bar_gap).max(80.0);
+        let stats_w = (bar_rect.width() - pad_x * 2.0 - home_block_w - actions_w - bar_gap).max(80.0);
+
+        // --- 最左侧返回主页快捷按钮（UI-BUG-4：宽屏提供快捷返首页直达并自动暂停计时，与 Esc/返回键弹 BackConfirm 区分）---
+        let stats_left = if show_home_btn {
+            let mut home_ui = bar_ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(Rect::from_min_size(
+                        bar_ui.cursor().min,
+                        egui::vec2(icon_btn_w, stat_h),
+                    ))
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            if md3::icon_button_sized(
+                &mut home_ui,
+                &crate::ui::svg::icons::HOME,
+                pal,
+                true,
+                icon_btn_w,
+            )
+            .clicked()
+            {
+                self.audio.play(SoundEvent::Tap, self.settings.sound_enabled);
+                if self.game.timer_running && !self.game.game_over {
+                    self.game.stop_timer();
+                }
+                self.overlay = ActiveOverlay::Home;
+            }
+            bar_ui.cursor().min.x + home_block_w
+        } else {
+            bar_ui.cursor().min.x
+        };
 
         // --- 左侧统计区（`#top-bar-stats{flex:1; gap:6px}`）---
         let mut stats_ui = bar_ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(Rect::from_min_size(
-                    bar_ui.cursor().min,
+                    Pos2::new(stats_left, bar_ui.cursor().min.y),
                     egui::vec2(stats_w, stat_h),
                 ))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
@@ -699,11 +731,11 @@ impl MinesweeperApp {
         }
 
         // 重开（`.btn.btn-primary`，`min-height:34px`）
-        if md3::button_primary_sized(&mut act_ui, "重开", restart_w, 35.0, pal).clicked() {
+        if md3::button_outlined_sized(&mut act_ui, "重开", restart_w, 35.0, pal).clicked() {
             if self.game.can_continue()
                 && self
                     .confirm_restart_at
-                    .map_or(true, |t| t.elapsed() > Duration::from_millis(1800))
+                    .is_none_or(|t| t.elapsed() > Duration::from_millis(1800))
             {
                 self.confirm_restart_at = Some(Instant::now());
                 self.game.show_toast("再点一次重开确认", 1600);
@@ -1001,7 +1033,6 @@ impl MinesweeperApp {
                     self.game
                         .start_campaign_level(lv, &self.settings, &mut self.audio);
                     self.view.reset_view();
-                    self.game.show_toast(&format!("第 {} 关", lv + 1), 1500);
                 }
             }
             ActiveOverlay::Theme => {
@@ -1078,7 +1109,7 @@ impl MinesweeperApp {
                     let now = Instant::now();
                     let armed = self
                         .confirm_clear_hist_at
-                        .map_or(false, |t| now.duration_since(t) < Duration::from_millis(2500));
+                        .is_some_and(|t| now.duration_since(t) < Duration::from_millis(2500));
                     if armed {
                         self.confirm_clear_hist_at = None;
                         self.meta.hist.clear();
@@ -1242,7 +1273,7 @@ impl MinesweeperApp {
             let now = Instant::now();
             let armed = self
                 .confirm_reset_at
-                .map_or(false, |t| now.duration_since(t) < Duration::from_secs(3));
+                .is_some_and(|t| now.duration_since(t) < Duration::from_secs(3));
             if armed {
                 self.confirm_reset_at = None;
                 self.pending_settings_save_at = None;

@@ -93,7 +93,10 @@ fn atomic_write(path: &Path, data: &str) -> bool {
     // 轮换备份：旧主文件 → .bak（失败不阻塞，例如首次写入时没有旧文件）
     let bak = path.with_extension("bak");
     if path.exists() {
-        let _ = fs::copy(path, &bak);
+        let bak_tmp = path.with_extension("bak.tmp");
+        if fs::copy(path, &bak_tmp).is_ok() {
+            let _ = fs::rename(&bak_tmp, &bak);
+        }
     }
     fs::rename(&tmp, path).is_ok()
 }
@@ -583,6 +586,13 @@ pub fn install_crash_hook() {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
+        const MAX_CRASH_LOG_BYTES: u64 = 256 * 1024;
+        if let Ok(meta) = std::fs::metadata(&path) {
+            if meta.len() >= MAX_CRASH_LOG_BYTES {
+                let bak = dir.join("crash.log.1");
+                let _ = std::fs::rename(&path, &bak);
+            }
+        }
         let line = format!("[{ts}] v{} panic at {loc}: {msg}\n", env!("CARGO_PKG_VERSION"));
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
             use std::io::Write;

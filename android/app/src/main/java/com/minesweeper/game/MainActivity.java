@@ -53,6 +53,7 @@ public class MainActivity extends NativeActivity {
     private boolean bridgeReady;
     private boolean reduceMotion;
     private static final String PENDING_EXPORT = "pending-export.json";
+    private volatile boolean exportInFlight;
     private static final int MAX_JSON_BYTES = 16 * 1024 * 1024;
     // 进程级单线程：文件读写不占 UI 线程，Activity 重建也不会中断。
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
@@ -247,6 +248,11 @@ public class MainActivity extends NativeActivity {
         if (jsonContent == null) {
             return;
         }
+        if (exportInFlight) {
+            showToast("已有导出任务在进行中");
+            return;
+        }
+        exportInFlight = true;
         IO.execute(new Runnable() {
             @Override
             public void run() {
@@ -254,6 +260,7 @@ public class MainActivity extends NativeActivity {
                 try (OutputStream os = new FileOutputStream(pendingExportFile())) {
                     os.write(jsonContent.getBytes(StandardCharsets.UTF_8));
                 } catch (Throwable e) {
+                    exportInFlight = false;
                     showToast("导出失败：无法写入缓存");
                     return;
                 }
@@ -269,6 +276,7 @@ public class MainActivity extends NativeActivity {
                             startActivityForResult(intent, REQ_EXPORT_JSON);
                         } catch (Throwable e) {
                             pendingExportFile().delete();
+                            exportInFlight = false;
                             showToast("无法打开文件选择器");
                         }
                     }
@@ -307,7 +315,11 @@ public class MainActivity extends NativeActivity {
             @Override
             public void run() {
                 if (export) {
-                    writeExport(uri);
+                    try {
+                        writeExport(uri);
+                    } finally {
+                        exportInFlight = false;
+                    }
                 } else if (uri != null) {
                     readImport(uri);
                 }
@@ -374,6 +386,7 @@ public class MainActivity extends NativeActivity {
         });
     }
 
+    // TODO(REV-13): 升级 targetSdk 至 Android 16+ / 启用 Predictive Back 时迁移至 OnBackInvokedDispatcher (API 33+)
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (bridgeReady && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {

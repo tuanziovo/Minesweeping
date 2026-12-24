@@ -1,0 +1,66 @@
+name: CI (Check, Clippy, Test)
+
+on:
+  pull_request:
+    branches: [ main, master ]
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-ci:
+    name: Rust Check / Clippy / Test (Release)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo registry & build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-ci-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-ci-cargo-
+
+      - name: Check library
+        run: cargo check --lib --locked
+
+      - name: Clippy lints
+        run: cargo clippy --lib --tests --locked -- -D warnings
+
+      - name: Run tests (release)
+        run: cargo test --release --locked
+
+  web-ci:
+    name: Web Gesture & Solver Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run solver smoke & soundness tests
+        run: node tests/web_solver_smoke.cjs
+
+      - name: Install Playwright (no lockfile change)
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Run web gesture tests
+        run: node tests/web_gestures.cjs

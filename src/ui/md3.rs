@@ -140,9 +140,9 @@ impl PainterW for egui::Painter {
         // 无系统粗体字库时兜底叠画（单位：设备像素）。600≈+1px，700≈+1.5px，800≈+2px。
         let offs: &[f32] = match w {
             0..=550 => &[],
-            551..=650 => &[1.0],
-            651..=750 => &[1.0, 1.5],
-            _ => &[1.0, 2.0],
+            551..=650 => &[0.5],
+            651..=750 => &[0.75],
+            _ => &[1.0],
         };
         self.galley(rect.min, galley.clone(), color);
         for o in offs {
@@ -199,6 +199,19 @@ pub fn button_primary_sized(
 ) -> Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
     draw_filled_button(ui.painter(), &resp, rect, label, pal, true);
+    resp
+}
+
+/// 轮廓次级按钮（用于降低 `重开` 等高频操作视觉权重，防误触）。
+pub fn button_outlined_sized(
+    ui: &mut Ui,
+    label: &str,
+    width: f32,
+    height: f32,
+    pal: &Palette,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
+    draw_outline_button(ui.painter(), &resp, rect, label, pal, false);
     resp
 }
 
@@ -1029,8 +1042,8 @@ pub fn icon_button_sized(
         (pal.primary, pal.outline)
     } else {
         (
-            crate::ui::theme::mix_opaque(pal.primary, pal.surface1, 0.38),
-            crate::ui::theme::mix_opaque(pal.outline, pal.surface1, 0.38),
+            crate::ui::theme::mix_opaque(pal.on_bg, pal.surface1, 0.56),
+            crate::ui::theme::mix_opaque(pal.outline, pal.surface1, 0.52),
         )
     };
     if resp.hovered() && enabled {
@@ -1059,8 +1072,8 @@ pub fn icon_button_stroke_sized(
         (pal.primary, pal.outline)
     } else {
         (
-            crate::ui::theme::mix_opaque(pal.primary, pal.surface1, 0.38),
-            crate::ui::theme::mix_opaque(pal.outline, pal.surface1, 0.38),
+            crate::ui::theme::mix_opaque(pal.on_bg, pal.surface1, 0.56),
+            crate::ui::theme::mix_opaque(pal.outline, pal.surface1, 0.52),
         )
     };
     if resp.hovered() && enabled {
