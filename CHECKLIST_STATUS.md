@@ -1,6 +1,6 @@
 # 修复清单与当前状态
 
-这份表对应 `Minesweeper Full Bug And Maintenance Checklist.md`，记录每一项修到哪了、怎么验的。编号沿用原清单，方便对照。
+这份表记录修复清单里每一项修到哪了、怎么验的。编号沿用原清单 `Minesweeper Full Bug And Maintenance Checklist.md`（该文件不在仓库里），方便对照当时的讨论。
 
 ## 一、核心问题和测试
 

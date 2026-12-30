@@ -1,6 +1,6 @@
 # Minesweeping · 扫雷
 
-一个扫雷项目，两个版本同时维护：网页版和 Android 原生版。玩法、界面逻辑基本对齐，数据各存各的，原生版设置页支持 JSON 导入/导出，跟网页版互通。
+一个扫雷项目，两个版本同时维护：网页版和 Android 原生版。玩法、界面逻辑基本对齐，数据各存各的；原生版设置页支持 JSON 导入/导出，跟网页版互通。
 
 | 版本 | 技术栈 | 入口 |
 |---|---|---|
@@ -17,33 +17,35 @@
 - 统计：3BV、3BV/s、IOE、最佳用时、胜率、10 项成就
 - 辅助：50 步撤销、智能提示、对局录制与回放（0.5×–4×）
 - 主题：12 套预设，也能自己调主色；浅色 / 深色 / OLED，数字配色可换
+- 数据：未完成对局自动保存；战绩、设置、主题可 JSON 导入/导出，双端互通
 
 ## 目录
 
 ```
-web/              网页版单文件
-src/              Rust 源码
-  core/           玩法与数据（game / models / solver / replay / mcu）
-  ui/             界面与绘制（ui / ui_pages / ui_settings / md3 / renderer / svg / theme）
-  platform/       平台适配（storage / audio / android_input）
-android/          Android Gradle 工程
-docs/             设计与进度说明
-tests/            回归测试（布局、网页手势、求解器冒烟）
-verification/     旧版验证记录和截图
-.github/          工作流：build-apk.yml 打 APK，pages.yml 发网页，ci.yml 跑检查
+web/                网页版单文件
+src/                Rust 源码
+  core/             玩法与数据（game / models / solver / replay / mcu）
+  ui/               界面与绘制（ui / ui_pages / ui_settings / md3 / renderer / svg / theme）
+  platform/         平台适配（storage / audio / android_input）
+android/            Android Gradle 工程（AGP 8.5.2，minSdk 24 / targetSdk 34）
+docs/               视觉对照细节、求解器升级进度
+tests/              回归测试（图层、布局、网页手势、求解器冒烟）
+examples/           离屏渲染截图工具（capture.rs）
+verification/       旧版验证记录和截图
+.github/workflows/  ci.yml 跑检查，build-apk.yml 打 APK，pages.yml 发网页
 ```
 
 ## 本地跑
 
-桌面端最快：
+网页版不需要构建，浏览器直接打开 `web/index.html` 就行。
+
+桌面端需要 Rust stable（edition 2021）：
 
 ```bash
 cargo run --release
 ```
 
-网页版直接用浏览器打开 `web/index.html` 就行，不需要构建。
-
-Android 交叉编译：
+Android 交叉编译需要 Rust、cargo-ndk、Android NDK、JDK 17 和 Gradle（仓库没带 gradlew，CI 用的是 Gradle 8.7 + AGP 8.5.2）：
 
 ```bash
 cargo install cargo-ndk
@@ -52,7 +54,11 @@ cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o android/app/src/main/jniLibs 
 cd android && gradle assembleDebug
 ```
 
-推送到 `main` 会自动构建 APK、部署网页版并跑 CI；打 `v*` 标签会自动创建 Release 并附上 APK。
+## CI 与发布
+
+- 推送到 `main`：跑 CI（clippy、release 测试、网页测试），构建 arm64-v8a 单 ABI 的 APK 存为 artifact，同时把 `web/` 部署到 GitHub Pages
+- 打 `v*` 标签：arm64-v8a / armeabi-v7a / x86_64 三个 ABI 全量构建，自动创建 Release 并附上 APK
+- 配齐签名 Secrets 时出正式签名的 release 包，缺了就回退 debug 包
 
 ## 测试
 
@@ -60,14 +66,24 @@ cd android && gradle assembleDebug
 cargo test --locked
 cargo clippy --lib --tests --locked
 node tests/web_solver_smoke.cjs
-node tests/web_gestures.cjs   # 需要 npm install --no-save playwright
+node tests/web_gestures.cjs   # 需要先 npm install --no-save playwright
 ```
 
-`web_solver_smoke.cjs` 不依赖浏览器，主要验证求解器声音性和概率精度；`web_gestures.cjs` 用 Playwright 跑缩放、平移、回放白球和切后台暂停。
+- `cargo test`：核心逻辑单测，外加两套集成测试：`tests/layer_regression.rs`（弹窗隐藏重开后仍在上层且可点击）、`tests/layout_regression.rs`（无头 egui 检查绘制边界、热区和滚动可达性）
+- `web_solver_smoke.cjs`：零依赖，不需要浏览器，验证求解器声音性和概率精度
+- `web_gestures.cjs`：用 Playwright 跑缩放、平移、回放白球和切后台暂停
 
 ## 签名
 
 CI 用仓库 Secrets 里的固定 keystore 签 release APK（`ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`），这样新包能直接覆盖安装。keystore 自己留好备份，丢了就没法出同签名包。
+
+## 文档
+
+- [docs/design.md](docs/design.md)：原生版与网页版的视觉对照细节
+- [docs/upgrade-status.md](docs/upgrade-status.md)：无猜求解器升级进度
+- [CHANGELOG.md](CHANGELOG.md)：各版本改动
+- [CHECKLIST_STATUS.md](CHECKLIST_STATUS.md)：修复清单逐项状态
+- [verification/](verification)：v2.2.x 时期的验证记录和截图
 
 ## 许可证
 
