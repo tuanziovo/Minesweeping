@@ -1,7 +1,8 @@
-# 原生版视觉等价的实现细节
+# 原生版与网页版的实现对照
 
-Rust 版不满足于“功能差不多”，而是把网页版的 CSS 与 Canvas 逐项翻译，目标一像素不差。
-源码对应关系：`src/ui/{theme,svg,renderer,md3,ui_pages}.rs`。
+原生版界面按网页版逐项对照实现：布局、颜色、动画参数都从 `web/index.html` 的 CSS 和 Canvas 代码翻译过来，不靠目测调。改界面前先来这份文档核对两边的对应关系和参数取值。
+
+源码位置：`src/ui/{theme,svg,renderer,md3,ui_pages}.rs`。
 
 ## 1. 页面架构同构
 

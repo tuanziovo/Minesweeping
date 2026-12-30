@@ -5,7 +5,7 @@
 ## 已完成
 
 ### Phase 0：先补安全网
-- `.github/workflows/ci.yml`：PR 和推 `main` 时跑 `cargo check`、`cargo clippy --lib --tests --locked`、`cargo test --release --locked`，另外跑网页求解器和手势测试。
+- `.github/workflows/ci.yml`：PR 和推 `main` 时跑 `cargo clippy --lib --tests --locked`、`cargo test --release --locked`，另外跑网页求解器和手势测试。
 - `src/core_logic_tests.rs`：补了 `1-2-1`、`1-2-2-1`、矛盾盘、全局剩余雷数耦合、`swap_mine` 往返与邻接一致性、`pick_lowest_prob` 未插旗必雷补偿、未钳制 `mines` 参数防护、`PendingHint::cancel` 单元测试。
 
 ### Phase 1：声音性、并发兜底、低风险性能
