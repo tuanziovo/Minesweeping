@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.min
 
@@ -40,8 +41,8 @@ fun hitTestBoardCell(
     val boardH = cellSize * rows
     val originX = (width - boardW) / 2f + offsetX
     val originY = (height - boardH) / 2f + offsetY
-    val c = ((posX - originX) / cellSize).toInt()
-    val r = ((posY - originY) / cellSize).toInt()
+    val c = floor((posX - originX) / cellSize).toInt()
+    val r = floor((posY - originY) / cellSize).toInt()
     return if (r in 0 until rows && c in 0 until cols) r to c else null
 }
 
