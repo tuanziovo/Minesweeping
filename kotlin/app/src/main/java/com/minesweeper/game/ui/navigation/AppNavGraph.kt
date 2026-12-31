@@ -1,0 +1,119 @@
+package com.minesweeper.game.ui.navigation
+
+import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.minesweeper.game.ui.screens.AchievementsScreen
+import com.minesweeper.game.ui.screens.CampaignScreen
+import com.minesweeper.game.ui.screens.GameScreen
+import com.minesweeper.game.ui.screens.HomeScreen
+import com.minesweeper.game.ui.screens.SettingsScreen
+import com.minesweeper.game.ui.screens.StatsScreen
+import com.minesweeper.game.ui.screens.ThemeScreen
+import com.minesweeper.game.ui.state.GameViewModel
+
+object Routes {
+    const val HOME = "home"
+    const val GAME = "game"
+    const val STATS = "stats"
+    const val CAMPAIGN = "campaign"
+    const val ACHIEVEMENTS = "achievements"
+    const val SETTINGS = "settings"
+    const val THEME = "theme"
+}
+
+@Composable
+fun AppNavGraph(
+    viewModel: GameViewModel,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
+    navController: NavHostController = rememberNavController(),
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    NavHost(
+        navController = navController,
+        startDestination = Routes.HOME,
+    ) {
+        composable(Routes.HOME) {
+            HomeScreen(
+                uiState = uiState,
+                onStartGame = { diff, mode ->
+                    viewModel.startNewGame(diff, mode)
+                    navController.navigate(Routes.GAME)
+                },
+                onContinue = {
+                    viewModel.continueSavedGame()
+                    navController.navigate(Routes.GAME)
+                },
+                onDaily = {
+                    viewModel.startDailyChallenge()
+                    navController.navigate(Routes.GAME)
+                },
+                onNavigate = { route -> navController.navigate(route) },
+            )
+        }
+        composable(Routes.GAME) {
+            GameScreen(
+                uiState = uiState,
+                viewModel = viewModel,
+                onBack = {
+                    if (uiState.replay.active) viewModel.closeReplay()
+                    navController.popBackStack()
+                },
+            )
+        }
+        composable(Routes.STATS) {
+            StatsScreen(
+                meta = uiState.meta,
+                onBack = { navController.popBackStack() },
+                onWatchReplay = { entry ->
+                    entry.rp?.let { rp ->
+                        if (viewModel.openReplay(entry.r, entry.c, rp)) {
+                            navController.navigate(Routes.GAME)
+                        }
+                    }
+                },
+            )
+        }
+        composable(Routes.CAMPAIGN) {
+            CampaignScreen(
+                completedCount = uiState.meta.camp,
+                onBack = { navController.popBackStack() },
+                onPlayLevel = { idx ->
+                    viewModel.startCampaignLevel(idx)
+                    navController.navigate(Routes.GAME)
+                },
+            )
+        }
+        composable(Routes.ACHIEVEMENTS) {
+            AchievementsScreen(
+                meta = uiState.meta,
+                onBack = { navController.popBackStack() },
+            )
+        }
+        composable(Routes.SETTINGS) {
+            SettingsScreen(
+                settings = uiState.settings,
+                statusMessage = uiState.statusMessage,
+                onClearStatusMessage = { viewModel.clearStatusMessage() },
+                onUpdateSettings = { viewModel.updateSettings(it) },
+                onExportBackup = onExportBackup,
+                onImportBackup = onImportBackup,
+                onOpenTheme = { navController.navigate(Routes.THEME) },
+                onBack = { navController.popBackStack() },
+            )
+        }
+        composable(Routes.THEME) {
+            ThemeScreen(
+                theme = uiState.theme,
+                onUpdateTheme = { viewModel.updateTheme(it) },
+                onBack = { navController.popBackStack() },
+            )
+        }
+    }
+}
