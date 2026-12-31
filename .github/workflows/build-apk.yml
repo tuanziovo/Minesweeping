@@ -1,232 +1,77 @@
-name: Build Rust Android APK
+name: Build Android APK (Kotlin)
 
 on:
   push:
     branches: [ main, master ]
-    tags: [ 'v*' ]
     paths:
-      - 'src/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'android/**'
+      - 'kotlin/**'
       - '.github/workflows/build-apk.yml'
+    tags: [ "v*" ]
   workflow_dispatch:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
-
-# `softprops/action-gh-release` 需要 contents:write 才能创建 Release，
-# 否则会报 403 Resource not accessible by integration。
 permissions:
   contents: write
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
-  build-so:
-    name: Build .so (${{ matrix.abi }})
+  build-apk:
+    name: Build Pure Kotlin APK
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        abi: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && fromJSON('["arm64-v8a","armeabi-v7a","x86_64"]') || fromJSON('["arm64-v8a"]') }}
-
+    defaults:
+      run:
+        working-directory: kotlin
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
-      - name: Resolve Rust target for ABI
-        id: target
-        run: |
-          case "${{ matrix.abi }}" in
-            arm64-v8a)    TARGET="aarch64-linux-android" ;;
-            armeabi-v7a)  TARGET="armv7-linux-androideabi" ;;
-            x86_64)       TARGET="x86_64-linux-android" ;;
-            *)
-              echo "Unsupported ABI: ${{ matrix.abi }}" >&2
-              exit 1
-              ;;
-          esac
-          echo "rust_target=$TARGET" >> "$GITHUB_OUTPUT"
-
-      - name: Configure Android NDK
-        run: |
-          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          NDK_DIR=$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -z "$NDK_DIR" ]; then
-            "$SDKMANAGER" "ndk;26.3.11579264"
-            NDK_DIR="$SDK/ndk/26.3.11579264"
-          fi
-          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
-          echo "Using ANDROID_HOME=$SDK, ANDROID_NDK_HOME=$NDK_DIR"
-
-      - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
-          targets: ${{ steps.target.outputs.rust_target }}
+          distribution: temurin
+          java-version: "17"
 
-      - name: Install cargo-ndk
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: "android-${{ matrix.abi }}"
-          cache-on-failure: false
-
-      - name: Build Rust Native Library (.so)
-        env:
-          # 非 tag 构建使用 16 个 codegen units 加速；正式发版保持 Cargo.toml 中的 codegen-units = 1
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '16' }}
-        run: |
-          cargo ndk \
-            -t "${{ matrix.abi }}" \
-            -o android/app/src/main/jniLibs \
-            build --lib --release --locked
-
-      - name: Upload .so artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: jni-${{ matrix.abi }}
-          path: android/app/src/main/jniLibs/${{ matrix.abi }}/*.so
-          if-no-files-found: error
-          retention-days: 1
-
-  package-apk:
-    name: Package APK (Gradle)
-    needs: build-so
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Setup Java 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Configure Android SDK
-        run: |
-          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          if [ ! -d "$SDK/platforms/android-34" ] || [ ! -d "$SDK/build-tools/34.0.0" ]; then
-            "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
-          fi
-          echo "Using ANDROID_HOME=$SDK"
-
-      - name: Download Native Libraries (.so)
-        uses: actions/download-artifact@v4
-        with:
-          pattern: jni-*
-          path: jni-staging
-          merge-multiple: false
-
-      - name: Place .so into jniLibs
-        run: |
-          mkdir -p android/app/src/main/jniLibs
-          for dir in jni-staging/jni-*; do
-            [ -d "$dir" ] || continue
-            abi="${dir##*/jni-}"
-            mkdir -p "android/app/src/main/jniLibs/$abi"
-            cp "$dir"/*.so "android/app/src/main/jniLibs/$abi/"
-          done
-          find android/app/src/main/jniLibs -name "*.so" -exec du -h {} +
-
-      - name: Setup Gradle
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: "8.7"
 
-      # ---- 可选正式签名：Secrets 齐全才启用，否则构建 debug 包 ----
-      - name: Detect signing secrets
-        id: signing
+      - name: Decode Release Keystore (if configured)
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ] && \
-             [ -n "${{ secrets.ANDROID_KEY_ALIAS }}" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            mkdir -p app/keystore
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/keystore/release.keystore
+            echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Restore keystore
-        if: steps.signing.outputs.enabled == 'true'
-        run: |
-          mkdir -p android/app/keystore
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android/app/keystore/release.keystore
-
-      - name: Build Signed Release APK
-        if: steps.signing.outputs.enabled == 'true'
-        working-directory: android
+      - name: Build APK
         env:
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle assembleRelease
-
-      - name: Build Debug APK
-        if: steps.signing.outputs.enabled != 'true'
-        working-directory: android
-        run: gradle assembleDebug
-
-      - name: Collect APKs
         run: |
-          VER=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
-          mkdir -p dist
-          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk "dist/MinesweeperRust-v${VER}-release.apk"
+          if [ "${{ steps.keystore.outputs.signed }}" = "true" ]; then
+            gradle assembleRelease --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk minesweeper-release.apk
+          else
+            gradle assembleDebug --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk minesweeper-debug.apk
           fi
-          if [ -f android/app/build/outputs/apk/debug/app-debug.apk ]; then
-            cp android/app/build/outputs/apk/debug/app-debug.apk "dist/MinesweeperRust-v${VER}-debug.apk"
-          fi
-          ls -la dist/
 
-      - name: Build report (size & timing)
-        if: always()
-        run: |
-          echo "## 📦 Build Report" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Artifact | Size |" >> "$GITHUB_STEP_SUMMARY"
-          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
-          for f in dist/MinesweeperRust-v*.apk; do
-            [ -f "$f" ] || continue
-            SZ=$(du -h "$f" | cut -f1)
-            echo "| $(basename "$f") | $SZ |" >> "$GITHUB_STEP_SUMMARY"
-          done
-          # 各 .so 体积（Native 库是 APK 体积大头，单独列出）
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "### Native libraries (.so)" >> "$GITHUB_STEP_SUMMARY"
-          if [ -d android/app/src/main/jniLibs ]; then
-            find android/app/src/main/jniLibs -name "*.so" -exec du -h {} \; \
-              | while read -r sz path; do echo "- \`$(basename "$(dirname "$path")")/$(basename "$path")\` ($sz)"; done \
-              >> "$GITHUB_STEP_SUMMARY"
-          fi
-          # 构建耗时（GitHub 提供 step 时间，这里汇总关键步骤）
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "构建总耗时见上方各 job / step 的 Duration 列；多 ABI 发版已通过 matrix 并行编译。" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload APK Artifact
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: minesweeper-rust-apk
-          path: dist/MinesweeperRust-v*.apk
-          retention-days: 30
-          if-no-files-found: error
+          name: minesweeper-apk
+          path: kotlin/minesweeper-*.apk
 
-      - name: Create Release
+      - name: Create Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/MinesweeperRust-v*.apk
-          generate_release_notes: true
-          fail_on_unmatched_files: true
+          files: kotlin/minesweeper-*.apk

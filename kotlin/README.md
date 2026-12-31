@@ -1,6 +1,6 @@
 # MinesweeperKotlin · 纯 Kotlin 扫雷
 
-本目录是 [Minesweeping 仓库](../README.md)的 Kotlin 版子目录，位于 `kotlin` 分支。Android 客户端从 Rust + egui + OpenGL ES 全量重构为纯 Kotlin + Jetpack Compose（无 Rust / NDK / WebView）；与网页版 / Rust 版的 JSON 备份互通保留。
+本目录是 [Minesweeping 仓库](../README.md)的 Kotlin 版子目录（随 `main` 分支维护）。Android 客户端从 Rust + egui + OpenGL ES 全量重构为纯 Kotlin + Jetpack Compose（无 Rust / NDK / WebView）；与网页版的 JSON 备份互通保留。
 
 ## 技术栈
 
@@ -45,4 +45,4 @@ gradle assembleDebug
 
 ## CI 签名
 
-推送到 `kotlin` 分支时，根目录的 `ci-kotlin.yml` 会自动跑 Kotlin 单测；Release APK 签名沿用原仓库 4 个 Secrets（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`）且保持 `applicationId = "com.minesweeper.game"`，新包可直接覆盖安装旧版；未配置 Secrets 时自动回退 Debug 构建。
+推送到 `main` 且 `kotlin/**` 有变更时，根目录的 `ci-kotlin.yml` 会自动跑 Kotlin 单测，`build-apk.yml` 会构建签名 APK；打 `v*` 标签自动发 Release。签名沿用仓库 4 个 Secrets（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`）且保持 `applicationId = "com.minesweeper.game"`，新包可直接覆盖安装旧版；未配置 Secrets 时自动回退 Debug 构建。

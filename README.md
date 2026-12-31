@@ -1,14 +1,13 @@
 # Minesweeping · 扫雷
 
-一个扫雷项目，多个版本同时维护：网页版、Android Rust 版和 Android Kotlin 版。玩法、界面逻辑基本对齐，数据各存各的；原生版设置页支持 JSON 导入/导出，跟网页版互通。
+一个扫雷项目，两个版本同时维护：网页版和 Android Kotlin 版。玩法、界面逻辑基本对齐，数据各存各的；设置页支持 JSON 导入/导出，跟网页版互通。
 
 | 版本 | 技术栈 | 入口 |
 |---|---|---|
 | 网页版 | HTML / Canvas / 原生 JS，单文件直接打开 | [`web/index.html`](web/index.html) · [在线试玩](https://tuanziovo.github.io/Minesweeping/) |
-| Android Rust 版 | Rust + egui + OpenGL ES，没有 WebView | [`src/`](src) + [`android/`](android) · [下载 APK](https://github.com/tuanziovo/Minesweeping/releases/latest) |
-| Android Kotlin 版（`kotlin` 分支） | 纯 Kotlin + Jetpack Compose，Material 3，无 Rust / NDK / WebView | [kotlin 分支 · `kotlin/`](https://github.com/tuanziovo/Minesweeping/tree/kotlin/kotlin) · [说明](kotlin/README.md) |
+| Android 版 | 纯 Kotlin + Jetpack Compose + Material 3，无 Rust / NDK / WebView | [`kotlin/`](kotlin) · [说明](kotlin/README.md) |
 
-原生版是按网页版逐项移植的，颜色、布局、动画和手势细节对照见 [docs/design.md](docs/design.md)。
+Kotlin 版按网页版逐项对齐，JSON 备份与网页版互通。
 
 ## 能玩什么
 
@@ -24,70 +23,49 @@
 
 ```
 web/                网页版单文件
-src/                Rust 源码
-  core/             玩法与数据（game / models / solver / replay / mcu）
-  ui/               界面与绘制（ui / ui_pages / ui_settings / md3 / renderer / svg / theme）
-  platform/         平台适配（storage / audio / android_input）
-android/            Android Gradle 工程（AGP 8.5.2，minSdk 24 / targetSdk 34）
-docs/               视觉对照细节、求解器升级进度
-tests/              回归测试（图层、布局、网页手势、求解器冒烟）
-examples/           离屏渲染截图工具（capture.rs）
-verification/       旧版验证记录和截图
-.github/workflows/  ci.yml 跑检查，build-apk.yml 打 APK，pages.yml 发网页，ci-kotlin.yml 跑 Kotlin 单测
+kotlin/             Android Kotlin 版（纯 Kotlin + Jetpack Compose，Gradle 工程）
+tests/              网页测试（手势、求解器冒烟）
+.github/workflows/  ci-kotlin.yml 跑 Kotlin 单测，build-apk.yml 打 APK，pages.yml 发网页
 ```
 
-> `kotlin/` 目录（Kotlin 版源码）只存在于 `kotlin` 分支，`main` 分支不含。
+> 历史上的 Rust + egui 原生版已下线，源码保留在 git 历史中（`kotlin` 分支及更早的 `main` 提交均可追溯）；[CHANGELOG.md](CHANGELOG.md) 里 v2.2.x 及之前的条目为该时期的记录。
 
 ## 本地跑
 
 网页版不需要构建，浏览器直接打开 `web/index.html` 就行。
 
-桌面端需要 Rust stable（edition 2021）：
+Android 版需要 JDK 17 + Gradle 8.7（AGP 8.5.2 / Kotlin 2.0.21，依赖版本统一在 `kotlin/gradle/libs.versions.toml`）：
 
 ```bash
-cargo run --release
+cd kotlin
+gradle testDebugUnitTest lintDebug
+gradle assembleDebug
 ```
 
-Android 交叉编译需要 Rust、cargo-ndk、Android NDK、JDK 17 和 Gradle（仓库没带 gradlew，CI 用的是 Gradle 8.7 + AGP 8.5.2）：
-
-```bash
-cargo install cargo-ndk
-rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o android/app/src/main/jniLibs build --release --locked
-cd android && gradle assembleDebug
-```
+也可以直接用 Android Studio 打开 `kotlin/` 目录等待 Gradle Sync。
 
 ## CI 与发布
 
-- 推送到 `main`：跑 CI（clippy、release 测试、网页测试），构建 arm64-v8a 单 ABI 的 APK 存为 artifact，同时把 `web/` 部署到 GitHub Pages
-- 推送到 `kotlin` 分支：跑 Kotlin 单测（ci-kotlin.yml，`kotlin/**` 变更时触发）
-- 打 `v*` 标签：arm64-v8a / armeabi-v7a / x86_64 三个 ABI 全量构建，自动创建 Release 并附上 APK
-- 配齐签名 Secrets 时出正式签名的 release 包，缺了就回退 debug 包
+- 推送到 `main`（`kotlin/**` 变更）：跑 Kotlin 单测（ci-kotlin.yml），构建签名 APK 存为 artifact（build-apk.yml），同时把 `web/` 部署到 GitHub Pages
+- 打 `v*` 标签：自动创建 Release 并附上 APK
+- 配齐签名 Secrets（`ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`）时出正式签名包，缺了就回退 debug 包；`applicationId = "com.minesweeper.game"` 保持不变，新包可直接覆盖安装旧版。keystore 自己留好备份，丢了就没法出同签名包
 
 ## 测试
 
 ```bash
-cargo test --locked
-cargo clippy --lib --tests --locked
+cd kotlin && gradle testDebugUnitTest
 node tests/web_solver_smoke.cjs
 node tests/web_gestures.cjs   # 需要先 npm install --no-save playwright
 ```
 
-- `cargo test`：核心逻辑单测，外加两套集成测试：`tests/layer_regression.rs`（弹窗隐藏重开后仍在上层且可点击）、`tests/layout_regression.rs`（无头 egui 检查绘制边界、热区和滚动可达性）
+- Kotlin 单测：`GameEngineTest`（玩法引擎）、`SolverTest`（求解器推断与无猜生成）、`SettingsMigrationTest`（设置迁移与类型校验）
 - `web_solver_smoke.cjs`：零依赖，不需要浏览器，验证求解器声音性和概率精度
 - `web_gestures.cjs`：用 Playwright 跑缩放、平移、回放白球和切后台暂停
 
-## 签名
-
-CI 用仓库 Secrets 里的固定 keystore 签 release APK（`ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`），这样新包能直接覆盖安装。keystore 自己留好备份，丢了就没法出同签名包。
-
 ## 文档
 
-- [docs/design.md](docs/design.md)：原生版与网页版的视觉对照细节
-- [docs/upgrade-status.md](docs/upgrade-status.md)：无猜求解器升级进度
-- [CHANGELOG.md](CHANGELOG.md)：各版本改动
-- [CHECKLIST_STATUS.md](CHECKLIST_STATUS.md)：修复清单逐项状态
-- [verification/](verification)：v2.2.x 时期的验证记录和截图
+- [kotlin/README.md](kotlin/README.md)：Kotlin 版技术栈、目录结构与构建说明
+- [CHANGELOG.md](CHANGELOG.md)：各版本改动（v2.2.x 及之前为 Rust 版时期，历史记录）
 
 ## 许可证
 

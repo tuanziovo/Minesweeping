@@ -2,12 +2,12 @@ name: CI Kotlin (Unit Tests)
 
 on:
   push:
-    branches: [ kotlin ]
+    branches: [ main, master ]
     paths:
       - 'kotlin/**'
       - '.github/workflows/ci-kotlin.yml'
   pull_request:
-    branches: [ kotlin, main ]
+    branches: [ main, kotlin ]
     paths:
       - 'kotlin/**'
   workflow_dispatch:
