@@ -1,7 +1,10 @@
 package com.minesweeper.game.ui.screens
 
+import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,11 +13,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -37,12 +42,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.minesweeper.game.core.AppearanceMode
 import com.minesweeper.game.core.McuColorScheme
 import com.minesweeper.game.core.NumberPaletteKind
 import com.minesweeper.game.core.ThemeState
+import com.minesweeper.game.ui.board.BoardCanvas
 import com.minesweeper.game.ui.theme.THEME_PRESETS
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -53,6 +60,46 @@ fun ThemeScreen(
     onBack: () -> Unit,
 ) {
     var hexInput by remember(theme.customHex) { mutableStateOf(theme.customHex.orEmpty()) }
+    val systemDark = isSystemInDarkTheme()
+    val isDark = when (theme.appearance) {
+        AppearanceMode.AUTO -> systemDark
+        AppearanceMode.LIGHT -> false
+        AppearanceMode.DARK -> true
+    }
+
+    val previewBoard = remember {
+        intArrayOf(
+            0, 1, -1, 1,
+            1, 2, 1, 1,
+            1, -1, 2, 0,
+            1, 2, 3, -1,
+        )
+    }
+    val previewRevealed = remember {
+        booleanArrayOf(
+            true, true, false, true,
+            true, true, true, true,
+            false, false, true, true,
+            false, false, false, false,
+        )
+    }
+    val previewFlagged = remember {
+        booleanArrayOf(
+            false, false, true, false,
+            false, false, false, false,
+            false, true, false, false,
+            false, false, false, false,
+        )
+    }
+    val previewQuestioned = remember {
+        booleanArrayOf(
+            false, false, false, false,
+            false, false, false, false,
+            true, false, false, false,
+            false, false, false, false,
+        )
+    }
+    val previewWrong = remember { BooleanArray(16) }
 
     Scaffold(
         modifier = Modifier.systemBarsPadding(),
@@ -75,13 +122,39 @@ fun ThemeScreen(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            Text("实时棋盘预览", style = MaterialTheme.typography.titleMedium)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(176.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                BoardCanvas(
+                    rows = 4,
+                    cols = 4,
+                    board = previewBoard,
+                    revealed = previewRevealed,
+                    flagged = previewFlagged,
+                    questioned = previewQuestioned,
+                    wrongFlags = previewWrong,
+                    explodedIndex = null,
+                    hintCellIndex = 12,
+                    numberPalette = theme.nums,
+                    isDark = isDark,
+                    scale = 1f,
+                    offset = Offset.Zero,
+                    reduceMotion = true,
+                    modifier = Modifier.size(164.dp),
+                )
+            }
+
             Text("预设主题", style = MaterialTheme.typography.titleMedium)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 THEME_PRESETS.forEach { preset ->
-                    val argb = McuColorScheme.parseHexOrNull(preset.seedHex) ?: 0xFF3B82F6L
+                    val argb = McuColorScheme.parseHexOrNull(preset.seedHex) ?: 0xFF6750A4L
                     val selected = theme.customHex == null && theme.preset == preset.id
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -94,7 +167,14 @@ fun ThemeScreen(
                             modifier = Modifier
                                 .size(44.dp)
                                 .clip(CircleShape)
-                                .background(Color(argb)),
+                                .background(Color(argb))
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (selected) {
@@ -117,7 +197,7 @@ fun ThemeScreen(
                         onUpdateTheme(theme.copy(customHex = input.trim()))
                     }
                 },
-                label = { Text("自定义主色（例如 #1E88E5）") },
+                label = { Text("自定义主色（例如 #6750A4）") },
                 isError = hexInput.isNotBlank() && McuColorScheme.parseHexOrNull(hexInput) == null,
                 supportingText = {
                     if (hexInput.isNotBlank() && McuColorScheme.parseHexOrNull(hexInput) == null) {
@@ -125,6 +205,7 @@ fun ThemeScreen(
                     }
                 },
                 singleLine = true,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -139,6 +220,27 @@ fun ThemeScreen(
                         selected = theme.appearance == mode,
                         onClick = { onUpdateTheme(theme.copy(appearance = mode)) },
                         label = { Text(label) },
+                    )
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("跟随壁纸动态色", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "仅在默认“经典紫”预设时生效",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = theme.dynamicColor,
+                        onCheckedChange = { onUpdateTheme(theme.copy(dynamicColor = it)) },
                     )
                 }
             }

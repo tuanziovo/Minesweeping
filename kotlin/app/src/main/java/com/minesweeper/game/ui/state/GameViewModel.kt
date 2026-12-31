@@ -99,6 +99,7 @@ class GameViewModel(
             val savedGame = storage.loadSavedGame()
             sound.enabled = loadedSettings.soundEnabled
             haptics.enabled = loadedSettings.hapticsEnabled
+            haptics.intensity = loadedSettings.hapticsIntensity
             engine.newGame(loadedSettings)
             _uiState.value = AppUiState(
                 initialized = true,
@@ -116,9 +117,11 @@ class GameViewModel(
         timerJob?.cancel()
         timerJob = viewModelScope.launch {
             while (isActive) {
-                delay(200L)
                 if (engine.timerRunning && !engine.gameOver) {
+                    delay(50L)
                     _uiState.update { it.copy(board = engine.snapshot()) }
+                } else {
+                    delay(200L)
                 }
             }
         }
@@ -143,6 +146,14 @@ class GameViewModel(
 
     fun resetBoardView() {
         _uiState.update { it.copy(boardScale = 1.0f, boardOffset = Offset.Zero) }
+    }
+
+    fun settleZoom() {
+        _uiState.update { cur ->
+            if (cur.boardScale < 1.0f) {
+                cur.copy(boardScale = 1.0f, boardOffset = Offset.Zero)
+            } else cur
+        }
     }
 
     fun startNewGame(
@@ -372,6 +383,7 @@ class GameViewModel(
         val sanitized = newSettings.sanitized()
         sound.enabled = sanitized.soundEnabled
         haptics.enabled = sanitized.hapticsEnabled
+        haptics.intensity = sanitized.hapticsIntensity
         _uiState.update { it.copy(settings = sanitized) }
         viewModelScope.launch { storage.saveSettings(sanitized) }
     }
@@ -392,6 +404,7 @@ class GameViewModel(
             .onSuccess { payload ->
                 sound.enabled = payload.settings.soundEnabled
                 haptics.enabled = payload.settings.hapticsEnabled
+                haptics.intensity = payload.settings.hapticsIntensity
                 _uiState.update {
                     it.copy(
                         settings = payload.settings,
@@ -443,6 +456,19 @@ class GameViewModel(
     fun seekReplay(stepIndex: Int) {
         replayController.seekTo(stepIndex, pause = false)
         syncReplayState()
+    }
+
+    fun stepReplayBy(delta: Int) {
+        if (!replayController.active) return
+        val target = (replayController.shownIndex + delta).coerceIn(0, (replayController.stepCount - 1).coerceAtLeast(0))
+        replayController.seekTo(target, pause = true)
+        syncReplayState()
+    }
+
+    fun openLatestReplay(): Boolean {
+        val latest = _uiState.value.meta.hist.firstOrNull() ?: return false
+        val rp = latest.rp ?: return false
+        return openReplay(latest.r, latest.c, rp)
     }
 
     private fun startReplayLoop() {
@@ -497,7 +523,14 @@ class GameViewModel(
 
     private fun applyEngineResult(res: EngineActionResult) {
         res.events.forEach { ev ->
-            sound.play(ev)
+            if (ev == GameSoundEvent.OPEN) {
+                val snapHint = engine.snapshot()
+                val idx = snapHint.hintCellIndex
+                val v = if (idx != null && idx in snapHint.board.indices) snapHint.board[idx].coerceIn(0, 8) else 1
+                sound.playReveal(v)
+            } else {
+                sound.play(ev)
+            }
             haptics.perform(ev)
         }
         val snap = engine.snapshot()

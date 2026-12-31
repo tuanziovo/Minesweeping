@@ -61,6 +61,7 @@ fun AppNavGraph(
             GameScreen(
                 uiState = uiState,
                 viewModel = viewModel,
+                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                 onBack = {
                     if (uiState.replay.active) viewModel.closeReplay()
                     navController.popBackStack()

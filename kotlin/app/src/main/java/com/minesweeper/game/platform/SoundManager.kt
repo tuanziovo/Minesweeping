@@ -3,38 +3,50 @@ package com.minesweeper.game.platform
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.os.Handler
-import android.os.Looper
 import com.minesweeper.game.core.GameSoundEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Pure Kotlin procedural sound synthesizer using [AudioTrack] PCM buffers,
- * matching the zero-asset design of the original Rust `audio.rs`.
- * Thread-safe cache via [ConcurrentHashMap] and explicit main-looper [Handler]
- * for reliable [AudioTrack] completion callbacks and resource release.
+ * Reusable AudioTrack pool procedural synthesizer aligned with Web `NOTE_SINGLE`.
+ * Eliminates per-play AudioTrack allocation/release churn, click artifacts, and latency.
  */
 class SoundManager {
     private val sampleRate = 22_050
+    private val poolSize = 6
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val mainHandler = Handler(Looper.getMainLooper())
     private val cache = ConcurrentHashMap<GameSoundEvent, ShortArray>()
+    private val noteCache = Array(9) { ShortArray(0) }
+    private val pool = arrayOfNulls<AudioTrack>(poolSize)
+    private val poolIndex = AtomicInteger(0)
+    private val poolLock = Any()
 
     @Volatile
     var enabled: Boolean = true
 
+    @Volatile
+    private var ready: Boolean = false
+
+    companion object {
+        // Exact Web NOTE_SINGLE frequencies (G4..A5)
+        private val NOTE_SINGLE = doubleArrayOf(392.0, 440.0, 494.0, 523.0, 587.0, 659.0, 698.0, 784.0, 880.0)
+    }
+
     init {
         scope.launch {
-            cache[GameSoundEvent.OPEN] = synthTone(520.0, 680.0, 0.045, 0.22)
-            cache[GameSoundEvent.CHORD] = synthChord(listOf(440.0, 660.0), 0.065, 0.18)
+            NOTE_SINGLE.forEachIndexed { idx, freq ->
+                noteCache[idx] = synthRevealNote(freq)
+            }
+            cache[GameSoundEvent.OPEN] = noteCache[1]
+            cache[GameSoundEvent.CHORD] = synthChord(listOf(523.0, 659.0, 784.0), 0.085, 0.18)
             cache[GameSoundEvent.FLAG] = synthTone(380.0, 560.0, 0.055, 0.22)
             cache[GameSoundEvent.UNFLAG] = synthTone(460.0, 310.0, 0.050, 0.18)
             cache[GameSoundEvent.QUESTION] = synthTone(500.0, 590.0, 0.050, 0.16)
@@ -43,67 +55,118 @@ class SoundManager {
             cache[GameSoundEvent.WIN] = synthArpeggio(listOf(523.25, 659.25, 783.99, 1046.5), 0.075, 0.24)
             cache[GameSoundEvent.LOSE] = synthExplosion(0.28, 0.34)
             cache[GameSoundEvent.ACHIEVEMENT] = synthArpeggio(listOf(587.33, 783.99, 987.77), 0.085, 0.22)
+            ready = true
         }
     }
 
     fun play(event: GameSoundEvent) {
-        if (!enabled) return
+        if (!enabled || !ready) return
         val pcm = cache[event] ?: return
         scope.launch {
-            playPcm(pcm)
+            playOnPool(pcm, pitchJitter = false)
         }
     }
 
-    private fun playPcm(samples: ShortArray) {
-        var track: AudioTrack? = null
-        try {
-            val byteLen = samples.size * 2
-            val built = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_GAME)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(byteLen.coerceAtLeast(1024))
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build()
-            track = built
-            built.write(samples, 0, samples.size)
-            built.setNotificationMarkerPosition(samples.size)
-            built.setPlaybackPositionUpdateListener(
-                object : AudioTrack.OnPlaybackPositionUpdateListener {
-                    override fun onMarkerReached(t: AudioTrack) {
-                        releaseTrack(t)
+    /**
+     * Plays Web-aligned single-cell reveal note (0..8) with +-2% pitch jitter
+     * and subtle highpass noise transient.
+     */
+    fun playReveal(value: Int) {
+        if (!enabled || !ready) return
+        val idx = value.coerceIn(0, 8)
+        val pcm = noteCache[idx]
+        if (pcm.isEmpty()) return
+        scope.launch {
+            playOnPool(pcm, pitchJitter = true)
+        }
+    }
+
+    fun release() {
+        synchronized(poolLock) {
+            for (i in pool.indices) {
+                pool[i]?.let { track ->
+                    runCatching {
+                        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop()
                     }
-
-                    override fun onPeriodicNotification(t: AudioTrack) = Unit
-                },
-                mainHandler,
-            )
-            // Fallback timed release in case notification marker is skipped on some devices
-            val durationMs = ((samples.size.toDouble() / sampleRate) * 1000.0).toLong() + 180L
-            mainHandler.postDelayed({ releaseTrack(built) }, durationMs)
-            built.play()
-        } catch (_: Throwable) {
-            track?.let { releaseTrack(it) }
-        }
-    }
-
-    private fun releaseTrack(track: AudioTrack) {
-        runCatching {
-            if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                track.stop()
+                    runCatching { track.release() }
+                }
+                pool[i] = null
             }
         }
-        runCatching { track.release() }
+    }
+
+    private fun playOnPool(samples: ShortArray, pitchJitter: Boolean) {
+        val maxBytes = maxOf(samples.size * 2, sampleRate) // reusable buffer capacity
+        synchronized(poolLock) {
+            val slot = Math.floorMod(poolIndex.getAndIncrement(), poolSize)
+            var track = pool[slot]
+            if (track == null || track.state != AudioTrack.STATE_INITIALIZED) {
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build(),
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build(),
+                    )
+                    .setBufferSizeInBytes(maxBytes)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                pool[slot] = track
+            }
+            runCatching {
+                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                    track.stop()
+                }
+                track.flush()
+                track.write(samples, 0, samples.size)
+                track.setLoopPoints(0, samples.size, 0)
+                if (pitchJitter) {
+                    val jitter = 1.0 + 0.02 * (Random.nextDouble() - 0.5)
+                    track.playbackRate = (sampleRate * jitter).toInt()
+                } else {
+                    track.playbackRate = sampleRate
+                }
+                track.reloadStaticData()
+                track.play()
+            }
+        }
+    }
+
+    private fun synthRevealNote(freq: Double): ShortArray {
+        val durationSec = 0.11
+        val count = (sampleRate * durationSec).toInt().coerceAtLeast(1)
+        val noiseCount = (sampleRate * 0.03).toInt().coerceAtLeast(1)
+        val out = ShortArray(count)
+        var phase1 = 0.0
+        var phase2 = 0.0
+        var prevNoise = 0.0
+        for (i in 0 until count) {
+            val t = i.toDouble() / count.toDouble()
+            val f = freq * (1.0 - 0.04 * t)
+            phase1 += 2.0 * PI * f / sampleRate
+            phase2 += 2.0 * PI * (2.0 * f) / sampleRate
+            val env = exp(-t * 5.8) * (1.0 - exp(-t * 90.0))
+            // Triangle wave approximation + subtle 2nd harmonic
+            val tri = (2.0 / PI) * kotlin.math.asin(sin(phase1))
+            val harmonic = if (t < 0.55) sin(phase2) * 0.05 * (1.0 - t / 0.55) else 0.0
+            var hpNoise = 0.0
+            if (i < noiseCount) {
+                val raw = Random.nextDouble(-1.0, 1.0)
+                // Simple 1st-order highpass filter
+                hpNoise = (raw - prevNoise) * 0.5 * 0.10 * (1.0 - i.toDouble() / noiseCount)
+                prevNoise = raw
+            }
+            val sample = (tri * 0.17 * env + harmonic * env + hpNoise).coerceIn(-1.0, 1.0)
+            out[i] = (sample * Short.MAX_VALUE).toInt().toShort()
+        }
+        return out
     }
 
     private fun synthTone(startHz: Double, endHz: Double, durationSec: Double, gain: Double): ShortArray {

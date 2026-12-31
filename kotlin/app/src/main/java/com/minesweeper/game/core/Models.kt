@@ -144,6 +144,8 @@ data class ThemeState(
     val amoled: Boolean = false,
     val nums: NumberPaletteKind = NumberPaletteKind.CLASSIC,
     val appearance: AppearanceMode = AppearanceMode.AUTO,
+    @SerialName("dynamic_color")
+    val dynamicColor: Boolean = false,
 )
 
 @Serializable
@@ -170,6 +172,10 @@ data class Settings(
     val noGuessTimeSeconds: Float = 6.0f,
     @SerialName("long_press_delay_ms")
     val longPressDelayMs: Long = 350L,
+    @SerialName("haptics_intensity")
+    val hapticsIntensity: Float = 1.0f,
+    @SerialName("confirm_restart")
+    val confirmRestart: Boolean = false,
 ) {
     fun sanitized(): Settings {
         val r = customRows.coerceIn(5, 100)

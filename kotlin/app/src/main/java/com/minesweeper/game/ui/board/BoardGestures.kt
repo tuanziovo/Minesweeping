@@ -17,13 +17,40 @@ import kotlin.math.hypot
 import kotlin.math.min
 
 /**
+ * Pure hit-test function for mapping pointer coordinates to a board cell.
+ * Uses full cell bounds (including visual gap edge) for forgiving touch accuracy.
+ */
+fun hitTestBoardCell(
+    posX: Float,
+    posY: Float,
+    width: Float,
+    height: Float,
+    rows: Int,
+    cols: Int,
+    scale: Float,
+    offsetX: Float,
+    offsetY: Float,
+    pad: Float = 4f,
+): Pair<Int, Int>? {
+    if (rows <= 0 || cols <= 0 || width <= 0f || height <= 0f || scale <= 0f) return null
+    val availW = (width - pad * 2f).coerceAtLeast(1f)
+    val availH = (height - pad * 2f).coerceAtLeast(1f)
+    val cellSize = min(availW / cols, availH / rows) * scale
+    val boardW = cellSize * cols
+    val boardH = cellSize * rows
+    val originX = (width - boardW) / 2f + offsetX
+    val originY = (height - boardH) / 2f + offsetY
+    val c = ((posX - originX) / cellSize).toInt()
+    val r = ((posY - originY) / cellSize).toInt()
+    return if (r in 0 until rows && c in 0 until cols) r to c else null
+}
+
+/**
  * Unified board gesture modifier handling:
+ * - Press start / end callbacks (drives pressing animation & chord preview)
  * - Single tap (reveal or chord if tapping an already revealed number)
  * - Configurable long press (flag / question mark)
  * - Two-finger pinch zoom & clamped drag pan
- *
- * Uses [rememberCoroutineScope] for the long-press timer so we never invoke
- * `coroutineScope {}` inside Compose's restricted `AwaitPointerEventScope`.
  */
 fun Modifier.boardGestures(
     rows: Int,
@@ -34,6 +61,9 @@ fun Modifier.boardGestures(
     onTransform: (newScale: Float, newOffset: Offset) -> Unit,
     onTapCell: (row: Int, col: Int) -> Unit,
     onLongPressCell: (row: Int, col: Int) -> Unit,
+    onPressStart: (row: Int, col: Int) -> Unit = { _, _ -> },
+    onPressEnd: () -> Unit = {},
+    onTransformEnd: () -> Unit = {},
 ): Modifier = composed {
     val curScale by rememberUpdatedState(scale)
     val curOffset by rememberUpdatedState(offset)
@@ -41,24 +71,25 @@ fun Modifier.boardGestures(
     val curTransform by rememberUpdatedState(onTransform)
     val curTap by rememberUpdatedState(onTapCell)
     val curLongPress by rememberUpdatedState(onLongPressCell)
+    val curPressStart by rememberUpdatedState(onPressStart)
+    val curPressEnd by rememberUpdatedState(onPressEnd)
+    val curTransformEnd by rememberUpdatedState(onTransformEnd)
     val scope = rememberCoroutineScope()
 
     pointerInput(rows, cols) {
         if (rows <= 0 || cols <= 0) return@pointerInput
 
-        fun hitTest(pos: Offset): Pair<Int, Int>? {
-            val pad = 12f
-            val availW = (size.width - pad * 2f).coerceAtLeast(1f)
-            val availH = (size.height - pad * 2f).coerceAtLeast(1f)
-            val cellSize = min(availW / cols, availH / rows) * curScale
-            val boardW = cellSize * cols
-            val boardH = cellSize * rows
-            val originX = (size.width - boardW) / 2f + curOffset.x
-            val originY = (size.height - boardH) / 2f + curOffset.y
-            val c = ((pos.x - originX) / cellSize).toInt()
-            val r = ((pos.y - originY) / cellSize).toInt()
-            return if (r in 0 until rows && c in 0 until cols) r to c else null
-        }
+        fun hitTest(pos: Offset): Pair<Int, Int>? = hitTestBoardCell(
+            posX = pos.x,
+            posY = pos.y,
+            width = size.width.toFloat(),
+            height = size.height.toFloat(),
+            rows = rows,
+            cols = cols,
+            scale = curScale,
+            offsetX = curOffset.x,
+            offsetY = curOffset.y,
+        )
 
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
@@ -68,11 +99,14 @@ fun Modifier.boardGestures(
             var multiTouch = false
             val slop = viewConfiguration.touchSlop
 
+            hitTest(startPos)?.let { (r, c) -> curPressStart(r, c) }
+
             val longPressJob = scope.launch {
                 delay(curDelay.coerceIn(100L, 1000L))
                 if (!movedBeyondSlop && !multiTouch) {
                     hitTest(startPos)?.let { (r, c) ->
                         longPressed = true
+                        curPressEnd()
                         curLongPress(r, c)
                     }
                 }
@@ -84,7 +118,10 @@ fun Modifier.boardGestures(
                     val pressed = event.changes.filter { it.pressed }
                     if (pressed.isEmpty()) {
                         longPressJob.cancel()
-                        if (!longPressed && !movedBeyondSlop && !multiTouch) {
+                        curPressEnd()
+                        if (multiTouch) {
+                            curTransformEnd()
+                        } else if (!longPressed && !movedBeyondSlop) {
                             hitTest(startPos)?.let { (r, c) -> curTap(r, c) }
                         }
                         break
@@ -92,9 +129,10 @@ fun Modifier.boardGestures(
                     if (pressed.size >= 2) {
                         multiTouch = true
                         longPressJob.cancel()
+                        curPressEnd()
                         val zoom = event.calculateZoom()
                         val pan = event.calculatePan()
-                        val nextScale = (curScale * zoom).coerceIn(0.8f, 4.0f)
+                        val nextScale = (curScale * zoom).coerceIn(0.85f, 4.0f)
                         val maxPanX = size.width * (nextScale - 0.5f) * 0.5f
                         val maxPanY = size.height * (nextScale - 0.5f) * 0.5f
                         val clamped = Offset(
@@ -109,6 +147,7 @@ fun Modifier.boardGestures(
                         if (!multiTouch && dist > slop) {
                             movedBeyondSlop = true
                             longPressJob.cancel()
+                            curPressEnd()
                             val pan = event.calculatePan()
                             if (curScale > 1.05f) {
                                 val maxPanX = size.width * (curScale - 0.5f) * 0.5f
@@ -125,6 +164,7 @@ fun Modifier.boardGestures(
                 }
             } finally {
                 longPressJob.cancel()
+                curPressEnd()
             }
         }
     }

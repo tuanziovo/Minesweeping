@@ -1,5 +1,6 @@
 package com.minesweeper.game.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
@@ -35,12 +38,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.minesweeper.game.core.Difficulty
 import com.minesweeper.game.core.GameMode
+import com.minesweeper.game.core.formatMs
 import com.minesweeper.game.ui.navigation.Routes
 import com.minesweeper.game.ui.state.AppUiState
+import com.minesweeper.game.ui.theme.LocalAppPalette
 
 @Composable
 fun HomeScreen(
@@ -50,51 +56,59 @@ fun HomeScreen(
     onDaily: () -> Unit,
     onNavigate: (String) -> Unit,
 ) {
+    val palette = LocalAppPalette.current
     var selectedMode by remember(uiState.settings.mode) { mutableStateOf(uiState.settings.mode) }
+    val bestMap = if (selectedMode == GameMode.NO_GUESS) uiState.meta.bestNg else uiState.meta.best
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(palette.bg)
             .systemBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
         Text(
             text = "扫雷",
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            text = "纯 Kotlin + Jetpack Compose",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.displaySmall,
+            fontWeight = FontWeight.ExtraBold,
         )
 
         if (uiState.hasSavedGame) {
             Button(
                 onClick = onContinue,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+                shape = CircleShape,
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null)
                 Spacer(modifier = Modifier.padding(4.dp))
-                Text("继续上次对局")
+                Text("继续上次对局", fontWeight = FontWeight.Bold)
             }
         }
 
-        // Mode selector
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Segmented mode selector pill
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(palette.s2)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             GameMode.entries.forEach { mode ->
                 FilterChip(
                     selected = selectedMode == mode,
                     onClick = { selectedMode = mode },
-                    label = { Text(mode.displayName) },
+                    label = { Text(mode.displayName, fontWeight = FontWeight.SemiBold) },
+                    modifier = Modifier.weight(1f),
+                    shape = CircleShape,
                 )
             }
         }
 
-        // Difficulty cards
+        // Difficulty cards with best times
         val diffs = listOf(
             Triple(Difficulty.EASY, "简单", "9 × 9 · 10 雷"),
             Triple(Difficulty.MEDIUM, "中等", "16 × 16 · 40 雷"),
@@ -106,10 +120,19 @@ fun HomeScreen(
             ),
         )
         diffs.forEach { (diff, title, subtitle) ->
+            val bestKey = when (diff) {
+                Difficulty.EASY -> "easy"
+                Difficulty.MEDIUM -> "medium"
+                Difficulty.HARD -> "hard"
+                Difficulty.CUSTOM -> null
+            }
+            val bestText = bestKey?.let { bestMap[it] }?.let { "最佳 ${formatMs(it)}" }
+
             Card(
                 onClick = { onStartGame(diff, selectedMode) },
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = palette.s2),
             ) {
                 Row(
                     modifier = Modifier
@@ -118,29 +141,44 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
-                        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Icon(Icons.Default.PlayArrow, contentDescription = "开始")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (bestText != null) {
+                            Text(
+                                text = bestText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Icon(Icons.Default.PlayArrow, contentDescription = "开始")
+                    }
                 }
             }
         }
 
         FilledTonalButton(
             onClick = onDaily,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = CircleShape,
         ) {
             Icon(Icons.Default.Today, contentDescription = null)
             Spacer(modifier = Modifier.padding(4.dp))
-            Text("每日挑战（无猜）")
+            Text("每日挑战（无猜）", fontWeight = FontWeight.SemiBold)
         }
 
-        // Secondary navigation grid
+        // Quick navigation grid
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(
                 onClick = { onNavigate(Routes.CAMPAIGN) },
                 modifier = Modifier.weight(1f),
+                shape = CircleShape,
             ) {
                 Icon(Icons.Default.Flag, contentDescription = null)
                 Spacer(modifier = Modifier.padding(3.dp))
@@ -149,6 +187,7 @@ fun HomeScreen(
             OutlinedButton(
                 onClick = { onNavigate(Routes.STATS) },
                 modifier = Modifier.weight(1f),
+                shape = CircleShape,
             ) {
                 Icon(Icons.Default.BarChart, contentDescription = null)
                 Spacer(modifier = Modifier.padding(3.dp))
@@ -160,6 +199,7 @@ fun HomeScreen(
             OutlinedButton(
                 onClick = { onNavigate(Routes.ACHIEVEMENTS) },
                 modifier = Modifier.weight(1f),
+                shape = CircleShape,
             ) {
                 Icon(Icons.Default.EmojiEvents, contentDescription = null)
                 Spacer(modifier = Modifier.padding(3.dp))
@@ -168,6 +208,7 @@ fun HomeScreen(
             OutlinedButton(
                 onClick = { onNavigate(Routes.THEME) },
                 modifier = Modifier.weight(1f),
+                shape = CircleShape,
             ) {
                 Icon(Icons.Default.Palette, contentDescription = null)
                 Spacer(modifier = Modifier.padding(3.dp))
@@ -178,6 +219,7 @@ fun HomeScreen(
         OutlinedButton(
             onClick = { onNavigate(Routes.SETTINGS) },
             modifier = Modifier.fillMaxWidth(),
+            shape = CircleShape,
         ) {
             Icon(Icons.Default.Settings, contentDescription = null)
             Spacer(modifier = Modifier.padding(3.dp))

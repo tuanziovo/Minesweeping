@@ -2,26 +2,68 @@ package com.minesweeper.game.ui.board
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.Build
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale as drawScale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.dp
 import com.minesweeper.game.core.NumberPaletteKind
+import com.minesweeper.game.ui.theme.LocalAppPalette
 import com.minesweeper.game.ui.theme.numberColors
+import kotlin.math.PI
 import kotlin.math.min
+import kotlin.math.sin
+
+// Exact Web FLAG_POLY polygon coordinates normalized to [0..1]
+private val FLAG_POLY = arrayOf(
+    0.12f to 0.00f,
+    0.62f to 0.00f,
+    0.66f to 0.12f,
+    1.00f to 0.12f,
+    1.00f to 0.64f,
+    0.48f to 0.64f,
+    0.44f to 0.52f,
+    0.24f to 0.52f,
+    0.24f to 1.00f,
+    0.12f to 1.00f,
+)
 
 /**
- * Pure Compose Canvas renderer for both live gameplay and replay frames.
+ * Pure Compose Canvas renderer matching Web `index.html` visual tokens,
+ * exact vector paths (`FLAG_POLY`, `P_MINE_RAYS`, `P_Q`, `P_X`),
+ * `#board-wrapper` container, cell animations, wave ripples, and `rpCursorFx`.
  */
 @Composable
 fun BoardCanvas(
@@ -39,161 +81,354 @@ fun BoardCanvas(
     scale: Float,
     offset: Offset,
     replayCursor: Pair<Double, Double>? = null,
+    animator: BoardAnimator? = null,
+    reduceMotion: Boolean = false,
+    showWrapper: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val palette = LocalAppPalette.current
     val numPalette = remember(numberPalette, isDark) { numberColors(numberPalette, isDark) }
-    val unrevealedColor = colors.surfaceVariant
-    val revealedColor = colors.surface
-    val borderColor = colors.outline.copy(alpha = 0.28f)
-    val flagColor = Color(0xFFEF4444)
-    val mineColor = if (isDark) Color(0xFFE2E8F0) else Color(0xFF1E293B)
-    val explodeBg = Color(0xFFDC2626).copy(alpha = 0.85f)
     val hintColor = colors.primary
+
+    // board-in entry animation
+    val entryAlpha = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    val entryScale = remember { Animatable(if (reduceMotion) 1f else 0.98f) }
+    LaunchedEffect(rows, cols, reduceMotion) {
+        if (reduceMotion) {
+            entryAlpha.snapTo(1f)
+            entryScale.snapTo(1f)
+        } else {
+            entryAlpha.snapTo(0f)
+            entryScale.snapTo(0.98f)
+            entryAlpha.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+            entryScale.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+        }
+    }
+
+    // Drive frames only while BoardAnimator has active entries
+    var nowMs by remember { mutableLongStateOf(0L) }
+    val animTrigger = animator?.frameTickMs ?: 0L
+    LaunchedEffect(animator, animTrigger, reduceMotion) {
+        if (animator == null || reduceMotion) return@LaunchedEffect
+        while (true) {
+            val frameMs = withFrameNanos { it / 1_000_000L }
+            nowMs = frameMs
+            if (!animator.advanceFrame(frameMs)) break
+        }
+    }
 
     val textPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            fontFeatureSettings = "tnum"
+            typeface = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                Typeface.create(Typeface.DEFAULT, 800, false)
+            } else {
+                Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
         }
     }
 
-    Canvas(modifier = modifier.fillMaxSize()) {
-        if (rows <= 0 || cols <= 0) return@Canvas
-        val pad = 12f
-        val availW = (size.width - pad * 2f).coerceAtLeast(1f)
-        val availH = (size.height - pad * 2f).coerceAtLeast(1f)
-        val baseCell = min(availW / cols, availH / rows)
-        val cellSize = baseCell * scale
-        val boardW = cellSize * cols
-        val boardH = cellSize * rows
-        val originX = (size.width - boardW) / 2f + offset.x
-        val originY = (size.height - boardH) / 2f + offset.y
-        val gap = (cellSize * 0.06f).coerceIn(1f, 3.5f)
-        val inner = (cellSize - gap).coerceAtLeast(1f)
-        val radius = CornerRadius((cellSize * 0.14f).coerceIn(2f, 8f))
+    val wrapperShape = RoundedCornerShape(12.dp)
+    val outerModifier = if (showWrapper) {
+        modifier
+            .graphicsLayer {
+                alpha = entryAlpha.value
+                scaleX = entryScale.value
+                scaleY = entryScale.value
+            }
+            .shadow(
+                elevation = if (isDark) 6.dp else 2.dp,
+                shape = wrapperShape,
+                clip = false,
+            )
+            .clip(wrapperShape)
+            .background(palette.wrapBg)
+            .border(1.dp, colors.outline.copy(alpha = if (isDark) 0.25f else 0.16f), wrapperShape)
+            .padding(8.dp)
+    } else {
+        modifier
+    }
 
-        textPaint.textSize = (cellSize * 0.56f).coerceAtLeast(8f)
-        val textBaselineOffset = (textPaint.descent() + textPaint.ascent()) / 2f
+    Box(modifier = outerModifier) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            if (rows <= 0 || cols <= 0) return@Canvas
+            val pad = 4f
+            val availW = (size.width - pad * 2f).coerceAtLeast(1f)
+            val availH = (size.height - pad * 2f).coerceAtLeast(1f)
+            val baseCell = min(availW / cols, availH / rows)
+            val cellSize = baseCell * scale
+            val boardW = cellSize * cols
+            val boardH = cellSize * rows
+            val originX = (size.width - boardW) / 2f + offset.x
+            val originY = (size.height - boardH) / 2f + offset.y
+            val gap = (cellSize * 0.06f).coerceIn(1.5f, 3.5f)
+            val inner = (cellSize - gap).coerceAtLeast(1f)
+            val cornerPx = (cellSize * 0.14f).coerceIn(2f, 8f)
+            val radius = CornerRadius(cornerPx)
 
-        for (r in 0 until rows) {
-            val y = originY + r * cellSize + gap / 2f
-            if (y + inner < 0f || y > size.height) continue
-            for (c in 0 until cols) {
-                val x = originX + c * cellSize + gap / 2f
-                if (x + inner < 0f || x > size.width) continue
-                val idx = r * cols + c
-                val isRev = idx < revealed.size && revealed[idx]
-                val isFlag = idx < flagged.size && flagged[idx]
-                val isQst = idx < questioned.size && questioned[idx]
-                val isWrong = idx < wrongFlags.size && wrongFlags[idx]
-                val value = if (idx < board.size) board[idx] else 0
+            val baseTextSize = (cellSize * 0.56f).coerceAtLeast(8f)
+            val shadowColor = Color(0x17000000) // rgba(0,0,0,0.09)
 
-                val bg = when {
-                    explodedIndex == idx -> explodeBg
-                    isRev -> revealedColor
-                    else -> unrevealedColor
-                }
-                drawRoundRect(
-                    color = bg,
-                    topLeft = Offset(x, y),
-                    size = Size(inner, inner),
-                    cornerRadius = radius,
-                )
-                drawRoundRect(
-                    color = borderColor,
-                    topLeft = Offset(x, y),
-                    size = Size(inner, inner),
-                    cornerRadius = radius,
-                    style = Stroke(width = 1f),
-                )
+            for (r in 0 until rows) {
+                val y = originY + r * cellSize + gap / 2f
+                if (y + inner < 0f || y > size.height) continue
+                for (c in 0 until cols) {
+                    val x = originX + c * cellSize + gap / 2f
+                    if (x + inner < 0f || x > size.width) continue
+                    val idx = r * cols + c
+                    val isRev = idx < revealed.size && revealed[idx]
+                    val isFlag = idx < flagged.size && flagged[idx]
+                    val isQst = idx < questioned.size && questioned[idx]
+                    val isWrong = idx < wrongFlags.size && wrongFlags[idx]
+                    val value = if (idx < board.size) board[idx] else 0
+                    val isPressing = animator?.pressingIndex == idx
+                    val isChordHint = animator?.chordHints?.contains(idx) == true
 
-                val cx = x + inner / 2f
-                val cy = y + inner / 2f
+                    val animEntry = if (!reduceMotion) animator?.entryFor(idx) else null
+                    val animP = animEntry?.progressAt(nowMs) ?: -1f
+                    var cellScale = if (isPressing && !isRev) 0.92f else 1f
+                    var flagScale = 1f
+                    var flagRotDeg = 0f
 
-                if (isRev) {
-                    if (value == -1) {
-                        val mRadius = inner * 0.24f
+                    if (animEntry != null && animP >= 0f && animP < 1f) {
+                        when (animEntry.kind) {
+                            CellAnimKind.REVEAL -> {
+                                cellScale = 0.86f + 0.14f * FastOutSlowInEasing.transform(animP)
+                            }
+                            CellAnimKind.FLAG -> {
+                                val bounce = sin(animP * PI.toFloat()) * 0.18f
+                                flagScale = 0.65f + 0.35f * animP + bounce
+                                flagRotDeg = (1f - animP) * -14f
+                            }
+                            CellAnimKind.UNFLAG -> {
+                                flagScale = (1f - animP).coerceAtLeast(0.2f)
+                            }
+                            CellAnimKind.EXPLODE -> {
+                                cellScale = 1f + sin(animP * PI.toFloat()) * 0.10f
+                            }
+                            CellAnimKind.MINE_REVEAL -> {
+                                cellScale = 0.82f + 0.18f * animP
+                            }
+                            CellAnimKind.HINT_FLASH -> Unit
+                        }
+                    }
+
+                    val bg = when {
+                        explodedIndex == idx -> palette.boom
+                        isRev && value == -1 -> palette.mineBg
+                        isRev -> palette.open
+                        isFlag && isWrong -> palette.mineBg
+                        isFlag -> palette.flaggedBg
+                        isQst -> palette.questionBg
+                        else -> palette.hidden
+                    }
+
+                    val cx = x + inner / 2f
+                    val cy = y + inner / 2f
+
+                    // Unrevealed bottom shadow layer
+                    if (!isRev && !isPressing) {
+                        drawRoundRect(
+                            color = shadowColor,
+                            topLeft = Offset(x, y + (cellSize * 0.045f).coerceIn(1f, 2.5f)),
+                            size = Size(inner, inner),
+                            cornerRadius = radius,
+                        )
+                    }
+
+                    withTransform({
+                        if (cellScale != 1f) {
+                            scale(cellScale, cellScale, pivot = Offset(cx, cy))
+                        }
+                    }) {
+                        drawRoundRect(
+                            color = bg,
+                            topLeft = Offset(x, y),
+                            size = Size(inner, inner),
+                            cornerRadius = radius,
+                        )
+                        drawRoundRect(
+                            color = palette.cellBorder,
+                            topLeft = Offset(x, y),
+                            size = Size(inner, inner),
+                            cornerRadius = radius,
+                            style = Stroke(width = 1f),
+                        )
+
+                        if (isRev) {
+                            if (value == -1) {
+                                val mineTint = if (explodedIndex == idx) Color.White else palette.mineFg
+                                drawMineIcon(cx, cy, inner * 0.63f, mineTint)
+                            } else if (value in 1..8) {
+                                // Inverse-scale text during reveal animation for crisp typography
+                                val inv = if (cellScale > 0.01f) 1f / cellScale else 1f
+                                textPaint.textSize = baseTextSize * inv
+                                textPaint.color = numPalette[value - 1].toArgb()
+                                val baseline = (textPaint.descent() + textPaint.ascent()) / 2f
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    value.toString(),
+                                    cx,
+                                    cy - baseline,
+                                    textPaint,
+                                )
+                            }
+                        } else if (isFlag) {
+                            val alpha = if (isWrong) 0.42f else 1f
+                            withTransform({
+                                if (flagScale != 1f) scale(flagScale, flagScale, pivot = Offset(cx, cy))
+                                if (flagRotDeg != 0f) rotate(flagRotDeg, pivot = Offset(cx, cy))
+                            }) {
+                                drawFlagPoly(cx, cy, inner * 0.60f, palette.flag.copy(alpha = alpha))
+                            }
+                            if (isWrong) {
+                                drawCrossIcon(cx, cy, inner * 0.66f, palette.wrong)
+                            }
+                        } else if (isQst) {
+                            drawQuestionIcon(cx, cy, inner * 0.60f, hintColor)
+                        }
+                    }
+
+                    // Explosion expanding ripple ring
+                    if (animEntry?.kind == CellAnimKind.EXPLODE && animP in 0f..1f) {
+                        val rippleR = inner * (0.4f + animP * 1.4f)
                         drawCircle(
-                            color = if (explodedIndex == idx) Color.White else mineColor,
-                            radius = mRadius,
+                            color = palette.boom.copy(alpha = (1f - animP) * 0.65f),
+                            radius = rippleR,
                             center = Offset(cx, cy),
-                        )
-                    } else if (value in 1..8) {
-                        textPaint.color = numPalette[value - 1].toArgb()
-                        drawContext.canvas.nativeCanvas.drawText(
-                            value.toString(),
-                            cx,
-                            cy - textBaselineOffset,
-                            textPaint,
+                            style = Stroke(width = (cellSize * 0.08f).coerceIn(2f, 5f)),
                         )
                     }
-                } else if (isFlag) {
-                    val poleX = cx - inner * 0.14f
-                    drawLine(
-                        color = mineColor,
-                        start = Offset(poleX, cy + inner * 0.28f),
-                        end = Offset(poleX, cy - inner * 0.26f),
-                        strokeWidth = (inner * 0.07f).coerceAtLeast(1.5f),
-                    )
-                    val flagPath = Path().apply {
-                        moveTo(poleX, cy - inner * 0.26f)
-                        lineTo(poleX + inner * 0.36f, cy - inner * 0.10f)
-                        lineTo(poleX, cy + inner * 0.06f)
-                        close()
-                    }
-                    drawPath(path = flagPath, color = flagColor)
-                    if (isWrong) {
-                        drawLine(
-                            color = Color(0xFFDC2626),
-                            start = Offset(x + inner * 0.18f, y + inner * 0.18f),
-                            end = Offset(x + inner * 0.82f, y + inner * 0.82f),
-                            strokeWidth = (inner * 0.1f).coerceAtLeast(2f),
-                        )
-                        drawLine(
-                            color = Color(0xFFDC2626),
-                            start = Offset(x + inner * 0.82f, y + inner * 0.18f),
-                            end = Offset(x + inner * 0.18f, y + inner * 0.82f),
-                            strokeWidth = (inner * 0.1f).coerceAtLeast(2f),
-                        )
-                    }
-                } else if (isQst) {
-                    textPaint.color = colors.onSurfaceVariant.toArgb()
-                    drawContext.canvas.nativeCanvas.drawText(
-                        "?",
-                        cx,
-                        cy - textBaselineOffset,
-                        textPaint,
-                    )
-                }
 
-                if (hintCellIndex == idx && !isRev) {
-                    drawRoundRect(
-                        color = hintColor,
-                        topLeft = Offset(x + 1f, y + 1f),
-                        size = Size((inner - 2f).coerceAtLeast(1f), (inner - 2f).coerceAtLeast(1f)),
-                        cornerRadius = radius,
-                        style = Stroke(width = (cellSize * 0.09f).coerceIn(2f, 5f)),
-                    )
+                    // Hint / Hint-Flash / Chord Hint-Dim overlay
+                    if (hintCellIndex == idx && !isRev) {
+                        val pulse = if (animEntry?.kind == CellAnimKind.HINT_FLASH && animP in 0f..1f) {
+                            0.55f + 0.45f * sin(animP * PI.toFloat() * 4f)
+                        } else 1f
+                        drawRoundRect(
+                            color = hintColor.copy(alpha = pulse.coerceIn(0.35f, 1f)),
+                            topLeft = Offset(x + 1f, y + 1f),
+                            size = Size((inner - 2f).coerceAtLeast(1f), (inner - 2f).coerceAtLeast(1f)),
+                            cornerRadius = radius,
+                            style = Stroke(width = (cellSize * 0.09f).coerceIn(2f, 5f)),
+                        )
+                    } else if (isChordHint && !isRev && !isFlag) {
+                        val matched = animator?.chordHintMatched == true
+                        drawRoundRect(
+                            color = if (matched) hintColor.copy(alpha = 0.85f) else colors.outline.copy(alpha = 0.60f),
+                            topLeft = Offset(x + 1f, y + 1f),
+                            size = Size((inner - 2f).coerceAtLeast(1f), (inner - 2f).coerceAtLeast(1f)),
+                            cornerRadius = radius,
+                            style = Stroke(width = (cellSize * 0.07f).coerceIn(1.5f, 3.5f)),
+                        )
+                    }
                 }
             }
-        }
 
-        // Replay pointer dot
-        if (replayCursor != null) {
-            val rx = originX + (replayCursor.first.toFloat() * cellSize)
-            val ry = originY + (replayCursor.second.toFloat() * cellSize)
-            drawCircle(
-                color = Color.White.copy(alpha = 0.92f),
-                radius = (cellSize * 0.22f).coerceIn(5f, 16f),
-                center = Offset(rx, ry),
+            // Replay cursor FX (halo ring + inner pointer dot)
+            if (replayCursor != null) {
+                val rx = originX + (replayCursor.first.toFloat() * cellSize)
+                val ry = originY + (replayCursor.second.toFloat() * cellSize)
+                val dotR = (cellSize * 0.20f).coerceIn(4.5f, 14f)
+                drawCircle(
+                    color = hintColor.copy(alpha = 0.22f),
+                    radius = dotR * 1.9f,
+                    center = Offset(rx, ry),
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.94f),
+                    radius = dotR,
+                    center = Offset(rx, ry),
+                )
+                drawCircle(
+                    color = hintColor,
+                    radius = dotR,
+                    center = Offset(rx, ry),
+                    style = Stroke(width = 2.5f),
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawFlagPoly(cx: Float, cy: Float, size: Float, color: Color) {
+    val path = Path()
+    FLAG_POLY.forEachIndexed { idx, (px, py) ->
+        val x = cx + (px - 0.5f) * size
+        val y = cy + (py - 0.5f) * size
+        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    path.close()
+    drawPath(path = path, color = color)
+}
+
+/**
+ * Draws Web `P_MINE_RAYS` + central circle + specular highlight ellipse inside a 24x24 viewport.
+ */
+private fun DrawScope.drawMineIcon(cx: Float, cy: Float, size: Float, color: Color) {
+    val s = size / 24f
+    translate(left = cx - size / 2f, top = cy - size / 2f) {
+        drawScale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
+            val rayStroke = Stroke(width = 1.9f, cap = StrokeCap.Round)
+            val rays = listOf(
+                Offset(12f, 1.5f) to Offset(12f, 4.5f),
+                Offset(12f, 19.5f) to Offset(12f, 22.5f),
+                Offset(1.5f, 12f) to Offset(4.5f, 12f),
+                Offset(19.5f, 12f) to Offset(22.5f, 12f),
+                Offset(4.58f, 4.58f) to Offset(6.70f, 6.70f),
+                Offset(19.42f, 19.42f) to Offset(17.30f, 17.30f),
+                Offset(19.42f, 4.58f) to Offset(17.30f, 6.70f),
+                Offset(4.58f, 19.42f) to Offset(6.70f, 17.30f),
             )
-            drawCircle(
-                color = hintColor,
-                radius = (cellSize * 0.22f).coerceIn(5f, 16f),
-                center = Offset(rx, ry),
-                style = Stroke(width = 2.5f),
+            rays.forEach { (a, b) -> drawLine(color = color, start = a, end = b, strokeWidth = rayStroke.width, cap = rayStroke.cap) }
+            drawCircle(color = color, radius = 5.8f, center = Offset(12f, 12f))
+            withTransform({
+                rotate(degrees = -35f, pivot = Offset(9.8f, 9.8f))
+            }) {
+                drawOval(
+                    color = Color.White.copy(alpha = 0.35f),
+                    topLeft = Offset(9.8f - 1.6f, 9.8f - 1.0f),
+                    size = Size(3.2f, 2.0f),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Draws Web `P_Q` question mark path inside a 24x24 viewport.
+ */
+private fun DrawScope.drawQuestionIcon(cx: Float, cy: Float, size: Float, color: Color) {
+    val s = size / 24f
+    translate(left = cx - size / 2f, top = cy - size / 2f) {
+        drawScale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
+            val qPath = Path().apply {
+                moveTo(9f, 9f)
+                cubicTo(9f, 6.8f, 10.6f, 5.5f, 12.2f, 5.5f)
+                cubicTo(14.1f, 5.5f, 15.5f, 6.8f, 15.5f, 8.7f)
+                cubicTo(15.5f, 10.2f, 14.5f, 11.2f, 13.38f, 12f)
+                cubicTo(12.4f, 12.7f, 12f, 13.1f, 12f, 14f)
+            }
+            drawPath(
+                path = qPath,
+                color = color,
+                style = Stroke(width = 2.2f, cap = StrokeCap.Round),
             )
+            drawCircle(color = color, radius = 1.2f, center = Offset(12f, 18f))
+        }
+    }
+}
+
+/**
+ * Draws Web `P_X` cross path inside a 24x24 viewport for wrong flags.
+ */
+private fun DrawScope.drawCrossIcon(cx: Float, cy: Float, size: Float, color: Color) {
+    val s = size / 24f
+    translate(left = cx - size / 2f, top = cy - size / 2f) {
+        drawScale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
+            drawLine(color = color, start = Offset(18f, 6f), end = Offset(6f, 18f), strokeWidth = 2.4f, cap = StrokeCap.Round)
+            drawLine(color = color, start = Offset(6f, 6f), end = Offset(18f, 18f), strokeWidth = 2.4f, cap = StrokeCap.Round)
         }
     }
 }
