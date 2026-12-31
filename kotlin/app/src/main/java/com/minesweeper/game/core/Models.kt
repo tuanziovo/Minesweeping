@@ -206,6 +206,7 @@ data class SettingsWire(
     @SerialName("sound_enabled")
     val soundEnabled: Boolean = true,
     @SerialName("haptics_enabled")
+    @Serializable(with = StrictBooleanSerializer::class)
     val hapticsEnabled: Boolean? = null,
     @SerialName("reduce_motion")
     val reduceMotion: Boolean = false,
@@ -236,6 +237,29 @@ data class SettingsWire(
         noGuessTimeSeconds = noGuessTimeSeconds,
         longPressDelayMs = longPressDelayMs,
     ).sanitized()
+}
+
+object StrictBooleanSerializer : KSerializer<Boolean> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("StrictBoolean", PrimitiveKind.BOOLEAN)
+
+    override fun serialize(encoder: Encoder, value: Boolean) {
+        encoder.encodeBoolean(value)
+    }
+
+    override fun deserialize(decoder: Decoder): Boolean {
+        if (decoder is JsonDecoder) {
+            val element = decoder.decodeJsonElement()
+            val prim = element as? JsonPrimitive
+                ?: throw SerializationException("Expected JSON boolean")
+            if (prim.isString) {
+                throw SerializationException("Expected JSON boolean, got string: $element")
+            }
+            return prim.booleanOrNull
+                ?: throw SerializationException("Expected JSON boolean, got: $element")
+        }
+        return decoder.decodeBoolean()
+    }
 }
 
 object BoolOrIntSerializer : KSerializer<Boolean> {

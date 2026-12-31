@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.minesweeper.game.ui.navigation.AppNavGraph
 import com.minesweeper.game.ui.state.GameViewModel
+import com.minesweeper.game.core.ThemeState
 import com.minesweeper.game.ui.theme.MinesweeperTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -43,7 +44,7 @@ class MainActivity : ComponentActivity() {
             val themeFlow = remember(viewModel) {
                 viewModel.uiState.map { it.theme }.distinctUntilChanged()
             }
-            val themeState by themeFlow.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.theme)
+            val themeState by themeFlow.collectAsStateWithLifecycle(initialValue = ThemeState())
 
             val exportLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.CreateDocument("application/json")

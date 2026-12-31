@@ -508,7 +508,7 @@ object Solver {
                 val idx = r * cols + c
                 if (!revealed[idx]) continue
                 val num = board[idx]
-                if (num <= 0) continue
+                if (num < 0) continue
                 var need = num
                 val unknown = mutableListOf<Int>()
                 GameEngine.forEachNeighbor(r, c, rows, cols) { nr, nc ->
