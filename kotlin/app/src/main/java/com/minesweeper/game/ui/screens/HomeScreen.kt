@@ -124,7 +124,7 @@ fun HomeScreen(
                 Difficulty.EASY -> "easy"
                 Difficulty.MEDIUM -> "medium"
                 Difficulty.HARD -> "hard"
-                Difficulty.CUSTOM -> null
+                Difficulty.CUSTOM, Difficulty.SCREEN, Difficulty.CAMP, Difficulty.DAILY -> null
             }
             val bestText = bestKey?.let { bestMap[it] }?.let { "最佳 ${formatMs(it)}" }
 

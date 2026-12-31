@@ -112,9 +112,8 @@ fun AchievementsScreen(
                                 )
                                 Text(
                                     text = "${current.coerceAtMost(def.target)} / ${def.target}",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontFeatureSettings = "tnum",
                                 )
                             }
                         }

@@ -115,7 +115,7 @@ fun StatsScreen(
                             listOf("easy" to "简单", "medium" to "中等", "hard" to "困难").forEach { (key, label) ->
                                 val t = meta.best[key]?.let { formatMs(it) } ?: "--"
                                 val n = meta.bestNg[key]?.let { formatMs(it) } ?: "--"
-                                Text("$label：$t  /  $n", style = MaterialTheme.typography.bodyMedium, fontFeatureSettings = "tnum")
+                                Text("$label：$t  /  $n", style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
                             }
                         }
                     }
@@ -153,9 +153,8 @@ fun StatsScreen(
                                 )
                                 Text(
                                     text = "${formatMs(entry.ms)} · ${if (entry.m == "noguess") "无猜" else "传统"}",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontFeatureSettings = "tnum",
                                 )
                             }
                             if (canReplay) {
@@ -174,7 +173,7 @@ fun StatsScreen(
 @Composable
 private fun StatMetric(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
+        Text(value, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold)
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

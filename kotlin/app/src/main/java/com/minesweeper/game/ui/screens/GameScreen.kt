@@ -563,6 +563,23 @@ fun GameScreen(
             onHome = onBack,
         )
     }
+
+    if (showRestartConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRestartConfirm = false },
+            title = { Text("确认重新开始？") },
+            text = { Text("当前对局进度将会丢失。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRestartConfirm = false
+                    viewModel.restartCurrentGame()
+                }) { Text("重开") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestartConfirm = false }) { Text("取消") }
+            },
+        )
+    }
 }
 
 @Composable
@@ -582,10 +599,9 @@ private fun HudCapsule(
     ) {
         Text(
             text = valueText,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.ExtraBold,
             color = accent,
-            fontFeatureSettings = "tnum",
         )
         Text(
             text = label,
@@ -627,7 +643,7 @@ private fun HudTimerCapsule(
                     }
                 }
             },
-            fontFeatureSettings = "tnum",
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
         )
         Text(
             text = "用时",
@@ -794,26 +810,9 @@ private fun ModalStatCard(label: String, value: String, modifier: Modifier = Mod
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.ExtraBold,
-            fontFeatureSettings = "tnum",
         )
     }
 
-    if (showRestartConfirm) {
-        AlertDialog(
-            onDismissRequest = { showRestartConfirm = false },
-            title = { Text("确认重新开始？") },
-            text = { Text("当前对局进度将会丢失。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showRestartConfirm = false
-                    viewModel.restartCurrentGame()
-                }) { Text("重开") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRestartConfirm = false }) { Text("取消") }
-            },
-        )
-    }
 }
