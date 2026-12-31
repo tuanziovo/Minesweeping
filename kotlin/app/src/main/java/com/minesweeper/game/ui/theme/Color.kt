@@ -104,7 +104,7 @@ fun buildDefaultDarkPalette(amoled: Boolean): AppPalette = if (amoled) {
         mineBg = Color(0xFF3E1618),
         mineFg = Color(0xFFFFDAD6),
         flag = Color(0xFFEF5350),
-        boom = Color(0xFFF2B8B5),
+        boom = Color(0xFFB3261E),
         wrong = Color(0xFFF2B8B5),
         warn = Color(0xFFFFB74D),
         warnSoft = Color(0xFF2C1E0B),
@@ -114,28 +114,28 @@ fun buildDefaultDarkPalette(amoled: Boolean): AppPalette = if (amoled) {
     )
 } else {
     AppPalette(
-        s0 = Color(0xFF141118),
-        s1 = Color(0xFF1D1922),
-        s2 = Color(0xFF221E29),
-        s3 = Color(0xFF2A2533),
-        s4 = Color(0xFF352F40),
-        bg = Color(0xFF16131A),
-        surfaceDim = Color(0xFF120F16),
-        surfaceBright = Color(0xFF3B3544),
-        hidden = Color(0xFF2A2533),
-        open = Color(0xFF18141D),
-        hover = Color(0xFF352F40),
+        s0 = Color(0xFF0F0D13),
+        s1 = Color(0xFF1D1B20),
+        s2 = Color(0xFF211F26),
+        s3 = Color(0xFF2B2930),
+        s4 = Color(0xFF36343B),
+        bg = Color(0xFF141218),
+        surfaceDim = Color(0xFF141218),
+        surfaceBright = Color(0xFF3B383E),
+        hidden = Color(0xFF2B2930),
+        open = Color(0xFF0F0D13),
+        hover = Color(0xFF3B383E),
         flaggedBg = Color(0xFF3B1F24),
         questionBg = Color(0xFF2B223C),
         mineBg = Color(0xFF5C1D1A),
         mineFg = Color(0xFFF9DEDC),
-        flag = Color(0xFFEF5350),
-        boom = Color(0xFFEF5350),
+        flag = Color(0xFFEF4444),
+        boom = Color(0xFFB3261E),
         wrong = Color(0xFFF2B8B5),
-        warn = Color(0xFFFFB74D),
-        warnSoft = Color(0xFF38240E),
-        cellBorder = Color(0x1AFFFFFF),
-        wrapBg = Color(0xFF1D1922),
+        warn = Color(0xFFFDD663),
+        warnSoft = Color(0xFF3E2723),
+        cellBorder = Color(0x17E6E0E9), // rgba(230,224,233,0.09)
+        wrapBg = Color(0xFF1D1B20),
         isDark = true,
     )
 }
@@ -148,14 +148,14 @@ val LocalAppPalette = staticCompositionLocalOf<AppPalette> { buildDefaultLightPa
 fun numberColors(kind: NumberPaletteKind, dark: Boolean): List<Color> = when (kind) {
     NumberPaletteKind.CLASSIC -> if (dark) {
         listOf(
-            Color(0xFF82B1FF), // 1
-            Color(0xFF69F0AE), // 2
-            Color(0xFFFF8A80), // 3
-            Color(0xFFCE93D8), // 4
-            Color(0xFFFF80AB), // 5
-            Color(0xFF64FFDA), // 6
-            Color(0xFFE0E0E0), // 7
-            Color(0xFFB0BEC5), // 8
+            Color(0xFF82B1FF), // 1 (--n1)
+            Color(0xFF81C784), // 2 (--n2)
+            Color(0xFFEF9A9A), // 3 (--n3)
+            Color(0xFFCE93D8), // 4 (--n4)
+            Color(0xFFF48FB1), // 5 (--n5)
+            Color(0xFF4DB6AC), // 6 (--n6)
+            Color(0xFFB0BEC5), // 7 (--n7)
+            Color(0xFF90A4AE), // 8 (--n8)
         )
     } else {
         listOf(

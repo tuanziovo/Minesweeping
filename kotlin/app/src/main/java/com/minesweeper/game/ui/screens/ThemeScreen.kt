@@ -50,7 +50,9 @@ import com.minesweeper.game.core.McuColorScheme
 import com.minesweeper.game.core.NumberPaletteKind
 import com.minesweeper.game.core.ThemeState
 import com.minesweeper.game.ui.board.BoardCanvas
+import com.minesweeper.game.ui.theme.LocalAppPalette
 import com.minesweeper.game.ui.theme.THEME_PRESETS
+import androidx.compose.material3.TopAppBarDefaults
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -59,6 +61,7 @@ fun ThemeScreen(
     onUpdateTheme: (ThemeState) -> Unit,
     onBack: () -> Unit,
 ) {
+    val palette = LocalAppPalette.current
     var hexInput by remember(theme.customHex) { mutableStateOf(theme.customHex.orEmpty()) }
     val systemDark = isSystemInDarkTheme()
     val isDark = when (theme.appearance) {
@@ -103,8 +106,10 @@ fun ThemeScreen(
 
     Scaffold(
         modifier = Modifier.systemBarsPadding(),
+        containerColor = palette.bg,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = palette.s1),
                 title = { Text("主题与配色") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {

@@ -7,12 +7,12 @@ import androidx.compose.runtime.setValue
 import kotlin.math.hypot
 
 enum class CellAnimKind(val durationMs: Long) {
-    REVEAL(180L),
-    FLAG(200L),
-    UNFLAG(160L),
-    EXPLODE(480L),
-    MINE_REVEAL(240L),
-    HINT_FLASH(900L),
+    REVEAL(260L),
+    FLAG(180L),
+    UNFLAG(120L),
+    EXPLODE(600L),
+    MINE_REVEAL(120L),
+    HINT_FLASH(1000L),
 }
 
 data class CellAnimEntry(

@@ -189,27 +189,54 @@ fun BoardCanvas(
                     val animEntry = if (!reduceMotion) animator?.entryFor(idx) else null
                     val animP = animEntry?.progressAt(nowMs) ?: -1f
                     var cellScale = if (isPressing && !isRev) 0.92f else 1f
+                    var cellAlpha = 1f
                     var flagScale = 1f
                     var flagRotDeg = 0f
 
                     if (animEntry != null && animP >= 0f && animP < 1f) {
                         when (animEntry.kind) {
                             CellAnimKind.REVEAL -> {
-                                cellScale = 0.86f + 0.14f * FastOutSlowInEasing.transform(animP)
+                                // 0.62 -> 1.06 -> 1.0 pop-in + fade-in (260ms)
+                                cellScale = if (animP < 0.7f) {
+                                    0.62f + (1.06f - 0.62f) * (animP / 0.7f)
+                                } else {
+                                    1.06f - 0.06f * ((animP - 0.7f) / 0.3f)
+                                }
+                                cellAlpha = (animP * 2.2f).coerceIn(0f, 1f)
                             }
                             CellAnimKind.FLAG -> {
-                                val bounce = sin(animP * PI.toFloat()) * 0.18f
-                                flagScale = 0.65f + 0.35f * animP + bounce
-                                flagRotDeg = (1f - animP) * -14f
+                                // 0 -> 1.18 -> 1.0 scale + -35° -> 7° -> 0° rotation (180ms)
+                                if (animP < 0.65f) {
+                                    val t = animP / 0.65f
+                                    flagScale = 1.18f * t
+                                    flagRotDeg = -35f + 42f * t
+                                } else {
+                                    val t = (animP - 0.65f) / 0.35f
+                                    flagScale = 1.18f - 0.18f * t
+                                    flagRotDeg = 7f * (1f - t)
+                                }
                             }
                             CellAnimKind.UNFLAG -> {
-                                flagScale = (1f - animP).coerceAtLeast(0.2f)
+                                // 0.84 -> 1.045 -> 1.0 bounce + fade-in (120ms)
+                                cellScale = if (animP < 0.6f) {
+                                    0.84f + (1.045f - 0.84f) * (animP / 0.6f)
+                                } else {
+                                    1.045f - 0.045f * ((animP - 0.6f) / 0.4f)
+                                }
+                                cellAlpha = (0.35f + 0.65f * animP).coerceIn(0f, 1f)
                             }
                             CellAnimKind.EXPLODE -> {
-                                cellScale = 1f + sin(animP * PI.toFloat()) * 0.10f
+                                // 1 -> 1.25 -> 0.96 -> 1 within first 350ms of 600ms total
+                                val ep = (animP * 600f / 350f).coerceIn(0f, 1f)
+                                cellScale = when {
+                                    ep < 0.35f -> 1f + 0.25f * (ep / 0.35f)
+                                    ep < 0.72f -> 1.25f - 0.29f * ((ep - 0.35f) / 0.37f)
+                                    else -> 0.96f + 0.04f * ((ep - 0.72f) / 0.28f)
+                                }
                             }
                             CellAnimKind.MINE_REVEAL -> {
-                                cellScale = 0.82f + 0.18f * animP
+                                cellScale = 0.72f + 0.28f * animP
+                                cellAlpha = (animP * 2f).coerceIn(0f, 1f)
                             }
                             CellAnimKind.HINT_FLASH -> Unit
                         }
@@ -244,7 +271,7 @@ fun BoardCanvas(
                         }
                     }) {
                         drawRoundRect(
-                            color = bg,
+                            color = bg.copy(alpha = bg.alpha * cellAlpha),
                             topLeft = Offset(x, y),
                             size = Size(inner, inner),
                             cornerRadius = radius,
@@ -294,7 +321,7 @@ fun BoardCanvas(
                     if (animEntry?.kind == CellAnimKind.EXPLODE && animP in 0f..1f) {
                         val rippleR = inner * (0.4f + animP * 1.4f)
                         drawCircle(
-                            color = palette.boom.copy(alpha = (1f - animP) * 0.65f),
+                            color = Color(0xFFB3261E).copy(alpha = (1f - animP) * 0.55f),
                             radius = rippleR,
                             center = Offset(cx, cy),
                             style = Stroke(width = (cellSize * 0.08f).coerceIn(2f, 5f)),
@@ -303,16 +330,24 @@ fun BoardCanvas(
 
                     // Hint / Hint-Flash / Chord Hint-Dim overlay
                     if (hintCellIndex == idx && !isRev) {
-                        val pulse = if (animEntry?.kind == CellAnimKind.HINT_FLASH && animP in 0f..1f) {
-                            0.55f + 0.45f * sin(animP * PI.toFloat() * 4f)
-                        } else 1f
                         drawRoundRect(
-                            color = hintColor.copy(alpha = pulse.coerceIn(0.35f, 1f)),
+                            color = hintColor,
                             topLeft = Offset(x + 1f, y + 1f),
                             size = Size((inner - 2f).coerceAtLeast(1f), (inner - 2f).coerceAtLeast(1f)),
                             cornerRadius = radius,
                             style = Stroke(width = (cellSize * 0.09f).coerceIn(2f, 5f)),
                         )
+                        if (animEntry?.kind == CellAnimKind.HINT_FLASH && animP in 0f..1f) {
+                            val ringScale = 1f + 1.2f * animP // 1.0 -> 2.2
+                            val ringSize = inner * ringScale
+                            drawRoundRect(
+                                color = hintColor.copy(alpha = (1f - animP) * 0.72f),
+                                topLeft = Offset(cx - ringSize / 2f, cy - ringSize / 2f),
+                                size = Size(ringSize, ringSize),
+                                cornerRadius = CornerRadius(cornerPx * ringScale),
+                                style = Stroke(width = (cellSize * 0.07f).coerceIn(1.5f, 4f)),
+                            )
+                        }
                     } else if (isChordHint && !isRev && !isFlag) {
                         val matched = animator?.chordHintMatched == true
                         drawRoundRect(

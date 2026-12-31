@@ -1,0 +1,241 @@
+package com.minesweeper.game.ui.screens
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.minesweeper.game.core.formatMs
+import com.minesweeper.game.ui.theme.LocalAppPalette
+import java.util.Locale
+
+@Composable
+fun ResultModal(
+    win: Boolean,
+    newRecord: Boolean,
+    recorded: Boolean,
+    difficultyLabel: String,
+    timeMs: Long,
+    bv3: Int,
+    bv3PerSec: Double,
+    ioe: Double,
+    canUndo: Boolean,
+    hasReplay: Boolean,
+    reduceMotion: Boolean,
+    onDismiss: () -> Unit,
+    onUndo: () -> Unit,
+    onWatchReplay: () -> Unit,
+    onRestart: () -> Unit,
+    onHome: () -> Unit,
+) {
+    val palette = LocalAppPalette.current
+    val scaleAnim = remember { Animatable(if (reduceMotion) 1f else 0.92f) }
+    val alphaAnim = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    val iconScale = remember { Animatable(if (reduceMotion) 1f else 0.55f) }
+
+    LaunchedEffect(Unit) {
+        if (!reduceMotion) {
+            scaleAnim.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
+            alphaAnim.animateTo(1f, tween(200))
+            iconScale.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .graphicsLayer {
+                    scaleX = scaleAnim.value
+                    scaleY = scaleAnim.value
+                    alpha = alphaAnim.value
+                },
+            shape = RoundedCornerShape(28.dp),
+            color = palette.s1,
+            tonalElevation = 8.dp,
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .graphicsLayer {
+                            scaleX = iconScale.value
+                            scaleY = iconScale.value
+                        }
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(if (win) MaterialTheme.colorScheme.primaryContainer else palette.mineBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (win) Icons.Default.EmojiEvents else Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = if (win) MaterialTheme.colorScheme.onPrimaryContainer else palette.mineFg,
+                        modifier = Modifier.size(38.dp),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = difficultyLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (newRecord) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = "新纪录",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = formatMs(timeMs),
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                Text(
+                    text = if (win) "挑战成功！" else "踩雷了",
+                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp),
+                    fontWeight = FontWeight.ExtraBold,
+                )
+
+                if (!recorded) {
+                    Text(
+                        text = "本局使用了撤销或提示，不计入正式成绩",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ResultStatCard("用时", formatMs(timeMs), Modifier.weight(1f))
+                    ResultStatCard("3BV", bv3.toString(), Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ResultStatCard("3BV/s", String.format(Locale.ROOT, "%.2f", bv3PerSec), Modifier.weight(1f))
+                    ResultStatCard("IOE", String.format(Locale.ROOT, "%.2f", ioe), Modifier.weight(1f))
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onRestart,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = CircleShape,
+                    ) {
+                        Text("再来一局", fontWeight = FontWeight.Bold)
+                    }
+                    if (!win && canUndo) {
+                        FilledTonalButton(
+                            onClick = onUndo,
+                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                            shape = CircleShape,
+                        ) {
+                            Text("撤销最后一步")
+                        }
+                    }
+                    if (hasReplay) {
+                        FilledTonalButton(
+                            onClick = onWatchReplay,
+                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                            shape = CircleShape,
+                        ) {
+                            Text("查看回放")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onHome,
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        shape = CircleShape,
+                    ) {
+                        Text("主页")
+                    }
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("关闭")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultStatCard(label: String, value: String, modifier: Modifier = Modifier) {
+    val palette = LocalAppPalette.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.s2)
+            .padding(vertical = 10.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.ExtraBold,
+        )
+    }
+}

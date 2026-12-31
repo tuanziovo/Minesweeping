@@ -5,23 +5,21 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,11 +36,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.minesweeper.game.core.CAMPAIGN_LEVELS
 import com.minesweeper.game.ui.theme.LocalAppPalette
 
+/**
+ * 4-column Web-aligned `.lv-grid`:
+ * cleared = `primaryContainer` tint, current = `primary` border, locked = reduced alpha.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CampaignScreen(
@@ -71,47 +77,69 @@ fun CampaignScreen(
     ) { innerPadding ->
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { 18 },
+            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { 16 },
         ) {
-            LazyColumn(
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
                 modifier = Modifier
                     .fillMaxSize()
                     .background(palette.bg)
-                    .padding(innerPadding)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 itemsIndexed(CAMPAIGN_LEVELS) { idx, lvl ->
                     val unlocked = idx <= completedCount
                     val cleared = idx < completedCount
-                    Card(
-                        onClick = { if (unlocked) onPlayLevel(idx) },
-                        enabled = unlocked,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = palette.s2),
+                    val isCurrent = idx == completedCount
+                    val shape = RoundedCornerShape(16.dp)
+                    val bg = when {
+                        cleared -> MaterialTheme.colorScheme.primaryContainer
+                        isCurrent -> palette.s3
+                        else -> palette.s2
+                    }
+                    val fg = when {
+                        cleared -> MaterialTheme.colorScheme.onPrimaryContainer
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .aspectRatio(0.95f)
+                            .alpha(if (unlocked) 1f else 0.48f)
+                            .clip(shape)
+                            .background(bg)
+                            .then(
+                                if (isCurrent) {
+                                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clickable(enabled = unlocked) { onPlayLevel(idx) }
+                            .padding(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column {
-                                Text("第 ${idx + 1} 关", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "${lvl.rows} × ${lvl.cols} · ${lvl.mines} 雷 · ${if (lvl.noGuess) "无猜" else "传统"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            when {
-                                cleared -> Icon(Icons.Default.CheckCircle, contentDescription = "已通关", tint = MaterialTheme.colorScheme.primary)
-                                unlocked -> Icon(Icons.Default.PlayArrow, contentDescription = "开始")
-                                else -> Icon(Icons.Default.Lock, contentDescription = "未解锁")
-                            }
-                        }
+                        Text(
+                            text = "${idx + 1}",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = fg,
+                        )
+                        Text(
+                            text = "${lvl.rows}×${lvl.cols}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFeatureSettings = "tnum"),
+                            color = fg.copy(alpha = 0.78f),
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = "${lvl.mines}雷",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontFeatureSettings = "tnum"),
+                            color = fg.copy(alpha = 0.65f),
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
             }

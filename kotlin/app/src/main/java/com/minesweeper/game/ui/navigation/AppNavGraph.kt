@@ -106,6 +106,18 @@ fun AppNavGraph(
                 onExportBackup = onExportBackup,
                 onImportBackup = onImportBackup,
                 onOpenTheme = { navController.navigate(Routes.THEME) },
+                onApplyAndRestart = {
+                    if (uiState.replay.active) viewModel.closeReplay()
+                    viewModel.startNewGame()
+                    navController.navigate(Routes.GAME) {
+                        popUpTo(Routes.HOME) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                },
+                onGoHome = {
+                    if (uiState.replay.active) viewModel.closeReplay()
+                    navController.popBackStack(Routes.HOME, inclusive = false)
+                },
                 onBack = { navController.popBackStack() },
             )
         }
