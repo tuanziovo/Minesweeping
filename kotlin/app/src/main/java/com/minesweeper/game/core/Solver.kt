@@ -267,7 +267,7 @@ object Solver {
                         val p = res.mineCounts[i].toDouble() / res.totalSolutions.toDouble()
                         probs[cell] = p
                         accountedMines += p
-                        if (res.mineCounts[i] == 0) safe += cell
+                        if (res.mineCounts[i] == 0L) safe += cell
                         else if (res.mineCounts[i] == res.totalSolutions) knownMines += cell
                     }
                     continue
@@ -438,7 +438,7 @@ object Solver {
         vars.forEachIndexed { idx, cell -> indexMap[cell] = idx }
 
         val mappedCons = constraints.map { con ->
-            val mappedVars = con.vars.mapNotNull { indexMap[it] }.toIntArray()
+            val mappedVars = con.vars.toList().mapNotNull { indexMap[it] }.toIntArray()
             Constraint(con.need, mappedVars)
         }
         val varCons = Array(vars.size) { mutableListOf<Int>() }

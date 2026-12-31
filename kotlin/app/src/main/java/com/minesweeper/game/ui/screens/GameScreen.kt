@@ -99,8 +99,8 @@ fun GameScreen(
     }
 
     val replay = uiState.replay
-    var modalDismissed by remember(board.gameId, board.gameOver) { mutableStateOf(false) }
     val board = uiState.board
+    var modalDismissed by remember(board.gameId, board.gameOver) { mutableStateOf(false) }
 
     Scaffold(
         modifier = Modifier.systemBarsPadding(),

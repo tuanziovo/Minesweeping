@@ -5,12 +5,12 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
@@ -20,7 +20,10 @@ import kotlin.math.min
  * Unified board gesture modifier handling:
  * - Single tap (reveal or chord if tapping an already revealed number)
  * - Configurable long press (flag / question mark)
- * - Two-finger pinch zoom & drag pan
+ * - Two-finger pinch zoom & clamped drag pan
+ *
+ * Uses [rememberCoroutineScope] for the long-press timer so we never invoke
+ * `coroutineScope {}` inside Compose's restricted `AwaitPointerEventScope`.
  */
 fun Modifier.boardGestures(
     rows: Int,
@@ -38,6 +41,7 @@ fun Modifier.boardGestures(
     val curTransform by rememberUpdatedState(onTransform)
     val curTap by rememberUpdatedState(onTapCell)
     val curLongPress by rememberUpdatedState(onLongPressCell)
+    val scope = rememberCoroutineScope()
 
     pointerInput(rows, cols) {
         if (rows <= 0 || cols <= 0) return@pointerInput
@@ -64,17 +68,17 @@ fun Modifier.boardGestures(
             var multiTouch = false
             val slop = viewConfiguration.touchSlop
 
-            coroutineScope {
-                val longPressJob = launch {
-                    delay(curDelay.coerceIn(100L, 1000L))
-                    if (!movedBeyondSlop && !multiTouch) {
-                        hitTest(startPos)?.let { (r, c) ->
-                            longPressed = true
-                            curLongPress(r, c)
-                        }
+            val longPressJob = scope.launch {
+                delay(curDelay.coerceIn(100L, 1000L))
+                if (!movedBeyondSlop && !multiTouch) {
+                    hitTest(startPos)?.let { (r, c) ->
+                        longPressed = true
+                        curLongPress(r, c)
                     }
                 }
+            }
 
+            try {
                 while (true) {
                     val event = awaitPointerEvent()
                     val pressed = event.changes.filter { it.pressed }
@@ -91,8 +95,13 @@ fun Modifier.boardGestures(
                         val zoom = event.calculateZoom()
                         val pan = event.calculatePan()
                         val nextScale = (curScale * zoom).coerceIn(0.8f, 4.0f)
-                        val nextOffset = curOffset + pan
-                        curTransform(nextScale, nextOffset)
+                        val maxPanX = size.width * (nextScale - 0.5f) * 0.5f
+                        val maxPanY = size.height * (nextScale - 0.5f) * 0.5f
+                        val clamped = Offset(
+                            x = (curOffset.x + pan.x).coerceIn(-maxPanX, maxPanX),
+                            y = (curOffset.y + pan.y).coerceIn(-maxPanY, maxPanY),
+                        )
+                        curTransform(nextScale, clamped)
                         event.changes.forEach { it.consume() }
                     } else {
                         val curPos = pressed[0].position
@@ -114,6 +123,8 @@ fun Modifier.boardGestures(
                         }
                     }
                 }
+            } finally {
+                longPressJob.cancel()
             }
         }
     }
