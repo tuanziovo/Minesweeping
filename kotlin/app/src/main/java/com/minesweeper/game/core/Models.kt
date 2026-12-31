@@ -137,7 +137,18 @@ enum class NumberPaletteKind {
 }
 
 @Serializable
+enum class DesignSystem {
+    @SerialName("md3")
+    MD3,
+
+    @SerialName("miuix")
+    MIUIX;
+}
+
+@Serializable
 data class ThemeState(
+    @SerialName("design_system")
+    val designSystem: DesignSystem = DesignSystem.MD3,
     val preset: String = "default",
     @SerialName("custom_hex")
     val customHex: String? = null,
@@ -185,12 +196,15 @@ data class Settings(
         val delay = longPressDelayMs.coerceIn(100L, 1000L)
         val timeoutRaw = if (noGuessTimeSeconds.isFinite()) noGuessTimeSeconds else DEFAULT_NO_GUESS_SECONDS
         val timeout = (round(timeoutRaw.coerceIn(0.1f, 30.0f) * 10f) / 10f)
+        val hapticsRaw = if (hapticsIntensity.isFinite()) hapticsIntensity else 1.0f
+        val haptics = (round(hapticsRaw.coerceIn(0.4f, 1.35f) * 100f) / 100f)
         return copy(
             customRows = r,
             customCols = c,
             customMines = m,
             longPressDelayMs = delay,
             noGuessTimeSeconds = timeout,
+            hapticsIntensity = haptics,
         )
     }
 
@@ -228,6 +242,10 @@ data class SettingsWire(
     val noGuessTimeSeconds: Float = Settings.DEFAULT_NO_GUESS_SECONDS,
     @SerialName("long_press_delay_ms")
     val longPressDelayMs: Long = 350L,
+    @SerialName("haptics_intensity")
+    val hapticsIntensity: Float = 1.0f,
+    @SerialName("confirm_restart")
+    val confirmRestart: Boolean = false,
 ) {
     fun toSettings(): Settings = Settings(
         difficulty = difficulty,
@@ -242,6 +260,8 @@ data class SettingsWire(
         customMines = customMines,
         noGuessTimeSeconds = noGuessTimeSeconds,
         longPressDelayMs = longPressDelayMs,
+        hapticsIntensity = hapticsIntensity,
+        confirmRestart = confirmRestart,
     ).sanitized()
 }
 

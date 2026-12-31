@@ -1,5 +1,6 @@
 package com.minesweeper.game.ui.screens
 
+import com.minesweeper.game.ui.theme.LocalUiStyle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -17,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -147,12 +148,13 @@ fun StatsScreen(
                 }
 
                 // .hs-row items
-                items(items = meta.hist, key = { "${it.t}_${it.ms}_${it.r}_${it.c}" }) { entry ->
+                itemsIndexed(items = meta.hist, key = { idx, it -> "${idx}_${it.t}_${it.ms}_${it.r}_${it.c}" }) { _, entry ->
+                    val style = LocalUiStyle.current
                     val canReplay = entry.rp != null
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(style.cardShape)
                             .background(palette.s2)
                             .clickable(enabled = canReplay) { onWatchReplay(entry) }
                             .padding(horizontal = 12.dp, vertical = 10.dp),

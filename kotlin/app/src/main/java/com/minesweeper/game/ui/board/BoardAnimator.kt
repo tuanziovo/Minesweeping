@@ -44,10 +44,13 @@ class BoardAnimator {
         private set
     var frameTickMs by mutableLongStateOf(0L)
         private set
+    var triggerVersion by mutableLongStateOf(0L)
+        private set
 
     fun trigger(cellIndex: Int, kind: CellAnimKind, nowMs: Long, delayMs: Long = 0L) {
         activeAnims[cellIndex] = CellAnimEntry(kind = kind, startMs = nowMs, delayMs = delayMs)
         frameTickMs = nowMs
+        triggerVersion += 1L
     }
 
     fun triggerWave(
@@ -67,6 +70,7 @@ class BoardAnimator {
             activeAnims[idx] = CellAnimEntry(kind = kind, startMs = nowMs, delayMs = delay)
         }
         frameTickMs = nowMs
+        triggerVersion += 1L
     }
 
     fun setPressing(index: Int?) {
@@ -89,6 +93,7 @@ class BoardAnimator {
         pressingIndex = null
         chordHints.clear()
         chordHintMatched = false
+        triggerVersion += 1L
     }
 
     fun entryFor(cellIndex: Int): CellAnimEntry? = activeAnims[cellIndex]

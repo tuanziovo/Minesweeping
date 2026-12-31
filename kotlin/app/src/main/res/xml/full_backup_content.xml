@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="file" path="meta.json.tmp" />
+    <exclude domain="file" path="meta.bak" />
+    <exclude domain="file" path="meta.bak.tmp" />
+    <exclude domain="file" path="meta.json.pre_import.bak" />
+    <exclude domain="file" path="saved_game.json.tmp" />
+    <exclude domain="file" path="saved_game.bak" />
+    <exclude domain="file" path="saved_game.bak.tmp" />
+</full-backup-content>

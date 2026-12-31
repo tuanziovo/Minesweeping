@@ -1,5 +1,7 @@
 package com.minesweeper.game.ui.board
 
+import kotlinx.coroutines.isActive
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -104,7 +106,7 @@ fun Modifier.boardGestures(
 
             val longPressJob = scope.launch {
                 delay(curDelay.coerceIn(100L, 1000L))
-                if (!movedBeyondSlop && !multiTouch) {
+                if (isActive && !movedBeyondSlop && !multiTouch) {
                     hitTest(startPos)?.let { (r, c) ->
                         longPressed = true
                         curPressEnd()
@@ -133,24 +135,30 @@ fun Modifier.boardGestures(
                         curPressEnd()
                         val zoom = event.calculateZoom()
                         val pan = event.calculatePan()
-                        val nextScale = (curScale * zoom).coerceIn(0.85f, 4.0f)
+                        val centroid = event.calculateCentroid()
+                        val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                        val oldScale = curScale
+                        val nextScale = (oldScale * zoom).coerceIn(0.8f, 4.0f)
+                        val ratio = if (oldScale > 0f) nextScale / oldScale else 1f
+                        val focusOffset = centroid - center
+                        val adjustedOffset = (curOffset - focusOffset) * ratio + focusOffset + pan
                         val maxPanX = size.width * (nextScale - 0.5f) * 0.5f
                         val maxPanY = size.height * (nextScale - 0.5f) * 0.5f
                         val clamped = Offset(
-                            x = (curOffset.x + pan.x).coerceIn(-maxPanX, maxPanX),
-                            y = (curOffset.y + pan.y).coerceIn(-maxPanY, maxPanY),
+                            x = adjustedOffset.x.coerceIn(-maxPanX, maxPanX),
+                            y = adjustedOffset.y.coerceIn(-maxPanY, maxPanY),
                         )
                         curTransform(nextScale, clamped)
                         event.changes.forEach { it.consume() }
                     } else {
                         val curPos = pressed[0].position
                         val dist = hypot(curPos.x - startPos.x, curPos.y - startPos.y)
-                        if (!multiTouch && dist > slop) {
+                        if (multiTouch || dist > slop) {
                             movedBeyondSlop = true
                             longPressJob.cancel()
                             curPressEnd()
                             val pan = event.calculatePan()
-                            if (curScale > 1.05f) {
+                            if (curScale > 1.05f && pan != Offset.Zero) {
                                 val maxPanX = size.width * (curScale - 0.5f) * 0.5f
                                 val maxPanY = size.height * (curScale - 0.5f) * 0.5f
                                 val clamped = Offset(

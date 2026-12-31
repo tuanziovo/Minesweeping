@@ -1,8 +1,6 @@
 package com.minesweeper.game.ui.screens
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +38,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.minesweeper.game.core.formatMs
 import com.minesweeper.game.ui.theme.LocalAppPalette
+import com.minesweeper.game.ui.theme.LocalUiStyle
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -55,6 +55,7 @@ fun ResultModal(
     canUndo: Boolean,
     hasReplay: Boolean,
     reduceMotion: Boolean,
+    unlockedAchievementNames: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onUndo: () -> Unit,
     onWatchReplay: () -> Unit,
@@ -62,15 +63,16 @@ fun ResultModal(
     onHome: () -> Unit,
 ) {
     val palette = LocalAppPalette.current
-    val scaleAnim = remember { Animatable(if (reduceMotion) 1f else 0.92f) }
+    val style = LocalUiStyle.current
+    val scaleAnim = remember { Animatable(if (reduceMotion) 1f else 0.88f) }
     val alphaAnim = remember { Animatable(if (reduceMotion) 1f else 0f) }
-    val iconScale = remember { Animatable(if (reduceMotion) 1f else 0.55f) }
+    val iconScale = remember { Animatable(if (reduceMotion) 1f else 0.45f) }
 
     LaunchedEffect(Unit) {
         if (!reduceMotion) {
-            scaleAnim.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
-            alphaAnim.animateTo(1f, tween(200))
-            iconScale.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+            launch { scaleAnim.animateTo(1f, style.spatialSpec()) }
+            launch { alphaAnim.animateTo(1f, style.effectsSpec()) }
+            launch { iconScale.animateTo(1f, style.fastSpatialSpec()) }
         }
     }
 
@@ -86,9 +88,10 @@ fun ResultModal(
                     scaleY = scaleAnim.value
                     alpha = alphaAnim.value
                 },
-            shape = RoundedCornerShape(28.dp),
+            shape = style.modalShape,
             color = palette.s1,
-            tonalElevation = 8.dp,
+            tonalElevation = if (style.isMiuix) 0.dp else 8.dp,
+            shadowElevation = if (style.isMiuix) 2.dp else 6.dp,
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
@@ -96,12 +99,12 @@ fun ResultModal(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(76.dp)
                         .graphicsLayer {
                             scaleX = iconScale.value
                             scaleY = iconScale.value
                         }
-                        .clip(RoundedCornerShape(24.dp))
+                        .clip(style.iconBadgeShape)
                         .background(if (win) MaterialTheme.colorScheme.primaryContainer else palette.mineBg),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -109,7 +112,7 @@ fun ResultModal(
                         imageVector = if (win) Icons.Default.EmojiEvents else Icons.Default.Warning,
                         contentDescription = null,
                         tint = if (win) MaterialTheme.colorScheme.onPrimaryContainer else palette.mineFg,
-                        modifier = Modifier.size(38.dp),
+                        modifier = Modifier.size(40.dp),
                     )
                 }
 
@@ -128,13 +131,13 @@ fun ResultModal(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer)
-                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    .background(MaterialTheme.colorScheme.tertiaryContainer)
+                                    .padding(horizontal = 10.dp, vertical = 3.dp),
                             ) {
                                 Text(
                                     text = "新纪录",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
@@ -142,15 +145,15 @@ fun ResultModal(
                     }
                     Text(
                         text = formatMs(timeMs),
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
 
                 Text(
                     text = if (win) "挑战成功！" else "踩雷了",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp),
+                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp),
                     fontWeight = FontWeight.ExtraBold,
                 )
 
@@ -162,11 +165,28 @@ fun ResultModal(
                     )
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (unlockedAchievementNames.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = "解锁成就：" + unlockedAchievementNames.joinToString("、"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     ResultStatCard("用时", formatMs(timeMs), Modifier.weight(1f))
                     ResultStatCard("3BV", bv3.toString(), Modifier.weight(1f))
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     ResultStatCard("3BV/s", String.format(Locale.ROOT, "%.2f", bv3PerSec), Modifier.weight(1f))
                     ResultStatCard("IOE", String.format(Locale.ROOT, "%.2f", ioe), Modifier.weight(1f))
                 }
@@ -174,16 +194,16 @@ fun ResultModal(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = onRestart,
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        shape = style.buttonShape,
                     ) {
                         Text("再来一局", fontWeight = FontWeight.Bold)
                     }
                     if (!win && canUndo) {
                         FilledTonalButton(
                             onClick = onUndo,
-                            modifier = Modifier.fillMaxWidth().height(44.dp),
-                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth().height(46.dp),
+                            shape = style.buttonShape,
                         ) {
                             Text("撤销最后一步")
                         }
@@ -191,16 +211,16 @@ fun ResultModal(
                     if (hasReplay) {
                         FilledTonalButton(
                             onClick = onWatchReplay,
-                            modifier = Modifier.fillMaxWidth().height(44.dp),
-                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth().height(46.dp),
+                            shape = style.buttonShape,
                         ) {
                             Text("查看回放")
                         }
                     }
                     OutlinedButton(
                         onClick = onHome,
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
-                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = style.buttonShape,
                     ) {
                         Text("主页")
                     }
@@ -219,11 +239,12 @@ fun ResultModal(
 @Composable
 private fun ResultStatCard(label: String, value: String, modifier: Modifier = Modifier) {
     val palette = LocalAppPalette.current
+    val style = LocalUiStyle.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(if (style.isMiuix) 12.dp else 20.dp))
             .background(palette.s2)
-            .padding(vertical = 10.dp, horizontal = 8.dp),
+            .padding(vertical = 12.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
@@ -231,10 +252,10 @@ private fun ResultStatCard(label: String, value: String, modifier: Modifier = Mo
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum", fontSize = 20.sp),
             fontWeight = FontWeight.ExtraBold,
         )
     }

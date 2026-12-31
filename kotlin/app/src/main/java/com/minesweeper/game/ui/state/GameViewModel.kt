@@ -66,6 +66,9 @@ data class AppUiState(
     val boardScale: Float = 1.0f,
     val boardOffset: Offset = Offset.Zero,
     val replay: ReplayUiState = ReplayUiState(),
+    val lastReplayData: ReplayData? = null,
+    val lastReplayRows: Int = 0,
+    val lastReplayCols: Int = 0,
     val statusMessage: String? = null,
 ) {
     val reduceMotionEffective: Boolean
@@ -83,6 +86,9 @@ class GameViewModel(
 
     private val _uiState = MutableStateFlow(AppUiState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
+
+    private val _timeMs = MutableStateFlow(0L)
+    val timeMs: StateFlow<Long> = _timeMs.asStateFlow()
 
     private var genJob: Job? = null
     private var genCancel: AtomicBoolean? = null
@@ -119,7 +125,7 @@ class GameViewModel(
             while (isActive) {
                 if (engine.timerRunning && !engine.gameOver) {
                     delay(50L)
-                    _uiState.update { it.copy(board = engine.snapshot()) }
+                    _timeMs.value = engine.currentTimeMs()
                 } else {
                     delay(200L)
                 }
@@ -168,6 +174,7 @@ class GameViewModel(
             mode = mode ?: state.settings.mode,
         )
         engine.newGame(nextSettings, difficulty, mode, screenDims)
+        _timeMs.value = 0L
         _uiState.update {
             it.copy(
                 settings = nextSettings,
@@ -176,6 +183,9 @@ class GameViewModel(
                 boardOffset = Offset.Zero,
                 isGeneratingBoard = false,
                 isComputingHint = false,
+                lastReplayData = null,
+                lastReplayRows = 0,
+                lastReplayCols = 0,
             )
         }
         viewModelScope.launch {
@@ -185,35 +195,47 @@ class GameViewModel(
         }
     }
 
-    fun continueSavedGame(): Boolean {
+    fun continueSavedGame(onReady: (() -> Unit)? = null) {
         viewModelScope.launch {
-            val saved = storage.loadSavedGame() ?: return@launch
+            val saved = storage.loadSavedGame()
+            if (saved == null) {
+                _uiState.update { it.copy(hasSavedGame = false, statusMessage = "未找到可继续的存档") }
+                return@launch
+            }
             cancelAsyncTasks()
             if (engine.restoreSavedGame(saved)) {
                 engine.startTimer()
+                _timeMs.value = engine.currentTimeMs()
                 _uiState.update {
                     it.copy(
                         board = engine.snapshot(),
                         boardScale = 1.0f,
                         boardOffset = Offset.Zero,
+                        lastReplayData = null,
+                        lastReplayRows = 0,
+                        lastReplayCols = 0,
                     )
                 }
+                onReady?.invoke()
             } else {
                 storage.clearSavedGame()
                 _uiState.update { it.copy(hasSavedGame = false, statusMessage = "存档已损坏，已清理") }
             }
         }
-        return _uiState.value.hasSavedGame
     }
 
     fun startCampaignLevel(levelIndex: Int) {
         cancelAsyncTasks()
         engine.startCampaignLevel(levelIndex, _uiState.value.settings)
+        _timeMs.value = 0L
         _uiState.update {
             it.copy(
                 board = engine.snapshot(),
                 boardScale = 1.0f,
                 boardOffset = Offset.Zero,
+                lastReplayData = null,
+                lastReplayRows = 0,
+                lastReplayCols = 0,
             )
         }
     }
@@ -230,11 +252,15 @@ class GameViewModel(
         )
         val seed = Solver.dailySeedLegacy(today).toLong()
         engine.startDailyChallenge(today, seed, _uiState.value.settings)
+        _timeMs.value = 0L
         _uiState.update {
             it.copy(
                 board = engine.snapshot(),
                 boardScale = 1.0f,
                 boardOffset = Offset.Zero,
+                lastReplayData = null,
+                lastReplayRows = 0,
+                lastReplayCols = 0,
             )
         }
     }
@@ -332,8 +358,8 @@ class GameViewModel(
         _uiState.update { it.copy(isComputingHint = true) }
 
         hintJob = viewModelScope.launch {
-            val hintIdx = withContext(Dispatchers.Default) {
-                Solver.pickHintCell(
+            val analysis = withContext(Dispatchers.Default) {
+                Solver.analyzeWithRemaining(
                     rows = snap.rows,
                     cols = snap.cols,
                     board = snap.board,
@@ -346,6 +372,15 @@ class GameViewModel(
             if (cancel.get() || engine.gameId != expectedGameId || engine.boardVersion != expectedVersion || engine.gameOver) {
                 _uiState.update { it.copy(isComputingHint = false) }
                 return@launch
+            }
+            val hintIdx = if (analysis.hasContradiction) {
+                null
+            } else {
+                analysis.safe.firstOrNull { !snap.revealed[it] && !snap.flagged[it] }
+                    ?: analysis.probs.entries
+                        .filter { (idx, _) -> !snap.revealed[idx] && !snap.flagged[idx] && idx !in analysis.mines }
+                        .minByOrNull { it.value }
+                        ?.key
             }
             engine.setHintCell(hintIdx, consumeHint = hintIdx != null)
             if (hintIdx != null) {
@@ -360,7 +395,11 @@ class GameViewModel(
                 it.copy(
                     isComputingHint = false,
                     board = engine.snapshot(),
-                    statusMessage = if (hintIdx == null) "当前无可提示格子" else null,
+                    statusMessage = when {
+                        analysis.hasContradiction -> "当前插旗存在矛盾，请检查标雷位置"
+                        hintIdx == null -> "当前无可提示格子"
+                        else -> null
+                    },
                 )
             }
         }
@@ -466,7 +505,12 @@ class GameViewModel(
     }
 
     fun openLatestReplay(): Boolean {
-        val latest = _uiState.value.meta.hist.firstOrNull() ?: return false
+        val state = _uiState.value
+        val directRp = state.lastReplayData
+        if (directRp != null && state.lastReplayRows > 0 && state.lastReplayCols > 0) {
+            return openReplay(state.lastReplayRows, state.lastReplayCols, directRp)
+        }
+        val latest = state.meta.hist.firstOrNull() ?: return false
         val rp = latest.rp ?: return false
         return openReplay(latest.r, latest.c, rp)
     }
@@ -524,10 +568,7 @@ class GameViewModel(
     private fun applyEngineResult(res: EngineActionResult) {
         res.events.forEach { ev ->
             if (ev == GameSoundEvent.OPEN) {
-                val snapHint = engine.snapshot()
-                val idx = snapHint.hintCellIndex
-                val v = if (idx != null && idx in snapHint.board.indices) snapHint.board[idx].coerceIn(0, 8) else 1
-                sound.playReveal(v)
+                sound.playReveal((res.revealValue ?: 1).coerceIn(0, 8))
             } else {
                 sound.play(ev)
             }
@@ -538,6 +579,9 @@ class GameViewModel(
             cur.copy(
                 board = snap,
                 meta = res.updatedMeta ?: cur.meta,
+                lastReplayData = res.replayData ?: if (snap.gameOver) cur.lastReplayData else null,
+                lastReplayRows = if (res.replayData != null) snap.rows else if (snap.gameOver) cur.lastReplayRows else 0,
+                lastReplayCols = if (res.replayData != null) snap.cols else if (snap.gameOver) cur.lastReplayCols else 0,
                 statusMessage = res.toastMessage ?: cur.statusMessage,
                 hasSavedGame = when {
                     res.shouldClearSavedGame -> false

@@ -124,7 +124,6 @@ class SoundManager {
                 if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
                     track.stop()
                 }
-                track.flush()
                 track.write(samples, 0, samples.size)
                 track.setLoopPoints(0, samples.size, 0)
                 if (pitchJitter) {

@@ -1,8 +1,12 @@
 package com.minesweeper.game.ui.navigation
 
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.runtime.Composable
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -15,6 +19,7 @@ import com.minesweeper.game.ui.screens.SettingsScreen
 import com.minesweeper.game.ui.screens.StatsScreen
 import com.minesweeper.game.ui.screens.ThemeScreen
 import com.minesweeper.game.ui.state.GameViewModel
+import com.minesweeper.game.ui.theme.ExpressiveMotion
 
 object Routes {
     const val HOME = "home"
@@ -38,6 +43,22 @@ fun AppNavGraph(
     NavHost(
         navController = navController,
         startDestination = Routes.HOME,
+        enterTransition = {
+            fadeIn(ExpressiveMotion.defaultEffects()) +
+                scaleIn(initialScale = 0.96f, animationSpec = ExpressiveMotion.floatDefaultSpatial())
+        },
+        exitTransition = {
+            fadeOut(ExpressiveMotion.fastEffects()) +
+                scaleOut(targetScale = 0.98f, animationSpec = ExpressiveMotion.floatFastSpatial())
+        },
+        popEnterTransition = {
+            fadeIn(ExpressiveMotion.defaultEffects()) +
+                scaleIn(initialScale = 0.98f, animationSpec = ExpressiveMotion.floatDefaultSpatial())
+        },
+        popExitTransition = {
+            fadeOut(ExpressiveMotion.fastEffects()) +
+                scaleOut(targetScale = 0.95f, animationSpec = ExpressiveMotion.floatFastSpatial())
+        },
     ) {
         composable(Routes.HOME) {
             HomeScreen(
@@ -47,8 +68,9 @@ fun AppNavGraph(
                     navController.navigate(Routes.GAME)
                 },
                 onContinue = {
-                    viewModel.continueSavedGame()
-                    navController.navigate(Routes.GAME)
+                    viewModel.continueSavedGame {
+                        navController.navigate(Routes.GAME)
+                    }
                 },
                 onDaily = {
                     viewModel.startDailyChallenge()

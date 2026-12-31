@@ -77,7 +77,7 @@ object McuColorScheme {
     }
 
     /**
-     * Converts ARGB to perceptual HSL (using linear luminance weighting for better lightness feel).
+     * Converts ARGB to standard HSL color space.
      */
     private fun argbToHsl(argb: Long): FloatArray {
         val r = ((argb shr 16) and 0xFFL).toFloat() / 255f

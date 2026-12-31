@@ -1,5 +1,6 @@
 package com.minesweeper.game.ui.screens
 
+import com.minesweeper.game.ui.theme.LocalUiStyle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -93,7 +94,8 @@ fun CampaignScreen(
                     val unlocked = idx <= completedCount
                     val cleared = idx < completedCount
                     val isCurrent = idx == completedCount
-                    val shape = RoundedCornerShape(16.dp)
+                    val style = LocalUiStyle.current
+                    val shape = style.cardShape
                     val bg = when {
                         cleared -> MaterialTheme.colorScheme.primaryContainer
                         isCurrent -> palette.s3
@@ -140,6 +142,15 @@ fun CampaignScreen(
                             color = fg.copy(alpha = 0.65f),
                             textAlign = TextAlign.Center,
                         )
+                        if (lvl.noGuess) {
+                            Text(
+                                text = "无猜",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                 }
             }

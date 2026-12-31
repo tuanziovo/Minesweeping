@@ -1,5 +1,7 @@
 package com.minesweeper.game.ui.screens
 
+import com.minesweeper.game.core.ACHIEVEMENTS
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -108,7 +110,7 @@ fun GameScreen(
     var prevFlagged by remember(board.gameId) { mutableStateOf(BooleanArray(0)) }
     var prevExploded by remember(board.gameId) { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(board.gameId, board.revealed, board.flagged, board.explodedIndex, board.hintCellIndex) {
+    LaunchedEffect(board.gameId, board.boardVersion, board.explodedIndex, board.hintCellIndex) {
         val nowMs = System.nanoTime() / 1_000_000L
         if (prevRevealed.size == board.revealed.size && prevRevealed.isNotEmpty()) {
             val newlyRevealed = ArrayList<Pair<Int, Int>>()
@@ -175,9 +177,11 @@ fun GameScreen(
         prevReplayFlg = replay.flagged.copyOf()
     }
 
-    val flagCount = remember(board.flagged) { board.flagged.count { it } }
-    val secs = board.timeMs / 1000L
-    val cs = ((board.timeMs % 1000L) / 10L).toInt()
+    val liveTimeMs by viewModel.timeMs.collectAsStateWithLifecycle()
+    val effectiveTimeMs = if (board.gameOver || !board.timerRunning) board.timeMs else liveTimeMs
+    val flagCount = board.flagCount
+    val secs = effectiveTimeMs / 1000L
+    val cs = ((effectiveTimeMs % 1000L) / 10L).toInt()
     val isZoomed = abs(uiState.boardScale - 1f) > 0.05f || uiState.boardOffset.getDistance() > 4f
 
     Scaffold(
@@ -387,7 +391,8 @@ fun GameScreen(
 
     val settlement = board.settlement
     if (!replay.active && board.gameOver && settlement != null && !modalDismissed) {
-        val latestHasReplay = uiState.meta.hist.firstOrNull()?.rp != null
+        val latestHasReplay = uiState.lastReplayData != null
+        val unlockedNames = settlement.unlockedAchievements.mapNotNull { ACHIEVEMENTS.getOrNull(it)?.name }
         ResultModal(
             win = settlement.win,
             newRecord = settlement.newRecord,
@@ -400,6 +405,7 @@ fun GameScreen(
             canUndo = board.canUndo,
             hasReplay = latestHasReplay,
             reduceMotion = uiState.reduceMotionEffective,
+            unlockedAchievementNames = unlockedNames,
             onDismiss = { modalDismissed = true },
             onUndo = {
                 modalDismissed = true

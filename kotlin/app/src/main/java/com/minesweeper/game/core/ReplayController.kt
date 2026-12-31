@@ -59,8 +59,8 @@ class ReplayController {
 
         replay.steps.forEachIndexed { idx, step ->
             var t = step.t
-            if (prev != null && t <= prev!!) {
-                t = prev!! + 90L
+            if (prev != null && t < prev!!) {
+                t = prev!!
             }
             tl[idx] = t
             prev = t

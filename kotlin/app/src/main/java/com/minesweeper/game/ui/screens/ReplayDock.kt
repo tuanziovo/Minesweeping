@@ -1,5 +1,6 @@
 package com.minesweeper.game.ui.screens
 
+import com.minesweeper.game.ui.theme.LocalUiStyle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,13 +49,14 @@ fun ReplayDock(
     onSetSpeed: (Float) -> Unit,
 ) {
     val palette = LocalAppPalette.current
+    val style = LocalUiStyle.current
     val nextSpeed = REPLAY_SPEEDS.let { list ->
         val idx = list.indexOfFirst { it == speed }
         list[(idx + 1) % list.size]
     }
     val speedLabel = if (speed % 1f == 0f) "${speed.toInt()}x" else "${speed}x"
 
-    Surface(color = palette.s1, tonalElevation = 2.dp) {
+    Surface(color = palette.s1, tonalElevation = style.cardTonalElevation, shape = style.cardShape) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

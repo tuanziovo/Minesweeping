@@ -9,6 +9,7 @@ data class AnalyzeResult(
     val mines: Set<Int>,
     val probs: Map<Int, Double>,
     val usedFallback: Boolean,
+    val hasContradiction: Boolean = false,
 )
 
 data class GeneratedBoard(
@@ -152,7 +153,10 @@ object Solver {
             return AnalyzeResult(emptySet(), knownMines, emptyMap(), usedFallback = false)
         }
 
-        var remainingMines = (totalMines - flaggedCount).coerceAtLeast(0)
+        if (flaggedCount > totalMines) {
+            return AnalyzeResult(emptySet(), knownMines, emptyMap(), usedFallback = false, hasContradiction = true)
+        }
+        var remainingMines = totalMines - flaggedCount
 
         // Iterative logical deduction: direct + subset reduction
         var progress = true
@@ -162,7 +166,7 @@ object Solver {
 
             // Contradiction check (e.g., player placed wrong flag)
             if (constraints.any { it.need < 0 || it.need > it.vars.size }) {
-                return AnalyzeResult(emptySet(), knownMines, emptyMap(), usedFallback = true)
+                return AnalyzeResult(emptySet(), knownMines, emptyMap(), usedFallback = false, hasContradiction = true)
             }
 
             // Direct rules

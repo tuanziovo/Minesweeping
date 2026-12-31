@@ -1,5 +1,6 @@
 package com.minesweeper.game.ui.board
 
+import kotlinx.coroutines.launch
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
@@ -101,14 +102,14 @@ fun BoardCanvas(
         } else {
             entryAlpha.snapTo(0f)
             entryScale.snapTo(0.98f)
-            entryAlpha.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
-            entryScale.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+            launch { entryAlpha.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) }
+            launch { entryScale.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) }
         }
     }
 
-    // Drive frames only while BoardAnimator has active entries
+    // Drive frames only when new animations are triggered; never restart per frame
     var nowMs by remember { mutableLongStateOf(0L) }
-    val animTrigger = animator?.frameTickMs ?: 0L
+    val animTrigger = animator?.triggerVersion ?: 0L
     LaunchedEffect(animator, animTrigger, reduceMotion) {
         if (animator == null || reduceMotion) return@LaunchedEffect
         while (true) {

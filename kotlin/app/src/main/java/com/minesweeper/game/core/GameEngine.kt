@@ -182,6 +182,7 @@ data class EngineActionResult(
     val shouldSaveGame: Boolean = false,
     val toastMessage: String? = null,
     val replayData: ReplayData? = null,
+    val revealValue: Int? = null,
 )
 
 /**
@@ -540,6 +541,7 @@ class GameEngine(
             changed = true,
             events = events,
             shouldSaveGame = true,
+            revealValue = board[idx].coerceIn(0, 8),
         )
     }
 
@@ -838,9 +840,17 @@ class GameEngine(
                             daily[run.dailyDate] = elapsedMs
                         }
                     }
-                    if (run.isCampaign) {
-                        val nextLvl = (run.campaignLevel + 1).coerceAtMost(CAMPAIGN_LEVELS.size)
-                        if (nextLvl > campProgress) campProgress = nextLvl
+                    if (run.isCampaign && run.campaignLevel in CAMPAIGN_LEVELS.indices) {
+                        val requiresNoGuess = CAMPAIGN_LEVELS[run.campaignLevel].noGuess
+                        val modeOk = if (requiresNoGuess) {
+                            mode == GameMode.NO_GUESS && !noGuessFallback
+                        } else {
+                            true
+                        }
+                        if (modeOk) {
+                            val nextLvl = (run.campaignLevel + 1).coerceAtMost(CAMPAIGN_LEVELS.size)
+                            if (nextLvl > campProgress) campProgress = nextLvl
+                        }
                     }
                 }
             }
@@ -858,7 +868,7 @@ class GameEngine(
                 f = noGuessFallback,
                 rp = buildReplayData(),
             )
-            val newHist = (listOf(entry) + meta.hist).take(100)
+            val newHist = (listOf(entry) + meta.hist).take(200)
             val candidate = meta.copy(
                 played = played,
                 wins = wins,
@@ -943,6 +953,7 @@ class GameEngine(
             }
         }
         if (diff.isEmpty() && !force) return
+        if (replaySteps.size >= 10_000 && !force) return
         var stepTime = currentTimeMs()
         var cellPos = -1
         if (pos != null && pos.first in 0 until rows && pos.second in 0 until cols) {
@@ -952,9 +963,6 @@ class GameEngine(
         }
         replaySteps += ReplayStep(t = stepTime, a = action, c = diff.toString(), p = cellPos)
         replayLastState = st
-        if (replaySteps.size > 3000) {
-            replaySteps.subList(3000, replaySteps.size).clear()
-        }
     }
 
     fun buildReplayData(): ReplayData? {
@@ -1011,6 +1019,17 @@ class GameEngine(
         val actualMines = saved.board.count { it == -1 }
         if (actualMines <= 0 || actualMines >= n || actualMines != saved.mines) return false
         if (saved.board.any { it !in -1..8 }) return false
+        for (row in 0 until r) {
+            for (col in 0 until c) {
+                val i = row * c + col
+                if (saved.board[i] == -1) continue
+                var count = 0
+                forEachNeighbor(row, col, r, c) { nr, nc ->
+                    if (saved.board[nr * c + nc] == -1) count += 1
+                }
+                if (saved.board[i] != count) return false
+            }
+        }
 
         val rev = BooleanArray(n) { saved.revealed[it] }
         val flg = BooleanArray(n) { saved.flagged[it] }

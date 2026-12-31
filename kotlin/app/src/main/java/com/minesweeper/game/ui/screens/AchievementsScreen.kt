@@ -1,5 +1,6 @@
 package com.minesweeper.game.ui.screens
 
+import com.minesweeper.game.ui.theme.LocalUiStyle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -93,12 +94,13 @@ fun AchievementsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 itemsIndexed(ACHIEVEMENTS) { idx, def ->
+                    val style = LocalUiStyle.current
                     val (done, current) = achievementProgress(idx, meta)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .alpha(if (done) 1f else 0.6f)
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(style.cardShape)
                             .background(palette.s2)
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -108,7 +110,7 @@ fun AchievementsScreen(
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(style.iconBadgeRadius))
                                 .background(if (done) MaterialTheme.colorScheme.primary else palette.s4),
                             contentAlignment = Alignment.Center,
                         ) {

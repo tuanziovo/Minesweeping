@@ -12,6 +12,8 @@ import com.minesweeper.game.core.Settings
 import com.minesweeper.game.core.ThemeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import java.io.File
@@ -29,6 +31,7 @@ class StorageRepository(private val context: Context) {
 
     private val settingsKey = stringPreferencesKey("settings_json")
     private val themeKey = stringPreferencesKey("theme_json")
+    private val writeMutex = Mutex()
 
     private val metaFile: File
         get() = File(context.filesDir, "meta.json")
@@ -76,7 +79,9 @@ class StorageRepository(private val context: Context) {
     }
 
     suspend fun saveMeta(meta: MetaData) = withContext(Dispatchers.IO) {
-        writeAtomicWithBackup(metaFile, BackupCodec.encodeMeta(meta))
+        writeMutex.withLock {
+            writeAtomicWithBackup(metaFile, BackupCodec.encodeMeta(meta))
+        }
     }
 
     suspend fun backupBeforeImport() = withContext(Dispatchers.IO) {
@@ -101,12 +106,16 @@ class StorageRepository(private val context: Context) {
 
     suspend fun saveGame(saved: SavedGame) = withContext(Dispatchers.IO) {
         val encoded = BackupCodec.json.encodeToString(saved)
-        writeAtomicWithBackup(savedGameFile, encoded)
+        writeMutex.withLock {
+            writeAtomicWithBackup(savedGameFile, encoded)
+        }
     }
 
     suspend fun clearSavedGame() = withContext(Dispatchers.IO) {
-        listOf(savedGameFile, bakFileFor(savedGameFile)).forEach { f ->
-            if (f.exists()) f.delete()
+        writeMutex.withLock {
+            listOf(savedGameFile, bakFileFor(savedGameFile)).forEach { f ->
+                if (f.exists()) f.delete()
+            }
         }
     }
 

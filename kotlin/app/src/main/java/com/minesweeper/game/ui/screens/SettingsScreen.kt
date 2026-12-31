@@ -1,5 +1,8 @@
 package com.minesweeper.game.ui.screens
 
+import com.minesweeper.game.ui.theme.LocalUiStyle
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -88,12 +91,13 @@ fun SettingsScreen(
         }
     }
 
+    var showResetConfirm by remember { mutableStateOf(false) }
     var rowsText by remember(settings.customRows) { mutableStateOf(settings.customRows.toString()) }
     var colsText by remember(settings.customCols) { mutableStateOf(settings.customCols.toString()) }
     var minesText by remember(settings.customMines) { mutableStateOf(settings.customMines.toString()) }
-    val draftR = rowsText.toIntOrNull()?.coerceIn(5, 40) ?: settings.customRows
-    val draftC = colsText.toIntOrNull()?.coerceIn(5, 40) ?: settings.customCols
-    val maxMines = (draftR * draftC - 9).coerceAtLeast(1).coerceAtMost(300)
+    val draftR = rowsText.toIntOrNull()?.coerceIn(5, 100) ?: settings.customRows
+    val draftC = colsText.toIntOrNull()?.coerceIn(5, 100) ?: settings.customCols
+    val maxMines = (draftR * draftC - 9).coerceAtLeast(1)
     val draftM = minesText.toIntOrNull()?.coerceIn(1, maxMines) ?: settings.customMines.coerceAtMost(maxMines)
     val density = draftM.toDouble() / (draftR * draftC).coerceAtLeast(1)
 
@@ -281,15 +285,17 @@ fun SettingsScreen(
                 )
                 if (settings.mode == GameMode.NO_GUESS) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        var draftNgTimeout by remember(settings.noGuessTimeSeconds) { mutableStateOf(settings.noGuessTimeSeconds) }
                         Text(
-                            "无猜生成超时：${String.format(Locale.ROOT, "%.1f", settings.noGuessTimeSeconds)} 秒",
+                            "无猜生成超时：${String.format(Locale.ROOT, "%.1f", draftNgTimeout)} 秒",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Slider(
-                            value = settings.noGuessTimeSeconds,
-                            onValueChange = { onUpdateSettings(settings.copy(noGuessTimeSeconds = it)) },
-                            valueRange = 1f..30f,
+                            value = draftNgTimeout,
+                            onValueChange = { draftNgTimeout = it },
+                            onValueChangeFinished = { onUpdateSettings(settings.copy(noGuessTimeSeconds = draftNgTimeout)) },
+                            valueRange = 0.1f..30f,
                         )
                     }
                 }
@@ -303,14 +309,16 @@ fun SettingsScreen(
                     onSelect = { onUpdateSettings(settings.copy(actionMode = it)) },
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    var draftLongPress by remember(settings.longPressDelayMs) { mutableStateOf(settings.longPressDelayMs.toFloat()) }
                     Text(
-                        "长按插旗延迟：${settings.longPressDelayMs} ms",
+                        "长按插旗延迟：${draftLongPress.toLong()} ms",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Slider(
-                        value = settings.longPressDelayMs.toFloat(),
-                        onValueChange = { onUpdateSettings(settings.copy(longPressDelayMs = it.toLong())) },
+                        value = draftLongPress,
+                        onValueChange = { draftLongPress = it },
+                        onValueChangeFinished = { onUpdateSettings(settings.copy(longPressDelayMs = draftLongPress.toLong())) },
                         valueRange = 100f..1000f,
                     )
                 }
@@ -337,14 +345,16 @@ fun SettingsScreen(
                             modifier = Modifier.padding(bottom = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
+                            var draftHaptics by remember(settings.hapticsIntensity) { mutableStateOf(settings.hapticsIntensity.coerceIn(0.4f, 1.35f)) }
                             Text(
-                                "震动强度：${(settings.hapticsIntensity * 100).toInt()}%",
+                                "震动强度：${(draftHaptics * 100).toInt()}%",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Slider(
-                                value = settings.hapticsIntensity.coerceIn(0.4f, 1.35f),
-                                onValueChange = { onUpdateSettings(settings.copy(hapticsIntensity = it)) },
+                                value = draftHaptics,
+                                onValueChange = { draftHaptics = it },
+                                onValueChangeFinished = { onUpdateSettings(settings.copy(hapticsIntensity = draftHaptics)) },
                                 valueRange = 0.4f..1.35f,
                             )
                         }
@@ -371,7 +381,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = CircleShape,
                 ) {
-                    Text("主题与配色设置")
+                    Text("界面风格（MD3 / MIUIx）")
                 }
                 OutlinedButton(
                     onClick = onGoHome,
@@ -400,7 +410,7 @@ fun SettingsScreen(
                     }
                 }
                 OutlinedButton(
-                    onClick = { onUpdateSettings(Settings()) },
+                    onClick = { showResetConfirm = true },
                     modifier = Modifier.fillMaxWidth(),
                     shape = CircleShape,
                     border = BorderStroke(1.dp, palette.boom),
@@ -409,6 +419,25 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            title = { Text("重置所有设置？") },
+            text = { Text("所有偏好设置将恢复为默认值，战绩与成就不会被删除。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showResetConfirm = false
+                        onUpdateSettings(Settings())
+                    }
+                ) { Text("确认重置") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) { Text("取消") }
+            },
+        )
     }
 }
 
@@ -456,10 +485,11 @@ private fun SettingsSectionCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalAppPalette.current
+    val style = LocalUiStyle.current
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = style.cardShape,
         color = palette.s2,
-        tonalElevation = 1.dp,
+        tonalElevation = style.cardTonalElevation,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
