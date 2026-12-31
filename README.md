@@ -1,11 +1,12 @@
 # Minesweeping · 扫雷
 
-一个扫雷项目，两个版本同时维护：网页版和 Android 原生版。玩法、界面逻辑基本对齐，数据各存各的；原生版设置页支持 JSON 导入/导出，跟网页版互通。
+一个扫雷项目，多个版本同时维护：网页版、Android Rust 版和 Android Kotlin 版。玩法、界面逻辑基本对齐，数据各存各的；原生版设置页支持 JSON 导入/导出，跟网页版互通。
 
 | 版本 | 技术栈 | 入口 |
 |---|---|---|
 | 网页版 | HTML / Canvas / 原生 JS，单文件直接打开 | [`web/index.html`](web/index.html) · [在线试玩](https://tuanziovo.github.io/Minesweeping/) |
-| Android 原生版 | Rust + egui + OpenGL ES，没有 WebView | [`src/`](src) + [`android/`](android) · [下载 APK](https://github.com/tuanziovo/Minesweeping/releases/latest) |
+| Android Rust 版 | Rust + egui + OpenGL ES，没有 WebView | [`src/`](src) + [`android/`](android) · [下载 APK](https://github.com/tuanziovo/Minesweeping/releases/latest) |
+| Android Kotlin 版（`kotlin` 分支） | 纯 Kotlin + Jetpack Compose，Material 3，无 Rust / NDK / WebView | [kotlin 分支 · `kotlin/`](https://github.com/tuanziovo/Minesweeping/tree/kotlin/kotlin) · [说明](kotlin/README.md) |
 
 原生版是按网页版逐项移植的，颜色、布局、动画和手势细节对照见 [docs/design.md](docs/design.md)。
 
@@ -32,8 +33,10 @@ docs/               视觉对照细节、求解器升级进度
 tests/              回归测试（图层、布局、网页手势、求解器冒烟）
 examples/           离屏渲染截图工具（capture.rs）
 verification/       旧版验证记录和截图
-.github/workflows/  ci.yml 跑检查，build-apk.yml 打 APK，pages.yml 发网页
+.github/workflows/  ci.yml 跑检查，build-apk.yml 打 APK，pages.yml 发网页，ci-kotlin.yml 跑 Kotlin 单测
 ```
+
+> `kotlin/` 目录（Kotlin 版源码）只存在于 `kotlin` 分支，`main` 分支不含。
 
 ## 本地跑
 
@@ -57,6 +60,7 @@ cd android && gradle assembleDebug
 ## CI 与发布
 
 - 推送到 `main`：跑 CI（clippy、release 测试、网页测试），构建 arm64-v8a 单 ABI 的 APK 存为 artifact，同时把 `web/` 部署到 GitHub Pages
+- 推送到 `kotlin` 分支：跑 Kotlin 单测（ci-kotlin.yml，`kotlin/**` 变更时触发）
 - 打 `v*` 标签：arm64-v8a / armeabi-v7a / x86_64 三个 ABI 全量构建，自动创建 Release 并附上 APK
 - 配齐签名 Secrets 时出正式签名的 release 包，缺了就回退 debug 包
 

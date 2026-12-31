@@ -1,6 +1,6 @@
 # MinesweeperKotlin · 纯 Kotlin 扫雷
 
-除保留 `web/` 单文件网页版及双端 JSON 备份互通外，Android 客户端已从 Rust + egui + OpenGL ES 全量重构为纯 Kotlin + Jetpack Compose（无 Rust / NDK / WebView）。
+本目录是 [Minesweeping 仓库](../README.md)的 Kotlin 版子目录，位于 `kotlin` 分支。Android 客户端从 Rust + egui + OpenGL ES 全量重构为纯 Kotlin + Jetpack Compose（无 Rust / NDK / WebView）；与网页版 / Rust 版的 JSON 备份互通保留。
 
 ## 技术栈
 
@@ -9,13 +9,11 @@
 - **状态与并发**：`StateFlow` + `ViewModel` + Coroutines（`Dispatchers.Default` 后台求解与可取消无猜生成）
 - **存储与序列化**：DataStore Preferences + 原子 JSON 文件 + `kotlinx-serialization-json` + SAF (`OpenDocument` / `CreateDocument`)
 - **音频与震动**：`AudioTrack` 程序合成零资源短音效 + `VibrationEffect`（兼容 API 24–25）
-- **网页版**：保留 [`web/index.html`](web/index.html) 与 `pages.yml` 部署流程，导出/导入 JSON 与原生端互通
 
 ## 目录结构
 
 ```
-MinesweeperKotlin/
-├── .github/workflows/          # ci.yml（单测/Lint）、build-apk.yml（签名 Release/Debug APK）、pages.yml
+kotlin/
 ├── gradle/libs.versions.toml   # 统一依赖版本管理
 ├── app/
 │   ├── build.gradle.kts        # 纯 Kotlin + Compose 构建配置（无 NDK/so）
@@ -31,13 +29,14 @@ MinesweeperKotlin/
 │           ├── GameEngineTest.kt
 │           ├── SolverTest.kt
 │           └── SettingsMigrationTest.kt
-├── tests/                      # web_solver_smoke.cjs / web_gestures.cjs
-└── web/                        # 网页版单文件
+└── README.md
 ```
+
+网页版单文件与网页测试在仓库根目录（[`../web/index.html`](../web/index.html)、[`../tests/`](../tests)），Kotlin 版不单独拷贝。CI 见仓库根目录 [`../.github/workflows/ci-kotlin.yml`](../.github/workflows/ci-kotlin.yml)。
 
 ## 构建与运行
 
-直接用 **Android Studio** 打开本目录并等待 Gradle Sync，或使用命令行（需 JDK 17 + Gradle 8.7）：
+在本目录下用 **Android Studio** 打开并等待 Gradle Sync，或使用命令行（需 JDK 17 + Gradle 8.7）：
 
 ```bash
 gradle testDebugUnitTest lintDebug
@@ -46,4 +45,4 @@ gradle assembleDebug
 
 ## CI 签名
 
-`.github/workflows/build-apk.yml` 沿用原仓库 4 个 Secrets（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`）且保持 `applicationId = "com.minesweeper.game"`，新包可直接覆盖安装旧版；未配置 Secrets 时自动回退 Debug 构建。
+推送到 `kotlin` 分支时，根目录的 `ci-kotlin.yml` 会自动跑 Kotlin 单测；Release APK 签名沿用原仓库 4 个 Secrets（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`）且保持 `applicationId = "com.minesweeper.game"`，新包可直接覆盖安装旧版；未配置 Secrets 时自动回退 Debug 构建。

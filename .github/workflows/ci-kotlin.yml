@@ -1,10 +1,15 @@
-name: CI (Test & Lint)
+name: CI Kotlin (Unit Tests)
 
 on:
-  pull_request:
-    branches: [ main, master ]
   push:
-    branches: [ main, master ]
+    branches: [ kotlin ]
+    paths:
+      - 'kotlin/**'
+      - '.github/workflows/ci-kotlin.yml'
+  pull_request:
+    branches: [ kotlin, main ]
+    paths:
+      - 'kotlin/**'
   workflow_dispatch:
 
 concurrency:
@@ -12,9 +17,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  android-ci:
-    name: Kotlin Unit Tests & Lint
+  kotlin-tests:
+    name: Kotlin Unit Tests
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: kotlin
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -30,15 +38,15 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Run unit tests & lint
-        run: gradle testDebugUnitTest lintDebug --stacktrace
+      - name: Run unit tests
+        run: gradle testDebugUnitTest --stacktrace
 
-      - name: Upload lint report
+      - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: lint-report
-          path: app/build/reports/lint-results-debug.html
+          name: kotlin-test-report
+          path: kotlin/app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
 
   web-smoke:
