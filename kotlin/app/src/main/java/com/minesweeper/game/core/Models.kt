@@ -412,7 +412,14 @@ private fun parseIsoDateToEpochDay(dateStr: String): Long? {
     val y = parts[0].toLongOrNull() ?: return null
     val m = parts[1].toLongOrNull() ?: return null
     val d = parts[2].toLongOrNull() ?: return null
-    if (m !in 1..12 || d !in 1..31) return null
+    if (y !in 1970..9999 || m !in 1..12) return null
+    val isLeap = (y % 4L == 0L && y % 100L != 0L) || (y % 400L == 0L)
+    val maxDay = when (m.toInt()) {
+        2 -> if (isLeap) 29L else 28L
+        4, 6, 9, 11 -> 30L
+        else -> 31L
+    }
+    if (d !in 1..maxDay) return null
     // Howard Hinnant's civil-to-days algorithm (pure integer, API 24+ safe)
     val yy = y - if (m <= 2L) 1L else 0L
     val era = if (yy >= 0L) yy / 400L else (yy - 399L) / 400L
@@ -442,25 +449,46 @@ fun maxDailyStreak(daily: Map<String, Long>): Int {
     return best
 }
 
-fun achievementProgress(idx: Int, meta: MetaData): Pair<Boolean, Int> = when (idx) {
-    0 -> (meta.wins >= 1) to meta.wins
-    1 -> (meta.wins >= 10) to meta.wins
-    2 -> (meta.played >= 50) to meta.played
-    3 -> {
+enum class AchievementId(val legacyIndex: Int) {
+    FIRST_WIN(0),
+    TEN_WINS(1),
+    FIFTY_GAMES(2),
+    SPEED_EASY(3),
+    HARD_WIN(4),
+    FIRST_NO_GUESS(5),
+    CLEAN_WIN(6),
+    DAILY_STREAK_3(7),
+    CAMP_HALF(8),
+    CAMP_CLEAR(9);
+
+    companion object {
+        fun fromLegacyIndex(idx: Int): AchievementId? = entries.find { it.legacyIndex == idx }
+    }
+}
+
+fun achievementProgress(id: AchievementId, meta: MetaData): Pair<Boolean, Int> = when (id) {
+    AchievementId.FIRST_WIN -> (meta.wins >= 1) to meta.wins
+    AchievementId.TEN_WINS -> (meta.wins >= 10) to meta.wins
+    AchievementId.FIFTY_GAMES -> (meta.played >= 50) to meta.played
+    AchievementId.SPEED_EASY -> {
         val bestT = meta.best["easy"] ?: Long.MAX_VALUE
         val bestN = meta.bestNg["easy"] ?: Long.MAX_VALUE
         (minOf(bestT, bestN) <= 30_000L) to 0
     }
-    4 -> (meta.best.containsKey("hard") || meta.bestNg.containsKey("hard")) to 0
-    5 -> (meta.ng >= 1) to meta.ng
-    6 -> (meta.clean >= 1) to meta.clean
-    7 -> {
+    AchievementId.HARD_WIN -> (meta.best.containsKey("hard") || meta.bestNg.containsKey("hard")) to 0
+    AchievementId.FIRST_NO_GUESS -> (meta.ng >= 1) to meta.ng
+    AchievementId.CLEAN_WIN -> (meta.clean >= 1) to meta.clean
+    AchievementId.DAILY_STREAK_3 -> {
         val s = maxDailyStreak(meta.daily)
         (s >= 3) to s
     }
-    8 -> (meta.camp >= 4) to meta.camp
-    9 -> (meta.camp >= 8) to meta.camp
-    else -> false to 0
+    AchievementId.CAMP_HALF -> (meta.camp >= 4) to meta.camp
+    AchievementId.CAMP_CLEAR -> (meta.camp >= 8) to meta.camp
+}
+
+fun achievementProgress(idx: Int, meta: MetaData): Pair<Boolean, Int> {
+    val id = AchievementId.fromLegacyIndex(idx) ?: return false to 0
+    return achievementProgress(id, meta)
 }
 
 fun formatSeconds(s: Long): String = if (s < 60L) {

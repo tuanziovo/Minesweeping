@@ -94,9 +94,10 @@ fun StatsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item {
+                    val cardStyle = LocalUiStyle.current
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
+                        shape = cardStyle.cardShape,
                         colors = CardDefaults.cardColors(containerColor = palette.s2),
                     ) {
                         Row(
@@ -113,9 +114,10 @@ fun StatsScreen(
 
                 // .st-best 3-column tiles (传统 & 无猜)
                 item {
+                    val cardStyle = LocalUiStyle.current
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
+                        shape = cardStyle.cardShape,
                         colors = CardDefaults.cardColors(containerColor = palette.s2),
                     ) {
                         Column(
@@ -140,7 +142,7 @@ fun StatsScreen(
 
                 item {
                     Text(
-                        text = "最近对局（${meta.hist.size}）",
+                        text = "最近 200 局（${meta.hist.size}）",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 6.dp, start = 4.dp),

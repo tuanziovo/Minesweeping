@@ -145,6 +145,12 @@ class MaintenanceRegressionTest {
             flagged = List(25) { false },
             questioned = List(25) { false },
             timeMs = 1000L,
+            cheated = false,
+            undoUsed = false,
+            noGuessFallback = false,
+            hintsUsed = 0,
+            bv3 = 1,
+            usefulClicks = 0,
         )
         assertFalse(engine.restoreSavedGame(bad))
     }

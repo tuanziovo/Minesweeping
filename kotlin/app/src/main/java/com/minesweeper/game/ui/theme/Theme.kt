@@ -73,7 +73,12 @@ fun MinesweeperTheme(
                 if (useDark) buildDefaultDarkPalette(themeState.amoled)
                 else buildDefaultLightPalette()
             }
-            useDark && themeState.amoled -> buildDefaultDarkPalette(amoled = true)
+            useDark && themeState.amoled -> buildDefaultDarkPalette(amoled = true).copy(
+                s2 = scheme.surfaceContainer,
+                s3 = scheme.surfaceContainerHigh,
+                s4 = scheme.surfaceContainerHighest,
+                hidden = scheme.surfaceContainerHigh,
+            )
             useDark -> buildDefaultDarkPalette(amoled = false).copy(
                 s0 = scheme.surfaceContainerLowest,
                 s1 = scheme.surfaceContainerLow,
@@ -125,11 +130,11 @@ private fun buildMiuixScheme(dark: Boolean, amoled: Boolean): ColorScheme = if (
         primary = Color(0xFF277AF7),
         onPrimary = Color(0xFFFFFFFF),
         primaryContainer = Color(0xFF2B3B54),
-        onPrimaryContainer = Color(0xFF4788FF),
+        onPrimaryContainer = Color(0xFF8AB4FF),
         secondary = Color(0xFF505050),
         onSecondary = Color(0xFFF2F2F2),
         secondaryContainer = Color(0xFF2B3B54),
-        onSecondaryContainer = Color(0xFF4788FF),
+        onSecondaryContainer = Color(0xFF8AB4FF),
         tertiary = Color(0xFF5DAAFF),
         onTertiary = Color(0xFF00244D),
         tertiaryContainer = Color(0xFF233246),

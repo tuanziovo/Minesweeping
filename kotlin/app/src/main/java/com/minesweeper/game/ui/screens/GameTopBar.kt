@@ -49,6 +49,7 @@ import com.minesweeper.game.ui.theme.LocalAppPalette
 import com.minesweeper.game.ui.theme.LocalUiStyle
 import com.minesweeper.game.ui.theme.adaptivePressScale
 import java.util.Locale
+import androidx.compose.foundation.layout.heightIn
 
 @Composable
 fun GameTopBar(
@@ -78,8 +79,8 @@ fun GameTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
-                .padding(horizontal = 8.dp),
+                .heightIn(min = 60.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {

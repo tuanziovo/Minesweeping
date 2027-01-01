@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">扫雷</string>
+    <string name="action_back">返回</string>
+    <string name="action_undo">撤销</string>
+    <string name="action_hint">提示</string>
+    <string name="action_restart">重开</string>
+    <string name="action_settings">设置</string>
+    <string name="action_reset_view">重置视图</string>
+    <string name="action_mode_flag">当前插旗模式，点击切换</string>
+    <string name="action_mode_reveal">当前翻开模式，点击切换</string>
+    <string name="hud_mines">雷</string>
+    <string name="hud_flags">旗</string>
+    <string name="replay_progress_label">回放进度</string>
+    <string name="replay_exit">退出回放</string>
+    <string name="result_win">胜利</string>
+    <string name="result_lose">失败</string>
+    <string name="result_watch_replay">查看回放</string>
+    <string name="result_new_game">再来一局</string>
+    <string name="cancel">取消</string>
+    <string name="confirm">确认</string>
 </resources>

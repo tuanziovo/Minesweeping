@@ -44,7 +44,8 @@ class MainActivity : ComponentActivity() {
             val themeFlow = remember(viewModel) {
                 viewModel.uiState.map { it.theme }.distinctUntilChanged()
             }
-            val themeState by themeFlow.collectAsStateWithLifecycle(initialValue = ThemeState())
+            val initialTheme = remember(app) { app.storage.loadThemeSync() }
+            val themeState by themeFlow.collectAsStateWithLifecycle(initialValue = initialTheme)
 
             val exportLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.CreateDocument("application/json")
@@ -74,7 +75,18 @@ class MainActivity : ComponentActivity() {
                         val result = withContext(Dispatchers.IO) {
                             runCatching {
                                 contentResolver.openInputStream(uri)?.use { stream ->
-                                    stream.readBytes().toString(Charsets.UTF_8)
+                                    val maxBytes = 2 * 1024 * 1024
+                                    val buf = ByteArray(8192)
+                                    val out = java.io.ByteArrayOutputStream()
+                                    var total = 0
+                                    while (true) {
+                                        val n = stream.read(buf)
+                                        if (n <= 0) break
+                                        total += n
+                                        if (total > maxBytes) error("备份文件过大（超过 2MB 上限）")
+                                        out.write(buf, 0, n)
+                                    }
+                                    out.toByteArray().toString(Charsets.UTF_8)
                                 } ?: error("无法读取所选文件")
                             }
                         }

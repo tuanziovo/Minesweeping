@@ -41,6 +41,9 @@ import com.minesweeper.game.ui.theme.LocalAppPalette
 import com.minesweeper.game.ui.theme.LocalUiStyle
 import kotlinx.coroutines.launch
 import java.util.Locale
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 
 @Composable
 fun ResultModal(
@@ -94,7 +97,10 @@ fun ResultModal(
             shadowElevation = if (style.isMiuix) 2.dp else 6.dp,
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(

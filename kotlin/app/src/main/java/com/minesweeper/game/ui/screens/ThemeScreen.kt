@@ -231,7 +231,7 @@ fun ThemeScreen(
                         )
                     }
                     if (theme.designSystem == DesignSystem.MD3 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        if (style.isMiuix) HorizontalDivider(color = style.dividerColor)
+                        val canUseDynamic = theme.preset == "default" && theme.customHex.isNullOrBlank()
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -240,13 +240,14 @@ fun ThemeScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("动态取色（Material You）", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    "仅 MD3 模式生效，跟随系统壁纸色调",
+                                    if (canUseDynamic) "仅 MD3 默认预设下生效，跟随系统壁纸色调" else "当前已使用预设/自定义种子色，切回默认预设后生效",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             Switch(
-                                checked = theme.dynamicColor,
+                                checked = theme.dynamicColor && canUseDynamic,
+                                enabled = canUseDynamic,
                                 onCheckedChange = { onUpdateTheme(theme.copy(dynamicColor = it)) },
                             )
                         }

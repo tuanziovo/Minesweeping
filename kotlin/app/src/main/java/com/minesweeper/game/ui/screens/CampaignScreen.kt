@@ -45,6 +45,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.minesweeper.game.core.CAMPAIGN_LEVELS
 import com.minesweeper.game.ui.theme.LocalAppPalette
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 
 /**
  * 4-column Web-aligned `.lv-grid`:
@@ -108,8 +111,15 @@ fun CampaignScreen(
 
                     Column(
                         modifier = Modifier
-                            .aspectRatio(0.95f)
-                            .alpha(if (unlocked) 1f else 0.48f)
+                            .heightIn(min = 84.dp)
+                            .alpha(if (unlocked) 1f else 0.62f)
+                            .semantics {
+                                stateDescription = when {
+                                    cleared -> "已通关"
+                                    unlocked -> "已解锁"
+                                    else -> "未解锁"
+                                }
+                            }
                             .clip(shape)
                             .background(bg)
                             .then(

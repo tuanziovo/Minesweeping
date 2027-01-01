@@ -106,15 +106,21 @@ class GameViewModel(
             sound.enabled = loadedSettings.soundEnabled
             haptics.enabled = loadedSettings.hapticsEnabled
             haptics.intensity = loadedSettings.hapticsIntensity
-            engine.newGame(loadedSettings)
-            _uiState.value = AppUiState(
-                initialized = true,
-                settings = loadedSettings,
-                theme = loadedTheme,
-                meta = loadedMeta,
-                board = engine.snapshot(),
-                hasSavedGame = savedGame != null,
-            )
+            val current = _uiState.value
+            val userAlreadyInteracted = !engine.firstClick || current.settings != Settings() || current.theme != ThemeState()
+            if (!userAlreadyInteracted) {
+                engine.newGame(loadedSettings)
+            }
+            _uiState.update { cur ->
+                cur.copy(
+                    initialized = true,
+                    settings = if (cur.settings == Settings()) loadedSettings else cur.settings,
+                    theme = if (cur.theme == ThemeState()) loadedTheme else cur.theme,
+                    meta = if (cur.meta == MetaData()) loadedMeta else cur.meta,
+                    board = if (!userAlreadyInteracted) engine.snapshot() else cur.board,
+                    hasSavedGame = if (!userAlreadyInteracted) savedGame != null else cur.hasSavedGame,
+                )
+            }
         }
         startTimerLoop()
     }
@@ -156,7 +162,7 @@ class GameViewModel(
 
     fun settleZoom() {
         _uiState.update { cur ->
-            if (cur.boardScale < 1.0f) {
+            if (cur.boardScale <= 1.05f) {
                 cur.copy(boardScale = 1.0f, boardOffset = Offset.Zero)
             } else cur
         }
@@ -323,27 +329,44 @@ class GameViewModel(
         val c = engine.cols
         val m = engine.mines
 
-        genJob = viewModelScope.launch {
-            val generated = withContext(Dispatchers.Default) {
-                Solver.generateNoGuessBoard(r, c, m, startRow, startCol, timeoutMs, seed, cancel)
-            }
-            if (cancel.get()) return@launch
-            val res = engine.applyGeneratedBoardAndReveal(
-                generatedBoard = generated.board,
-                startRow = startRow,
-                startCol = startCol,
-                fallbackUsed = generated.fallbackUsed,
-                settings = _uiState.value.settings,
-                meta = _uiState.value.meta,
-            )
-            _uiState.update {
-                it.copy(
-                    isGeneratingBoard = false,
-                    statusMessage = if (generated.fallbackUsed) "无猜生成超时，已自动回退为标准局" else null,
+        lateinit var thisJob: Job
+        thisJob = viewModelScope.launch {
+            try {
+                val generated = withContext(Dispatchers.Default) {
+                    Solver.generateNoGuessBoard(r, c, m, startRow, startCol, timeoutMs, seed, cancel)
+                }
+                if (cancel.get()) return@launch
+                val res = engine.applyGeneratedBoardAndReveal(
+                    generatedBoard = generated.board,
+                    startRow = startRow,
+                    startCol = startCol,
+                    fallbackUsed = generated.fallbackUsed,
+                    settings = _uiState.value.settings,
+                    meta = _uiState.value.meta,
                 )
+                _uiState.update {
+                    it.copy(
+                        isGeneratingBoard = false,
+                        statusMessage = if (generated.fallbackUsed) "无猜生成超时，已自动回退为标准局" else null,
+                    )
+                }
+                applyEngineResult(res)
+            } catch (err: Exception) {
+                if (!cancel.get() && err !is kotlinx.coroutines.CancellationException) {
+                    _uiState.update {
+                        it.copy(
+                            isGeneratingBoard = false,
+                            statusMessage = "棋盘生成失败，请重试",
+                        )
+                    }
+                }
+            } finally {
+                if (genJob === thisJob) {
+                    _uiState.update { it.copy(isGeneratingBoard = false) }
+                }
             }
-            applyEngineResult(res)
         }
+        genJob = thisJob
     }
 
     fun requestHint() {
@@ -424,12 +447,12 @@ class GameViewModel(
         haptics.enabled = sanitized.hapticsEnabled
         haptics.intensity = sanitized.hapticsIntensity
         _uiState.update { it.copy(settings = sanitized) }
-        viewModelScope.launch { storage.saveSettings(sanitized) }
+        storage.enqueuePersist { storage.saveSettings(sanitized) }
     }
 
     fun updateTheme(newTheme: ThemeState) {
         _uiState.update { it.copy(theme = newTheme) }
-        viewModelScope.launch { storage.saveTheme(newTheme) }
+        storage.enqueuePersist { storage.saveTheme(newTheme) }
     }
 
     fun exportBackupJson(): String {
@@ -593,7 +616,7 @@ class GameViewModel(
         val savedSnapshot = if (res.shouldSaveGame && !res.shouldClearSavedGame) {
             engine.toSavedGame()
         } else null
-        viewModelScope.launch {
+        storage.enqueuePersist {
             res.updatedMeta?.let { storage.saveMeta(it) }
             if (res.shouldClearSavedGame) {
                 storage.clearSavedGame()

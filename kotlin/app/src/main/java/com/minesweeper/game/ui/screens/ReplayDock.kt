@@ -29,6 +29,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.minesweeper.game.ui.theme.LocalAppPalette
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlin.math.roundToInt
 
 private val REPLAY_SPEEDS = listOf(0.5f, 1.0f, 2.0f, 4.0f)
 
@@ -71,10 +79,25 @@ fun ReplayDock(
                 )
             }
             if (stepCount > 1) {
+                var isDragging by remember { mutableStateOf(false) }
+                var dragValue by remember { mutableStateOf(stepIndex.toFloat()) }
+                val displayedValue = if (isDragging) dragValue else stepIndex.toFloat()
                 Slider(
-                    value = stepIndex.toFloat(),
-                    onValueChange = { onSeek(it.toInt()) },
+                    value = displayedValue,
+                    onValueChange = {
+                        isDragging = true
+                        dragValue = it
+                        onSeek(it.roundToInt())
+                    },
+                    onValueChangeFinished = {
+                        isDragging = false
+                        onSeek(dragValue.roundToInt())
+                    },
                     valueRange = 0f..(stepCount - 1).toFloat(),
+                    modifier = Modifier.semantics {
+                        contentDescription = "回放进度"
+                        stateDescription = "第 ${stepIndex + 1} 步，共 $stepCount 步"
+                    },
                 )
             }
             Row(

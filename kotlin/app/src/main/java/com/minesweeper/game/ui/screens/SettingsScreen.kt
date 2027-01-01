@@ -62,6 +62,8 @@ import com.minesweeper.game.core.GameMode
 import com.minesweeper.game.core.Settings
 import com.minesweeper.game.ui.theme.LocalAppPalette
 import java.util.Locale
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 
 /**
  * Web-aligned SettingsScreen with nested `s2` outer card + `s3` inner list rows,
@@ -185,7 +187,8 @@ fun SettingsScreen(
                             OutlinedTextField(
                                 value = rowsText,
                                 onValueChange = { rowsText = it.filter { ch -> ch.isDigit() } },
-                                label = { Text("行 (5-40)") },
+                                label = { Text("行 (5-100)") },
+                                isError = rowsText.toIntOrNull()?.let { it !in 5..100 } == true,
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.weight(1f),
@@ -193,7 +196,8 @@ fun SettingsScreen(
                             OutlinedTextField(
                                 value = colsText,
                                 onValueChange = { colsText = it.filter { ch -> ch.isDigit() } },
-                                label = { Text("列 (5-40)") },
+                                label = { Text("列 (5-100)") },
+                                isError = colsText.toIntOrNull()?.let { it !in 5..100 } == true,
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.weight(1f),
@@ -201,7 +205,8 @@ fun SettingsScreen(
                             OutlinedTextField(
                                 value = minesText,
                                 onValueChange = { minesText = it.filter { ch -> ch.isDigit() } },
-                                label = { Text("雷 (≤$maxMines)") },
+                                label = { Text("雷 (1-$maxMines)") },
+                                isError = minesText.toIntOrNull()?.let { it !in 1..maxMines } == true,
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.weight(1f),
@@ -413,9 +418,9 @@ fun SettingsScreen(
                     onClick = { showResetConfirm = true },
                     modifier = Modifier.fillMaxWidth(),
                     shape = CircleShape,
-                    border = BorderStroke(1.dp, palette.boom),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                 ) {
-                    Text("重置所有设置", color = palette.boom, fontWeight = FontWeight.SemiBold)
+                    Text("重置游戏与操作偏好", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -424,8 +429,8 @@ fun SettingsScreen(
     if (showResetConfirm) {
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
-            title = { Text("重置所有设置？") },
-            text = { Text("所有偏好设置将恢复为默认值，战绩与成就不会被删除。") },
+            title = { Text("重置游戏与操作偏好？") },
+            text = { Text("游戏与操作偏好将恢复为默认值；主题外观、战绩与成就不会被删除。") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -448,10 +453,11 @@ private fun <T> SegmentedPillRow(
     onSelect: (T) -> Unit,
 ) {
     val palette = LocalAppPalette.current
+    val style = LocalUiStyle.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(CircleShape)
+            .clip(style.buttonShape)
             .background(palette.s3)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -461,7 +467,7 @@ private fun <T> SegmentedPillRow(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(CircleShape)
+                    .clip(style.buttonShape)
                     .background(if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                     .clickable { onSelect(value) }
                     .padding(vertical = 8.dp),
@@ -519,11 +525,14 @@ private fun SettingsSectionCard(
 @Composable
 private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = null)
     }
 }

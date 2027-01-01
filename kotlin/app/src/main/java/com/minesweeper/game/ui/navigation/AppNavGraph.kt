@@ -20,6 +20,8 @@ import com.minesweeper.game.ui.screens.StatsScreen
 import com.minesweeper.game.ui.screens.ThemeScreen
 import com.minesweeper.game.ui.state.GameViewModel
 import com.minesweeper.game.ui.theme.ExpressiveMotion
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 
 object Routes {
     const val HOME = "home"
@@ -44,19 +46,23 @@ fun AppNavGraph(
         navController = navController,
         startDestination = Routes.HOME,
         enterTransition = {
-            fadeIn(ExpressiveMotion.defaultEffects()) +
+            if (uiState.reduceMotionEffective) EnterTransition.None
+            else fadeIn(ExpressiveMotion.defaultEffects()) +
                 scaleIn(initialScale = 0.96f, animationSpec = ExpressiveMotion.floatDefaultSpatial())
         },
         exitTransition = {
-            fadeOut(ExpressiveMotion.fastEffects()) +
+            if (uiState.reduceMotionEffective) ExitTransition.None
+            else fadeOut(ExpressiveMotion.fastEffects()) +
                 scaleOut(targetScale = 0.98f, animationSpec = ExpressiveMotion.floatFastSpatial())
         },
         popEnterTransition = {
-            fadeIn(ExpressiveMotion.defaultEffects()) +
+            if (uiState.reduceMotionEffective) EnterTransition.None
+            else fadeIn(ExpressiveMotion.defaultEffects()) +
                 scaleIn(initialScale = 0.98f, animationSpec = ExpressiveMotion.floatDefaultSpatial())
         },
         popExitTransition = {
-            fadeOut(ExpressiveMotion.fastEffects()) +
+            if (uiState.reduceMotionEffective) ExitTransition.None
+            else fadeOut(ExpressiveMotion.fastEffects()) +
                 scaleOut(targetScale = 0.95f, animationSpec = ExpressiveMotion.floatFastSpatial())
         },
     ) {
@@ -65,18 +71,19 @@ fun AppNavGraph(
                 uiState = uiState,
                 onStartGame = { diff, mode ->
                     viewModel.startNewGame(diff, mode)
-                    navController.navigate(Routes.GAME)
+                    navController.navigate(Routes.GAME) { launchSingleTop = true }
                 },
                 onContinue = {
                     viewModel.continueSavedGame {
-                        navController.navigate(Routes.GAME)
+                        navController.navigate(Routes.GAME) { launchSingleTop = true }
                     }
                 },
                 onDaily = {
                     viewModel.startDailyChallenge()
-                    navController.navigate(Routes.GAME)
+                    navController.navigate(Routes.GAME) { launchSingleTop = true }
                 },
-                onNavigate = { route -> navController.navigate(route) },
+                onNavigate = { route -> navController.navigate(route) { launchSingleTop = true } },
+                onClearStatusMessage = { viewModel.clearStatusMessage() },
             )
         }
         composable(Routes.GAME) {

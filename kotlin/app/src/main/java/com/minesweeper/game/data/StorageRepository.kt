@@ -10,7 +10,11 @@ import com.minesweeper.game.core.MetaData
 import com.minesweeper.game.core.SavedGame
 import com.minesweeper.game.core.Settings
 import com.minesweeper.game.core.ThemeState
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -32,6 +36,20 @@ class StorageRepository(private val context: Context) {
     private val settingsKey = stringPreferencesKey("settings_json")
     private val themeKey = stringPreferencesKey("theme_json")
     private val writeMutex = Mutex()
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val persistQueue = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+
+    init {
+        persistScope.launch {
+            for (task in persistQueue) {
+                runCatching { task() }
+            }
+        }
+    }
+
+    fun enqueuePersist(task: suspend () -> Unit) {
+        persistQueue.trySend(task)
+    }
 
     private val metaFile: File
         get() = File(context.filesDir, "meta.json")
@@ -60,20 +78,38 @@ class StorageRepository(private val context: Context) {
         BackupCodec.decodeTheme(raw).getOrElse { ThemeState() }
     }
 
+    private val themeMirrorPrefs by lazy {
+        context.getSharedPreferences("theme_mirror", Context.MODE_PRIVATE)
+    }
+
+    fun loadThemeSync(): ThemeState {
+        val raw = runCatching { themeMirrorPrefs.getString("theme_json", null) }.getOrNull()
+            ?: return ThemeState()
+        return BackupCodec.decodeTheme(raw).getOrElse { ThemeState() }
+    }
+
     suspend fun saveTheme(theme: ThemeState) = withContext(Dispatchers.IO) {
         val encoded = BackupCodec.encodeTheme(theme)
+        runCatching { themeMirrorPrefs.edit().putString("theme_json", encoded).apply() }
         context.minesweeperDataStore.edit { prefs ->
             prefs[themeKey] = encoded
         }
     }
 
     suspend fun loadMeta(): MetaData = withContext(Dispatchers.IO) {
-        for (candidate in listOf(metaFile, bakFileFor(metaFile))) {
+        val bak = bakFileFor(metaFile)
+        for (candidate in listOf(metaFile, bak)) {
             if (!candidate.exists()) continue
-            val parsed = runCatching {
-                BackupCodec.decodeMeta(candidate.readText(Charsets.UTF_8)).getOrThrow()
-            }.getOrNull()
-            if (parsed != null) return@withContext parsed
+            val raw = runCatching { candidate.readText(Charsets.UTF_8) }.getOrNull() ?: continue
+            val parsed = runCatching { BackupCodec.decodeMeta(raw).getOrThrow() }.getOrNull()
+            if (parsed != null) {
+                if (candidate == bak) {
+                    writeMutex.withLock {
+                        runCatching { writeAtomicWithBackup(metaFile, raw, rotateExisting = false) }
+                    }
+                }
+                return@withContext parsed
+            }
         }
         MetaData()
     }
@@ -85,9 +121,11 @@ class StorageRepository(private val context: Context) {
     }
 
     suspend fun backupBeforeImport() = withContext(Dispatchers.IO) {
-        if (metaFile.exists()) {
-            runCatching {
-                metaFile.copyTo(File(metaFile.parentFile, "${metaFile.name}.pre_import.bak"), overwrite = true)
+        writeMutex.withLock {
+            if (metaFile.exists()) {
+                runCatching {
+                    metaFile.copyTo(File(metaFile.parentFile, "${metaFile.name}.pre_import.bak"), overwrite = true)
+                }
             }
         }
     }
@@ -122,16 +160,22 @@ class StorageRepository(private val context: Context) {
     private fun bakFileFor(file: File): File =
         File(file.parentFile, "${file.nameWithoutExtension}.bak")
 
-    private fun writeAtomicWithBackup(target: File, content: String) {
+    private fun writeAtomicWithBackup(target: File, content: String, rotateExisting: Boolean = true) {
         target.parentFile?.mkdirs()
-        if (target.exists()) {
-            val bak = bakFileFor(target)
-            val bakTmp = File(target.parentFile, "${bak.name}.tmp")
-            runCatching {
-                target.copyTo(bakTmp, overwrite = true)
-                if (!bakTmp.renameTo(bak)) {
-                    bakTmp.copyTo(bak, overwrite = true)
-                    bakTmp.delete()
+        if (rotateExisting && target.exists()) {
+            val existingValid = runCatching {
+                BackupCodec.json.parseToJsonElement(target.readText(Charsets.UTF_8))
+                true
+            }.getOrDefault(false)
+            if (existingValid) {
+                val bak = bakFileFor(target)
+                val bakTmp = File(target.parentFile, "${bak.name}.tmp")
+                runCatching {
+                    target.copyTo(bakTmp, overwrite = true)
+                    if (!bakTmp.renameTo(bak)) {
+                        bakTmp.copyTo(bak, overwrite = true)
+                        bakTmp.delete()
+                    }
                 }
             }
         }

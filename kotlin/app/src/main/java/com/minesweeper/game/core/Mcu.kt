@@ -26,10 +26,11 @@ object McuColorScheme {
     fun parseHexOrNull(hex: String?): Long? {
         if (hex.isNullOrBlank()) return null
         val cleaned = hex.trim().removePrefix("#")
-        val normalized = when (cleaned.length) {
-            3 -> "${cleaned[0]}${cleaned[0]}${cleaned[1]}${cleaned[1]}${cleaned[2]}${cleaned[2]}"
-            6 -> cleaned
-            else -> return null
+        if (!cleaned.matches(Regex("^[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$"))) return null
+        val normalized = if (cleaned.length == 3) {
+            "${cleaned[0]}${cleaned[0]}${cleaned[1]}${cleaned[1]}${cleaned[2]}${cleaned[2]}"
+        } else {
+            cleaned
         }
         val rgb = normalized.toLongOrNull(16) ?: return null
         return 0xFF000000L or rgb

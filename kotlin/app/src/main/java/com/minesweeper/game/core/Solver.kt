@@ -53,7 +53,7 @@ class Mulberry32(seed: Int) {
 }
 
 object Solver {
-    const val MAX_EXACT_VARS = 20
+    const val MAX_EXACT_VARS = 22
     const val MAX_SOLUTIONS = 60_000
 
     /**
@@ -149,12 +149,12 @@ object Solver {
             }
         }
 
-        if (unrevealed.isEmpty()) {
-            return AnalyzeResult(emptySet(), knownMines, emptyMap(), usedFallback = false)
-        }
-
         if (flaggedCount > totalMines) {
             return AnalyzeResult(emptySet(), knownMines, emptyMap(), usedFallback = false, hasContradiction = true)
+        }
+
+        if (unrevealed.isEmpty()) {
+            return AnalyzeResult(emptySet(), knownMines, emptyMap(), usedFallback = false)
         }
         var remainingMines = totalMines - flaggedCount
 
@@ -179,7 +179,10 @@ object Solver {
                 } else if (con.need == con.vars.size) {
                     for (v in con.vars) {
                         if (knownMines.add(v)) {
-                            remainingMines = (remainingMines - 1).coerceAtLeast(0)
+                            remainingMines -= 1
+                            if (remainingMines < 0) {
+                                return AnalyzeResult(emptySet(), knownMines, emptyMap(), usedFallback = false, hasContradiction = true)
+                            }
                             progress = true
                         }
                     }
@@ -207,7 +210,10 @@ object Solver {
                     } else if (diffNeed == diffVars.size) {
                         for (v in diffVars) {
                             if (knownMines.add(v)) {
-                                remainingMines = (remainingMines - 1).coerceAtLeast(0)
+                                remainingMines -= 1
+                                if (remainingMines < 0) {
+                                    return AnalyzeResult(emptySet(), knownMines, emptyMap(), usedFallback = false, hasContradiction = true)
+                                }
                                 progress = true
                             }
                         }
@@ -253,10 +259,14 @@ object Solver {
         var usedFallback = false
         val components = splitComponents(frontierConstraints)
         var accountedMines = 0.0
+        var sumCompMin = 0
+        var sumCompMax = 0
+        var allExact = true
 
         for (comp in components) {
             if (cancel?.get() == true) {
                 usedFallback = true
+                allExact = false
                 break
             }
             val compVars = LinkedHashSet<Int>()
@@ -266,6 +276,8 @@ object Solver {
             if (varList.size <= MAX_EXACT_VARS) {
                 val res = solveComponent(varList, comp, remainingMines, cancel)
                 if (res != null && res.totalSolutions > 0) {
+                    sumCompMin += res.minMines
+                    sumCompMax += res.maxMines
                     for (i in varList.indices) {
                         val cell = varList[i]
                         val p = res.mineCounts[i].toDouble() / res.totalSolutions.toDouble()
@@ -277,6 +289,7 @@ object Solver {
                     continue
                 }
             }
+            allExact = false
             usedFallback = true
             // Local ratio fallback for oversized/timed-out component
             val localSum = HashMap<Int, Double>()
@@ -295,8 +308,15 @@ object Solver {
             }
         }
 
-        // Assign uniform probability to interior (non-frontier) cells
+        // Cross-component feasibility check against global remaining mines
         val interiorCells = unknownCells.filter { it !in frontierVars }
+        if (allExact && components.isNotEmpty()) {
+            if (sumCompMin > remainingMines || sumCompMax + interiorCells.size < remainingMines) {
+                return AnalyzeResult(emptySet(), knownMines, emptyMap(), usedFallback = false, hasContradiction = true)
+            }
+        }
+
+        // Assign uniform probability to interior (non-frontier) cells
         if (interiorCells.isNotEmpty()) {
             val interiorProb = ((remainingMines - accountedMines) / interiorCells.size.toDouble())
                 .coerceIn(0.0, 1.0)
@@ -412,10 +432,10 @@ object Solver {
         seed: Long? = null,
         cancel: AtomicBoolean? = null,
     ): GeneratedBoard {
-        val deadline = System.currentTimeMillis() + timeoutMs.coerceIn(100L, 30_000L)
+        val deadlineNanos = System.nanoTime() + timeoutMs.coerceIn(100L, 30_000L) * 1_000_000L
         val rng = seed?.let { Mulberry32((it xor (it ushr 32)).toInt()) }
         var attempts = 0
-        while (attempts < 400 && System.currentTimeMillis() < deadline) {
+        while (attempts < 400 && System.nanoTime() < deadlineNanos) {
             if (cancel?.get() == true) break
             attempts += 1
             val candidate = generateBoard(rows, cols, mines, startRow, startCol, rng)
@@ -430,6 +450,8 @@ object Solver {
     private data class ComponentSolution(
         val totalSolutions: Long,
         val mineCounts: LongArray,
+        val minMines: Int = 0,
+        val maxMines: Int = 0,
     )
 
     private fun solveComponent(
@@ -453,6 +475,8 @@ object Solver {
         val assign = IntArray(vars.size) { -1 }
         val mineCounts = LongArray(vars.size)
         var totalSolutions = 0L
+        var minFound = Int.MAX_VALUE
+        var maxFound = 0
         var aborted = false
 
         fun backtrack(pos: Int, usedMines: Int) {
@@ -464,6 +488,8 @@ object Solver {
             if (usedMines > maxMines) return
             if (pos == vars.size) {
                 totalSolutions += 1L
+                if (usedMines < minFound) minFound = usedMines
+                if (usedMines > maxFound) maxFound = usedMines
                 for (i in assign.indices) {
                     if (assign[i] == 1) mineCounts[i] += 1L
                 }
@@ -495,7 +521,7 @@ object Solver {
         }
 
         backtrack(0, 0)
-        return if (aborted || totalSolutions == 0L) null else ComponentSolution(totalSolutions, mineCounts)
+        return if (aborted || totalSolutions == 0L) null else ComponentSolution(totalSolutions, mineCounts, minFound, maxFound)
     }
 
     private fun buildConstraints(
@@ -526,6 +552,8 @@ object Solver {
                 if (unknown.isNotEmpty()) {
                     unknown.sort()
                     result += Constraint(need, unknown.toIntArray())
+                } else if (need != 0) {
+                    result += Constraint(need, IntArray(0))
                 }
             }
         }

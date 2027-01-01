@@ -47,6 +47,7 @@ class ReplayController {
     val stepCount: Int get() = actions.size
 
     fun open(rows: Int, cols: Int, replay: ReplayData): Boolean {
+        close()
         if (replay.v != 1 || rows <= 0 || cols <= 0 || replay.b.length != rows * cols || replay.steps.isEmpty()) {
             return false
         }
@@ -155,14 +156,15 @@ class ReplayController {
         playheadMs = (playheadMs + deltaMs.coerceAtLeast(0L) * speed.toDouble())
             .coerceAtMost(finalTimeMs.toDouble())
         var idx = shownIndex.coerceAtLeast(0)
-        while (idx + 1 < timeline.size && timeline[idx + 1].toDouble() <= playheadMs) {
+        while (idx + 1 < timeline.size && timeline[idx + 1].toDouble() < playheadMs) {
             idx += 1
+        }
+        if (playheadMs >= finalTimeMs.toDouble()) {
+            idx = timeline.lastIndex
+            playing = false
         }
         if (idx != shownIndex) {
             showTo(idx)
-        }
-        if (playheadMs >= finalTimeMs.toDouble()) {
-            playing = false
         }
     }
 

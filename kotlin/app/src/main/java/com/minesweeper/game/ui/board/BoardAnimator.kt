@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import kotlin.math.hypot
+import androidx.compose.runtime.mutableStateOf
 
 enum class CellAnimKind(val durationMs: Long) {
     REVEAL(260L),
@@ -37,10 +38,10 @@ data class CellAnimEntry(
 @Stable
 class BoardAnimator {
     private val activeAnims = HashMap<Int, CellAnimEntry>()
-    var pressingIndex: Int? = null
+    var pressingIndex: Int? by mutableStateOf(null)
         private set
     val chordHints = HashSet<Int>()
-    var chordHintMatched: Boolean = false
+    var chordHintMatched: Boolean by mutableStateOf(false)
         private set
     var frameTickMs by mutableLongStateOf(0L)
         private set
@@ -86,6 +87,10 @@ class BoardAnimator {
     fun clearChordHints() {
         chordHints.clear()
         chordHintMatched = false
+    }
+
+    fun clearActiveSilent() {
+        activeAnims.clear()
     }
 
     fun clearAll() {

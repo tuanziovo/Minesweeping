@@ -100,6 +100,7 @@ fun Modifier.boardGestures(
             var longPressed = false
             var movedBeyondSlop = false
             var multiTouch = false
+            var prevPointerCount = 1
             val slop = viewConfiguration.touchSlop
 
             hitTest(startPos)?.let { (r, c) -> curPressStart(r, c) }
@@ -142,8 +143,8 @@ fun Modifier.boardGestures(
                         val ratio = if (oldScale > 0f) nextScale / oldScale else 1f
                         val focusOffset = centroid - center
                         val adjustedOffset = (curOffset - focusOffset) * ratio + focusOffset + pan
-                        val maxPanX = size.width * (nextScale - 0.5f) * 0.5f
-                        val maxPanY = size.height * (nextScale - 0.5f) * 0.5f
+                        val maxPanX = (size.width * (nextScale - 1f) * 0.5f).coerceAtLeast(0f)
+                        val maxPanY = (size.height * (nextScale - 1f) * 0.5f).coerceAtLeast(0f)
                         val clamped = Offset(
                             x = adjustedOffset.x.coerceIn(-maxPanX, maxPanX),
                             y = adjustedOffset.y.coerceIn(-maxPanY, maxPanY),
@@ -151,16 +152,18 @@ fun Modifier.boardGestures(
                         curTransform(nextScale, clamped)
                         event.changes.forEach { it.consume() }
                     } else {
+                        val pointerCountChanged = pressed.size != prevPointerCount
+                        prevPointerCount = pressed.size
                         val curPos = pressed[0].position
                         val dist = hypot(curPos.x - startPos.x, curPos.y - startPos.y)
                         if (multiTouch || dist > slop) {
                             movedBeyondSlop = true
                             longPressJob.cancel()
                             curPressEnd()
-                            val pan = event.calculatePan()
+                            val pan = if (pointerCountChanged) Offset.Zero else event.calculatePan()
                             if (curScale > 1.05f && pan != Offset.Zero) {
-                                val maxPanX = size.width * (curScale - 0.5f) * 0.5f
-                                val maxPanY = size.height * (curScale - 0.5f) * 0.5f
+                                val maxPanX = (size.width * (curScale - 1f) * 0.5f).coerceAtLeast(0f)
+                                val maxPanY = (size.height * (curScale - 1f) * 0.5f).coerceAtLeast(0f)
                                 val clamped = Offset(
                                     x = (curOffset.x + pan.x).coerceIn(-maxPanX, maxPanX),
                                     y = (curOffset.y + pan.y).coerceIn(-maxPanY, maxPanY),

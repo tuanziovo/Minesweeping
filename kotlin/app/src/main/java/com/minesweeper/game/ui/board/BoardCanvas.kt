@@ -46,6 +46,8 @@ import com.minesweeper.game.ui.theme.numberColors
 import kotlin.math.PI
 import kotlin.math.min
 import kotlin.math.sin
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 // Exact Web FLAG_POLY polygon coordinates normalized to [0..1]
 private val FLAG_POLY = arrayOf(
@@ -86,6 +88,7 @@ fun BoardCanvas(
     reduceMotion: Boolean = false,
     showWrapper: Boolean = true,
     modifier: Modifier = Modifier,
+    gesturesModifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val palette = LocalAppPalette.current
@@ -111,7 +114,11 @@ fun BoardCanvas(
     var nowMs by remember { mutableLongStateOf(0L) }
     val animTrigger = animator?.triggerVersion ?: 0L
     LaunchedEffect(animator, animTrigger, reduceMotion) {
-        if (animator == null || reduceMotion) return@LaunchedEffect
+        if (animator == null) return@LaunchedEffect
+        if (reduceMotion) {
+            animator.clearActiveSilent()
+            return@LaunchedEffect
+        }
         while (true) {
             val frameMs = withFrameNanos { it / 1_000_000L }
             nowMs = frameMs
@@ -152,8 +159,17 @@ fun BoardCanvas(
         modifier
     }
 
+    val revealedCount = remember(revealed) { revealed.count { it } }
+    val flaggedCount = remember(flagged) { flagged.count { it } }
     Box(modifier = outerModifier) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .semantics {
+                    contentDescription = "扫雷棋盘，${rows}行${cols}列，已翻开${revealedCount}格，已插旗${flaggedCount}格"
+                }
+                .then(gesturesModifier),
+        ) {
             if (rows <= 0 || cols <= 0) return@Canvas
             val pad = 4f
             val availW = (size.width - pad * 2f).coerceAtLeast(1f)
@@ -381,22 +397,32 @@ fun BoardCanvas(
                     color = hintColor,
                     radius = dotR,
                     center = Offset(rx, ry),
-                    style = Stroke(width = 2.5f),
+                    style = HINT_DOT_STROKE,
                 )
             }
         }
     }
 }
 
-private fun DrawScope.drawFlagPoly(cx: Float, cy: Float, size: Float, color: Color) {
-    val path = Path()
-    FLAG_POLY.forEachIndexed { idx, (px, py) ->
-        val x = cx + (px - 0.5f) * size
-        val y = cy + (py - 0.5f) * size
-        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+private val HINT_DOT_STROKE = Stroke(width = 2.5f)
+
+private val FLAG_UNIT_PATH: Path by lazy {
+    Path().apply {
+        FLAG_POLY.forEachIndexed { idx, (px, py) ->
+            val x = px - 0.5f
+            val y = py - 0.5f
+            if (idx == 0) moveTo(x, y) else lineTo(x, y)
+        }
+        close()
     }
-    path.close()
-    drawPath(path = path, color = color)
+}
+
+private fun DrawScope.drawFlagPoly(cx: Float, cy: Float, size: Float, color: Color) {
+    drawContext.canvas.save()
+    drawContext.canvas.translate(cx, cy)
+    drawContext.canvas.scale(size, size)
+    drawPath(path = FLAG_UNIT_PATH, color = color)
+    drawContext.canvas.restore()
 }
 
 /**

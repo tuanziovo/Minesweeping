@@ -57,6 +57,10 @@ import com.minesweeper.game.ui.state.AppUiState
 import com.minesweeper.game.ui.state.GameViewModel
 import com.minesweeper.game.ui.theme.LocalAppPalette
 import kotlin.math.abs
+import android.app.Activity
+import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
 
 @Composable
 fun GameScreen(
@@ -79,8 +83,8 @@ fun GameScreen(
 
     LaunchedEffect(uiState.statusMessage) {
         uiState.statusMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
             viewModel.clearStatusMessage()
+            snackbarHostState.showSnackbar(msg)
         }
     }
 
@@ -89,8 +93,11 @@ fun GameScreen(
     }
 
     val replayActiveLatest by rememberUpdatedState(uiState.replay.active)
+    val context = LocalContext.current
     DisposableEffect(Unit) {
         onDispose {
+            val isConfigChange = (context as? Activity)?.isChangingConfigurations == true
+            if (isConfigChange) return@onDispose
             if (replayActiveLatest) {
                 viewModel.closeReplay()
             } else {
@@ -100,15 +107,19 @@ fun GameScreen(
     }
 
     val replay = uiState.replay
+    BackHandler(enabled = replay.active) {
+        viewModel.closeReplay()
+    }
     val board = uiState.board
-    var modalDismissed by remember(board.gameId, board.gameOver) { mutableStateOf(false) }
-    var warningDismissed by remember(board.gameId) { mutableStateOf(false) }
-    var showRestartConfirm by remember { mutableStateOf(false) }
+    var modalDismissed by rememberSaveable(board.gameId, board.gameOver) { mutableStateOf(false) }
+    var warningDismissed by rememberSaveable(board.gameId) { mutableStateOf(false) }
+    var showRestartConfirm by rememberSaveable { mutableStateOf(false) }
 
     // Drive BoardAnimator reveal/flag/unflag/explode/hint animations from board diffs
     var prevRevealed by remember(board.gameId) { mutableStateOf(BooleanArray(0)) }
     var prevFlagged by remember(board.gameId) { mutableStateOf(BooleanArray(0)) }
     var prevExploded by remember(board.gameId) { mutableStateOf<Int?>(null) }
+    var prevHint by remember(board.gameId) { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(board.gameId, board.boardVersion, board.explodedIndex, board.hintCellIndex) {
         val nowMs = System.nanoTime() / 1_000_000L
@@ -146,12 +157,13 @@ fun GameScreen(
         if (board.explodedIndex != null && board.explodedIndex != prevExploded) {
             boardAnimator.trigger(board.explodedIndex, CellAnimKind.EXPLODE, nowMs)
         }
-        board.hintCellIndex?.let { hIdx ->
-            boardAnimator.trigger(hIdx, CellAnimKind.HINT_FLASH, nowMs)
+        if (board.hintCellIndex != null && board.hintCellIndex != prevHint) {
+            boardAnimator.trigger(board.hintCellIndex, CellAnimKind.HINT_FLASH, nowMs)
         }
         prevRevealed = board.revealed.copyOf()
         prevFlagged = board.flagged.copyOf()
         prevExploded = board.explodedIndex
+        prevHint = board.hintCellIndex
     }
 
     var prevReplayRev by remember(replay.active) { mutableStateOf(BooleanArray(0)) }
@@ -301,19 +313,18 @@ fun GameScreen(
                         replayCursor = replay.cursor,
                         animator = replayAnimator,
                         reduceMotion = uiState.reduceMotionEffective,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .boardGestures(
-                                rows = replay.rows,
-                                cols = replay.cols,
-                                scale = uiState.boardScale,
-                                offset = uiState.boardOffset,
-                                longPressDelayMs = uiState.settings.longPressDelayMs,
-                                onTransform = { s, o -> viewModel.updateBoardTransform(s, o) },
-                                onTransformEnd = { viewModel.settleZoom() },
-                                onTapCell = { _, _ -> },
-                                onLongPressCell = { _, _ -> },
-                            ),
+                        modifier = Modifier.fillMaxSize(),
+                        gesturesModifier = Modifier.boardGestures(
+                            rows = replay.rows,
+                            cols = replay.cols,
+                            scale = uiState.boardScale,
+                            offset = uiState.boardOffset,
+                            longPressDelayMs = uiState.settings.longPressDelayMs,
+                            onTransform = { s, o -> viewModel.updateBoardTransform(s, o) },
+                            onTransformEnd = { viewModel.settleZoom() },
+                            onTapCell = { _, _ -> },
+                            onLongPressCell = { _, _ -> },
+                        ),
                     )
                 } else {
                     BoardCanvas(
@@ -332,17 +343,16 @@ fun GameScreen(
                         offset = uiState.boardOffset,
                         animator = boardAnimator,
                         reduceMotion = uiState.reduceMotionEffective,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .boardGestures(
-                                rows = board.rows,
-                                cols = board.cols,
-                                scale = uiState.boardScale,
-                                offset = uiState.boardOffset,
-                                longPressDelayMs = uiState.settings.longPressDelayMs,
-                                onTransform = { s, o -> viewModel.updateBoardTransform(s, o) },
-                                onTransformEnd = { viewModel.settleZoom() },
-                                onTapCell = { r, c -> viewModel.onCellTap(r, c) },
+                        modifier = Modifier.fillMaxSize(),
+                        gesturesModifier = Modifier.boardGestures(
+                            rows = board.rows,
+                            cols = board.cols,
+                            scale = uiState.boardScale,
+                            offset = uiState.boardOffset,
+                            longPressDelayMs = uiState.settings.longPressDelayMs,
+                            onTransform = { s, o -> viewModel.updateBoardTransform(s, o) },
+                            onTransformEnd = { viewModel.settleZoom() },
+                            onTapCell = { r, c -> viewModel.onCellTap(r, c) },
                                 onLongPressCell = { r, c -> viewModel.onCellLongPress(r, c) },
                                 onPressStart = { r, c ->
                                     val idx = r * board.cols + c
@@ -391,7 +401,7 @@ fun GameScreen(
 
     val settlement = board.settlement
     if (!replay.active && board.gameOver && settlement != null && !modalDismissed) {
-        val latestHasReplay = uiState.lastReplayData != null
+        val latestHasReplay = uiState.lastReplayData != null || uiState.meta.hist.any { it.rp != null }
         val unlockedNames = settlement.unlockedAchievements.mapNotNull { ACHIEVEMENTS.getOrNull(it)?.name }
         ResultModal(
             win = settlement.win,

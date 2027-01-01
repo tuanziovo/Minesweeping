@@ -116,6 +116,9 @@ object BackupCodec {
         val ver = root["version"]?.jsonPrimitive?.intOrNull
             ?: root["v"]?.jsonPrimitive?.intOrNull
             ?: 1
+        if (ver < 1 || ver > 1) {
+            throw IllegalArgumentException("不支持的备份版本：v$ver（当前支持 v1）")
+        }
 
         val hasEnvelope = root["settings"] is JsonObject ||
             root["theme"] is JsonObject ||
@@ -126,27 +129,50 @@ object BackupCodec {
         var theme = currentTheme
         var meta = currentMeta
 
+        fun mergeJson(base: JsonObject, patch: JsonObject): JsonObject = buildJsonObject {
+            base.forEach { (k, v) -> put(k, v) }
+            patch.forEach { (k, v) -> put(k, v) }
+        }
+
+        fun mergeSettings(obj: JsonObject): Settings {
+            val base = json.parseToJsonElement(encodeSettings(currentSettings)) as JsonObject
+            val normalized = normalizeSettingsObject(obj)
+            return json.decodeFromJsonElement<SettingsWire>(mergeJson(base, normalized)).toSettings()
+        }
+
+        fun mergeTheme(obj: JsonObject): ThemeState {
+            val base = json.parseToJsonElement(encodeTheme(currentTheme)) as JsonObject
+            val normalized = normalizeThemeObject(obj)
+            return json.decodeFromJsonElement<ThemeState>(mergeJson(base, normalized))
+        }
+
+        fun mergeMeta(obj: JsonObject): MetaData {
+            val base = json.parseToJsonElement(encodeMeta(currentMeta)) as JsonObject
+            val normalized = normalizeMetaObject(obj)
+            return decodeNormalizedMeta(mergeJson(base, normalized))
+        }
+
         if (hasEnvelope) {
             (root["settings"] as? JsonObject)?.let { obj ->
-                settings = json.decodeFromJsonElement<SettingsWire>(normalizeSettingsObject(obj)).toSettings()
+                settings = mergeSettings(obj)
                 matched = true
             }
             (root["theme"] as? JsonObject)?.let { obj ->
-                theme = json.decodeFromJsonElement<ThemeState>(normalizeThemeObject(obj))
+                theme = mergeTheme(obj)
                 matched = true
             }
             (root["meta"] as? JsonObject)?.let { obj ->
-                meta = decodeNormalizedMeta(obj)
+                meta = mergeMeta(obj)
                 matched = true
             }
         } else if (looksLikeMeta(root)) {
-            meta = decodeNormalizedMeta(root)
+            meta = mergeMeta(root)
             matched = true
         } else if (looksLikeSettings(root)) {
-            settings = json.decodeFromJsonElement<SettingsWire>(normalizeSettingsObject(root)).toSettings()
+            settings = mergeSettings(root)
             matched = true
         } else if (looksLikeTheme(root)) {
-            theme = json.decodeFromJsonElement<ThemeState>(normalizeThemeObject(root))
+            theme = mergeTheme(root)
             matched = true
         }
 
@@ -168,11 +194,18 @@ object BackupCodec {
     private fun decodeNormalizedMeta(obj: JsonObject): MetaData {
         val normalized = normalizeMetaObject(obj)
         val decoded = json.decodeFromJsonElement<MetaData>(normalized)
-        return if (decoded.hist.size > MAX_HISTORY_ENTRIES) {
-            decoded.copy(hist = decoded.hist.take(MAX_HISTORY_ENTRIES))
-        } else {
-            decoded
-        }
+        val safeHist = decoded.hist
+            .filter { it.t > 0L && it.ms >= 0L && it.r in 1..200 && it.c in 1..200 }
+            .take(MAX_HISTORY_ENTRIES)
+        return decoded.copy(
+            played = decoded.played.coerceAtLeast(0),
+            wins = decoded.wins.coerceAtLeast(0),
+            camp = decoded.camp.coerceIn(0, 8),
+            best = decoded.best.filterValues { it >= 0L },
+            bestNg = decoded.bestNg.filterValues { it >= 0L },
+            daily = decoded.daily.filterValues { it >= 0L },
+            hist = safeHist,
+        )
     }
 
     private fun normalizeSettingsObject(src: JsonObject): JsonObject = buildJsonObject {
@@ -240,8 +273,8 @@ object BackupCodec {
     }
 
     private fun looksLikeMeta(obj: JsonObject): Boolean =
-        "played" in obj || "hist" in obj || "best" in obj || "bestNg" in obj || "best_ng" in obj ||
-            "mp" in obj || "mp_t" in obj || "mp_n" in obj
+        "played" in obj || "wins" in obj || "hist" in obj || "best" in obj || "bestNg" in obj || "best_ng" in obj ||
+            "mp" in obj || "mp_t" in obj || "mp_n" in obj || "camp" in obj || "ach" in obj
 
     private fun looksLikeSettings(obj: JsonObject): Boolean =
         "difficulty" in obj || "actionMode" in obj || "action_mode" in obj ||
@@ -250,6 +283,6 @@ object BackupCodec {
             "hapticsIntensity" in obj || "haptics_intensity" in obj
 
     private fun looksLikeTheme(obj: JsonObject): Boolean =
-        "preset" in obj || "custom" in obj || "custom_hex" in obj ||
+        "preset" in obj || "custom" in obj || "custom_hex" in obj || "amoled" in obj ||
             "nums" in obj || "appearance" in obj || "design_system" in obj || "designSystem" in obj
 }

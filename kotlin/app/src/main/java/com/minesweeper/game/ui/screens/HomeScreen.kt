@@ -67,6 +67,10 @@ import com.minesweeper.game.ui.theme.ExpressiveMotion
 import com.minesweeper.game.ui.theme.LocalAppPalette
 import com.minesweeper.game.ui.theme.LocalUiStyle
 import com.minesweeper.game.ui.theme.adaptivePressScale
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
 
 private data class HomeModeItem(
     val icon: ImageVector,
@@ -85,14 +89,22 @@ fun HomeScreen(
     onContinue: () -> Unit,
     onDaily: () -> Unit,
     onNavigate: (String) -> Unit,
+    onClearStatusMessage: () -> Unit = {},
 ) {
     val palette = LocalAppPalette.current
     val style = LocalUiStyle.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(uiState.statusMessage) {
+        uiState.statusMessage?.let { msg ->
+            onClearStatusMessage()
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
     val initialDiff = when (uiState.settings.difficulty) {
         Difficulty.EASY, Difficulty.MEDIUM, Difficulty.HARD -> uiState.settings.difficulty
         else -> Difficulty.MEDIUM
     }
-    var selectedDiff by remember(uiState.settings.difficulty) { mutableStateOf(initialDiff) }
+    var selectedDiff by rememberSaveable(uiState.settings.difficulty) { mutableStateOf(initialDiff) }
 
     val (diffHint, bestKey) = when (selectedDiff) {
         Difficulty.EASY -> "9 × 9 · 10 雷" to "easy"
@@ -310,7 +322,13 @@ fun HomeScreen(
                 }
             }
         } else {
-            Surface(
+            SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 84.dp, start = 16.dp, end = 16.dp),
+        )
+        Surface(
                 color = palette.s1,
                 tonalElevation = 0.dp,
                 modifier = Modifier
@@ -488,7 +506,7 @@ private fun ModeCard(
                     text = item.title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(

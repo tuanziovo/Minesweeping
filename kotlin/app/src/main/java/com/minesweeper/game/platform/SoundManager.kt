@@ -81,7 +81,19 @@ class SoundManager {
         }
     }
 
+    @Volatile
+    private var released = false
+
+    fun trim() {
+        releaseTracksOnly()
+    }
+
     fun release() {
+        released = true
+        releaseTracksOnly()
+    }
+
+    private fun releaseTracksOnly() {
         synchronized(poolLock) {
             for (i in pool.indices) {
                 pool[i]?.let { track ->
@@ -96,8 +108,10 @@ class SoundManager {
     }
 
     private fun playOnPool(samples: ShortArray, pitchJitter: Boolean) {
+        if (released) return
         val maxBytes = maxOf(samples.size * 2, sampleRate) // reusable buffer capacity
         synchronized(poolLock) {
+            if (released) return
             val slot = Math.floorMod(poolIndex.getAndIncrement(), poolSize)
             var track = pool[slot]
             if (track == null || track.state != AudioTrack.STATE_INITIALIZED) {

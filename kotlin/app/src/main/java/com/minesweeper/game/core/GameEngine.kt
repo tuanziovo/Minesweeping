@@ -172,6 +172,60 @@ data class BoardSnapshot(
         } else {
             0.0
         }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is BoardSnapshot) return false
+        return gameId == other.gameId &&
+            boardVersion == other.boardVersion &&
+            difficulty == other.difficulty &&
+            mode == other.mode &&
+            rows == other.rows &&
+            cols == other.cols &&
+            mines == other.mines &&
+            board.contentEquals(other.board) &&
+            revealed.contentEquals(other.revealed) &&
+            flagged.contentEquals(other.flagged) &&
+            questioned.contentEquals(other.questioned) &&
+            wrongFlags.contentEquals(other.wrongFlags) &&
+            flagCount == other.flagCount &&
+            revealedCount == other.revealedCount &&
+            nonMineCount == other.nonMineCount &&
+            firstClick == other.firstClick &&
+            placing == other.placing &&
+            gameOver == other.gameOver &&
+            timerRunning == other.timerRunning &&
+            timeMs == other.timeMs &&
+            canUndo == other.canUndo &&
+            undoCount == other.undoCount &&
+            cheated == other.cheated &&
+            undoUsed == other.undoUsed &&
+            noGuessFallback == other.noGuessFallback &&
+            hintsUsed == other.hintsUsed &&
+            bv3 == other.bv3 &&
+            usefulClicks == other.usefulClicks &&
+            explodedIndex == other.explodedIndex &&
+            hintCellIndex == other.hintCellIndex &&
+            settlement == other.settlement &&
+            activeRun == other.activeRun &&
+            toastMessage == other.toastMessage &&
+            waveItems == other.waveItems
+    }
+
+    override fun hashCode(): Int {
+        var result = gameId.hashCode()
+        result = 31 * result + boardVersion.hashCode()
+        result = 31 * result + rows
+        result = 31 * result + cols
+        result = 31 * result + mines
+        result = 31 * result + board.contentHashCode()
+        result = 31 * result + revealed.contentHashCode()
+        result = 31 * result + flagged.contentHashCode()
+        result = 31 * result + questioned.contentHashCode()
+        result = 31 * result + wrongFlags.contentHashCode()
+        result = 31 * result + timeMs.hashCode()
+        return result
+    }
 }
 
 data class EngineActionResult(
@@ -311,8 +365,9 @@ class GameEngine(
         resetInternal(cfg, diff, gameMode, null, diff, gameMode)
     }
 
-    fun startCampaignLevel(levelIndex: Int, currentSettings: Settings) {
-        val safeIdx = levelIndex.coerceIn(0, CAMPAIGN_LEVELS.lastIndex)
+    fun startCampaignLevel(levelIndex: Int, currentSettings: Settings, maxUnlockedLevel: Int = CAMPAIGN_LEVELS.lastIndex) {
+        val cap = maxUnlockedLevel.coerceIn(0, CAMPAIGN_LEVELS.lastIndex)
+        val safeIdx = levelIndex.coerceIn(0, cap)
         val lvl = CAMPAIGN_LEVELS[safeIdx]
         val cfg = BoardConfig.sanitize(lvl.rows, lvl.cols, lvl.mines)
         val lvlMode = if (lvl.noGuess) GameMode.NO_GUESS else GameMode.TRADITIONAL
@@ -323,7 +378,7 @@ class GameEngine(
     fun startDailyChallenge(dateKey: String, seed: Long, currentSettings: Settings) {
         val cfg = BoardConfig(rows = 16, cols = 16, mines = 40)
         val run = ActiveRun(isDaily = true, dailyDate = dateKey, seed = seed)
-        resetInternal(cfg, Difficulty.DAILY, GameMode.NO_GUESS, run, currentSettings.difficulty, currentSettings.mode)
+        resetInternal(cfg, Difficulty.DAILY, GameMode.TRADITIONAL, run, currentSettings.difficulty, currentSettings.mode)
     }
 
     private fun resetInternal(
@@ -411,7 +466,7 @@ class GameEngine(
         settings: Settings,
         meta: MetaData,
     ): EngineActionResult {
-        if (generatedBoard.size != rows * cols) {
+        if (!firstClick || generatedBoard.size != rows * cols || startRow !in 0 until rows || startCol !in 0 until cols) {
             placing = false
             return EngineActionResult(changed = false)
         }
@@ -445,7 +500,8 @@ class GameEngine(
         if (firstClick) {
             val seed = randomSeed ?: activeRun?.seed
             val generated = generateStandardBoard(rows, cols, mines, r, c, seed)
-            return applyGeneratedBoardAndReveal(generated, r, c, fallbackUsed = false, settings, meta)
+            val fallback = mode == GameMode.NO_GUESS
+            return applyGeneratedBoardAndReveal(generated, r, c, fallbackUsed = fallback, settings, meta)
         }
         return revealInternal(r, c, settings, meta, isFirstReveal = false)
     }
@@ -457,6 +513,7 @@ class GameEngine(
         meta: MetaData,
         isFirstReveal: Boolean,
     ): EngineActionResult {
+        if (r !in 0 until rows || c !in 0 until cols) return EngineActionResult()
         val idx = r * cols + c
         if (flagged[idx] || revealed[idx] || gameOver) return EngineActionResult()
 
@@ -646,7 +703,7 @@ class GameEngine(
             explodedIndex = hitMineIdx
             val settled = settleGame(win = false, meta = meta, wave = wave)
             events += GameSoundEvent.LOSE
-            captureReplayStep("双击踩雷", force = true, r to c)
+            captureReplayStep("双击踩雷", force = true, (hitMineIdx / cols) to (hitMineIdx % cols))
             return EngineActionResult(
                 changed = true,
                 events = events,
@@ -777,6 +834,7 @@ class GameEngine(
             for (i in 0 until n) {
                 if (board[i] == -1 && !revealed[i] && !flagged[i]) {
                     revealed[i] = true
+                    revealedCount += 1
                     wave += WaveItem(i, 60f, WaveAnimKind.MINE_REVEAL)
                 }
                 if (flagged[i] && board[i] != -1) {
@@ -813,8 +871,8 @@ class GameEngine(
 
             if (win) {
                 if (isNoGuess) {
-                    ngWins += 1
                     if (difficulty == Difficulty.EASY || difficulty == Difficulty.MEDIUM || difficulty == Difficulty.HARD) {
+                        ngWins += 1
                         val prev = bestNg[difficulty.key]
                         if (prev == null || elapsedMs < prev) {
                             bestNg[difficulty.key] = elapsedMs
