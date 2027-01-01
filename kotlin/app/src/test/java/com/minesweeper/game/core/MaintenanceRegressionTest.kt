@@ -157,10 +157,16 @@ class MaintenanceRegressionTest {
 
     @Test
     fun replayDoesNotDeleteEarlyIncrementalDiffsOver3000Steps() {
-        val settings = Settings(difficulty = Difficulty.CUSTOM, customRows = 5, customCols = 5, customMines = 1)
+        val settings = Settings(difficulty = Difficulty.CUSTOM, customRows = 5, customCols = 5, customMines = 2)
         val engine = GameEngine(settings)
         engine.newGame(settings)
-        val board = IntArray(25) { 0 }.also { it[0] = -1; it[1] = 1; it[5] = 1; it[6] = 1 }
+        // 两颗雷 (0,1)/(1,0) 隔离左上角非雷格 (0,0)：首击 (4,4) 翻开其余非雷格后仍有 (0,0) 未翻开，
+        // 不会在首击时即胜利终局（单雷棋盘会被一次 flood 全部翻开导致 gameOver，后续操作全部失效）。
+        val board = IntArray(25) { 0 }.also {
+            it[0] = 2; it[1] = -1; it[2] = 1
+            it[5] = -1; it[6] = 2; it[7] = 1
+            it[10] = 1; it[11] = 1
+        }
         engine.applyGeneratedBoardAndReveal(board, 4, 4, fallbackUsed = false, settings = settings, meta = MetaData())
         repeat(3050) {
             engine.toggleFlag(0, 0, Settings())
